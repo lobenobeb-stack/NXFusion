@@ -1,0 +1,76 @@
+{
+  "upstream_commit": "efdac60a0a3c5d03c83af4bf2bbbf4cfc6629cac",
+  "files": {
+    "dm/host/loader.c": {
+      "old": "ee7917ea6ff6270220d5a6635ee85a93aced8a7649dcae02769d893b6eda8af5",
+      "new": "0dd266569323a39ded176168fd2e2de194ccd014f6f9efe4f769e136b1079622",
+      "previous": [
+        "bf9de13a79e2e8db9cf7ea4d443bef90125ed922837c6f1f48d50d4c7d4b68c8",
+        "cb66fac9d228b8c1da56bbf09ba3d20336302f67c4aee61d7f94c0f2f6d0a107",
+        "89865327d24afa6d61ac189afd7eea5bc0ce1f0c57689cab3cf6b92f253e0f69",
+        "4404525a7a903ae48cc30c7b491d30fc7d8237420f73bc41388560e42694c62b"
+      ]
+    },
+    "dm/host/fusion_symcount.h": {
+      "old": null,
+      "new": "3bc7296e0f2338ab2e469ae86f6d4a6a147276d822011351cc18de54618b61f3"
+    },
+    "dm/host/fusion_reloc.h": {
+      "old": null,
+      "new": "13971d0842c8a8067d980863f250ca2fd3cdf95a9282d72488c7685379dba1f6"
+    },
+    "docs/env_switches.tsv": {
+      "old": "14ec1936ae0db905fa8c5d08dfe072e9c1c71a7dbbb342364a3a05941ee9e4d6",
+      "new": "39e102dd3f98a195f46ce50d4fcfafaef8e584798e9ac115511d382079c8d5fe"
+    },
+    "dm/tools/mod_layout.py": {
+      "old": "dd9f2038ca1a9194f27d7482dd577ff1ce341c9d77bf24e9d8c8a46d9730d5c5",
+      "new": "88502593cd3ee1be0253aa51f094591345566bad56491fb8afe34401a4f9ee59",
+      "previous": [
+        "36d443c25d9fe71e1724af902fd0ac9d146553a8b8529e97d06f6fecb1bdb0c0"
+      ]
+    },
+    "dm/tools/tests/test_fusion_relayout.py": {
+      "old": null,
+      "new": "bdbbecf1bd772145513cf9515ac46fa8ebce905d7f3c89321c2b253fc44d795b"
+    },
+    "dm/tools/tests/test_mod_layout.py": {
+      "old": "589540c8291928eb4bd4616805456e5dce1b3af8b2d08bacf35830ffe9f4b7a0",
+      "new": "7fb3456a36e6f40d08db5239208fe4fec7b6a967c6d060a2446a133595403d9b",
+      "previous": [
+        "a9f3a7cbada28304b2a147e934ea91a8066bec41158729a62aabd7a79d76ca8b"
+      ]
+    },
+    "dm/host/dm.h": {
+      "old": "7d971396421d837fd3a812b969d43a917aa4c8a57c650975e5042357a56ece19",
+      "new": "e25ec59adcd24184e17c84357d13c0eff62b503336005ab54163074152a90667",
+      "previous": [
+        "31101cdd951cb93ee6e9b0711097da9dfac5701d91f1938d6304b5d790b41ac4"
+      ]
+    },
+    "dm/host/crash.c": {
+      "old": "0d482654adb2d18be80fbe0c01cbf58fec622b3f132700fa07841fe6b3b7c1c3",
+      "new": "1a8759895e25915e71ca93b8b96f05404c6bde1762ea72a885f916b8f3cf9565"
+    },
+    "dm/host/fusion_jumpforce.h": {
+      "old": null,
+      "new": "0a30bb0c158a4f3248a641d70567d15a34d337ea432ac24ef5872a5ce8cb19c0"
+    },
+    "dm/tools/patch_nso.py": {
+      "old": "19a7535d70585d68af2fdcf45923cc1ac70c38c740003c81f2709f2bea4d2ed2",
+      "new": "93c37d62a3bf57e969f396ea26b14a1665125fe41df650645ced7e277ab3a8ac",
+      "previous": [
+        "a2183177d8c02f26c050016b895994dac5164389d2497ad4e10d12613ef6899c"
+      ]
+    },
+    "dm/host/tests/t_fusion_jumpforce.c": {
+      "old": null,
+      "new": "4e876463bff532c699642fa728490ebf6b2a68d7c9f8b224230c0482a137a85c"
+    },
+    "dm/tools/tests/test_fusion_relr_layout.py": {
+      "old": null,
+      "new": "214459e58057200ce678f65f2003cee3aa064763f8c2b495601d56b8533041a4"
+    }
+  },
+  "version": "0.24"
+}
