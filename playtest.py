@@ -22,11 +22,25 @@ def text_field(value, name, pattern=None):
 
 
 def record(report, title, device, os_version, outcome, minutes, controls, audio, graphics, save_reload):
-    if report.get('overlay_applied') is not True or report.get('ipa_structure_and_crc_verified') is not True:
-        raise ValueError('Requires a validated NXFusion overlay build report')
+    if report.get('ipa_structure_and_crc_verified') is not True:
+        raise ValueError('Requires an IPA structure and CRC validated build report')
+    from nx18_policy import NX18_PIN
+    from legacy_policy import LEGACY_PIN, LEGACY_ENGINE, CPU
+    engine = report.get('engine')
+    if engine == 'nx18-x2-release':
+        if report.get('engine_commit') != NX18_PIN or report.get('runtime_family') != 'nx18' or report.get('overlay_applied') is not False:
+            raise ValueError('Invalid isolated NX18 release report')
+    elif engine == LEGACY_ENGINE:
+        if report.get('engine_commit') != LEGACY_PIN or report.get('runtime_family') != 'nxnative' or report.get('overlay_applied') is not False or report.get('target_chip_requested') not in CPU:
+            raise ValueError('Invalid legacy engine report')
+    elif report.get('overlay_applied') is not True:
+        raise ValueError('Requires a validated NXFusion overlay or pinned alternate engine report')
     title = text_field(title.upper(), 'title ID', r'[0-9A-F]{16}')
     selected = report.get('profile_selection', {}).get('requested_title_id')
-    if selected and selected.upper() != title:
+    observed = report.get('profile_evidence', {}).get('profile_id')
+    if observed and observed.upper() != title:
+        raise ValueError('Title does not match the observed profile')
+    if selected and selected.upper() != title and not observed:
         raise ValueError('Title does not match the requested build')
     if outcome not in OUTCOMES or type(minutes) is not int or not 0 <= minutes <= 1440:
         raise ValueError('Invalid test outcome or duration')

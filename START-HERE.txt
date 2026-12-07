@@ -1,0 +1,21 @@
+NXFusion Studio 0.31 Beta
+========================
+This is the COMPLETE SOURCE package, not an EXE, DMG or a game IPA.
+
+DESKTOP:
+1. Extract all files, including .github, to your source repo. Run GitHub Actions > NXFusion Desktop 0.31 Beta > Run workflow.
+2. Download the Windows or macOS artifact after the matching job succeeds. EXE and DMG are not prebuilt here. The macOS package is not notarized.
+3. Alternatively install Python 3.12 and run: python -m pip install -r requirements-desktop.txt
+   Run Start-NXFusion.cmd (Windows) or Start-NXFusion.command (Mac).
+
+BUILD YOUR OWN GAME:
+1. Use a PRIVATE builder repo containing all of this source, including build.yml. Install GitHub CLI and authenticate with gh auth login.
+2. In Studio Settings enter owner/private-repo. Configure GAME_ARCHIVE_URL in that repo to a private direct HTTPS download of exactly the package you own and import. If the engine needs your own keys, use the existing private setup; never post them publicly.
+3. Import a game package, select Build for iPhone, enter/check the base title ID and target chip. Artwork uses a matching local image, a supported IPA icon, or a placeholder. You can change it manually.
+4. Choose preflight first if desired; clear Preflight only to produce an IPA. Confirm the private URL matches the selected file. The workflow compares SHA-256 before building.
+5. Refresh runs, select a run and view Build stages. After successful packaging, Download IPA. It goes into a run-specific folder as nxfusion.ipa.
+6. Install using your normal supported signing/sideloading setup and test boot, graphics, audio, controls, performance and save/reload. Build success is not device verification.
+
+No game data or keys are bundled. No new graphics fixes. Older A14-A16 Switch 1 beta is unverified, Switch 2 on those chips is not supported. Never publish game IPAs.
+
+Artwork: Settings > SteamGridDB API key. Generate your own key at https://www.steamgriddb.com/profile/preferences. Import a game or click Find artwork. Images are cached in full color. Key is session-only, not saved.

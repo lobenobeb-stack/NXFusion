@@ -1,10 +1,65 @@
-# NXFusion v0.24 — Switch family reliability + PC source ports
+# NXFusion v0.31 Beta — Full-color library
+
+The Qt desktop interface uses black, charcoal and white controls with unchanged full-color SteamGridDB images. Import a local package, enter your own SteamGridDB API key in Settings (https://www.steamgriddb.com/profile/preferences), and use Find artwork to select an exact game edition. The key is session-only, or supplied through STEAMGRIDDB_API_KEY; no key is packaged or written to the library. Imports and selected builds try an exact name match when configured. Only game names and IDs are sent to SteamGridDB; no game files or keys are uploaded. Cached heroes, landscape covers and icons remain available offline. Unavailable art falls back to local art or initials. SteamGridDB is community artwork, not necessarily publisher-official. No downloaded artwork is bundled in the source release.
+
+Run Actions > NXFusion Desktop 0.31 Beta for NXFusion.exe and NXFusion.dmg; the game workflow still produces nxfusion.ipa. No new runtime, GPU or older-device compatibility changes. Live SteamGridDB requests require a valid user key. Native desktop packaging and device gameplay require separate testing.
+
+# NXFusion v0.29 Beta — Fusion Studio
 
 This is a source overlay for the supplied nxnative archive at commit
 `efdac60a0a3c5d03c83af4bf2bbbf4cfc6629cac`, not a second launcher or a new independent runtime.
 The upstream MIT license is included. The pinned source inherits upstream profiles;
 new titles follow the original survey/provisional-profile pipeline. Profiles and successful
 packaging do not prove gameplay. No copyrighted game data, game keys, or signed IPA is included.
+
+## v0.30 Beta — Studio and source-bound builds
+
+- Original Qt/PySide6 library and build studio with drag-and-drop game-file import, title-ID hints from filenames, local sidecar artwork, embedded IPA icon import and a generated placeholder when artwork is absent. Encrypted NSP/XCI artwork is not extracted; choose a local cover manually. Metadata hints are not proof of title identity.
+- Choose an original NSP/XCI/NUP/NX/NSZ/XCZ/ZIP package and the base title ID. The desktop build command hashes the local file and passes the expected SHA-256 to the existing private builder. The runner checks the actual downloaded file before unpacking. No automatic cloud upload: configure `GAME_ARCHIVE_URL` to that exact privately hosted file, and any required keys as private repository secrets. For multiple games or updates, use the correct ZIP. This does not change the engine or bypass platform signing.
+- Real GitHub run listing and selected-run job stages, validated download to a separate run folder as `nxfusion.ipa`. A successful build or download does not mean a game boots. Preflight-only builds produce no IPA.
+- **Desktop binaries:** in Actions, run **NXFusion Desktop 0.30 Beta** (`desktop-release.yml`). Windows runner packages `NXFusion.exe`, Apple silicon macOS runner packages `NXFusion.dmg` with the app. Download the respective Actions artifacts. Neither is included in this source ZIP. Release signing/notarization is not configured. GitHub CLI must be installed and authenticated separately for private builds.
+- Run from source with Python 3.12 and `python -m pip install -r requirements-desktop.txt`, then `python studio.py`. Older `desktop.py` is retained as a fallback. No new graphics engine patches; A14–A16 Switch 1 beta and all other existing chip routing remain unchanged. Native Qt GUI checks and macOS game compilation run in CI; physical device testing remains necessary.
+
+## v0.29 Beta — Fusion Studio
+
+- Redesigned local-first Library with a featured game banner, horizontal cover shelf, search, editable local cover art and persistent package metadata. Import your own IPA or macOS .app; a verified private download is automatically registered. Removing a library entry never deletes the original package. An IPA is located in Explorer/Finder, not played on Windows. macOS can open a locally installed compatible .app.
+- Four working views: Library, Builds, Performance and Settings. Build dispatch, run refresh, and checksum verification remain private GitHub CLI operations. Performance compares local guest logs and does not upload them. Settings store preferences, never keys or login tokens.
+- Python 3.10+ with Tk; Pillow is optional for covers and geometric artwork (`python -m pip install Pillow`). The fallback UI remains usable without it. GitHub CLI is required for remote builds, not local browsing. On macOS install a Python distribution with Tk support.
+- Desktop UI only: no new shader changes, gameplay optimizations or old-chip Switch 2 support. Local imports are unverified; downloaded package integrity is not a gameplay test.
+
+## v0.28 Beta — Desktop and private IPA downloads
+
+- Windows and macOS: launch `desktop.py` with Python 3.10+ (Tk) and authenticated GitHub CLI. Use `Start-NXFusion.cmd` on Windows or `Start-NXFusion.command` on macOS. Builds run on the configured Mac runner, not on Windows.
+- Enter your private builder repository (not the public source repo), title ID, game format and chip. The app dispatches the existing workflow using its configured private secrets, lists recent runs, and downloads the validated `nxfusion.ipa` with matching SHA-256 into a run-specific folder. Never publish game IPAs or keys.
+- Compare two guest logs with `python benchmark.py baseline.log candidate.log`. Matching game profile/GPU and comparable frame counts are required; manually match game version, scene, settings, device and OS. No speed or graphics superiority is established by these summaries alone.
+- A14–A16 Switch 1 remains beta, not device verified; Switch 2 is not enabled on these chips. Do not force the A20-only NX18 runtime onto unsupported devices.
+- No new renderer, shader fix or on-device benchmark is claimed. Existing source overlays and engine pins are unchanged.
+
+## v0.27 — Build validation and test backlog
+
+- New `ipa_guard.py` checks the main executable for a thin ARM64 iOS device Mach-O and valid load-command bounds. It rejects simulator/macOS binaries, unsafe ZIP member paths and duplicate members. The build report includes binary metadata. This does not prove signing, valid instructions for each chip, or gameplay.
+- `game-test-backlog.json` contains 98 title/platform leads from the supplied lists (50 Switch, 48 Switch 2, including editions and DLC). They start untested. `backlog.py` matches normalized names against the selected engine's actual profile inventory without inventing IDs. Ambiguous names remain ambiguous; no match is not proof of incompatibility. The workflow includes `backlog-matches.json`.
+- The selected engines and all 13 NXFusion overlay files are unchanged. Legacy A14–A16 remains a Switch 1 experiment. NX18 X2.0.2 stays isolated on A20; PC source workflow remains available. No new graphics fix or universal game support is claimed.
+- Switch 2 games have a larger memory budget than Switch 1. A CPU-compatible device still needs correct graphics translation, system service behavior, and enough memory. Do not force extra memory, ignore shader mismatches or disable thermal protections.
+- For private testing run source checks, preflight, build, then test boot, graphics, audio, controls and save/reload. Record actual results in the local ledger. The 1,000-game goal is not a verified count.
+
+## v0.26 — A14/A15/A16 beta build route
+
+- Older chips use the isolated, pinned [NXNative PR #488](https://github.com/seedds/nxnative/pull/488) CPU BC texture decoder (`9f2a895c56bd62422e901d70e0a982036c876749`). The PR was closed without merging and the authors did not test it on A14/A15/A16 hardware. Decoded textures use substantially more memory. This is not a guarantee that a game boots or renders correctly.
+- Select `engine: auto` (or `nxnative-legacy-a15-a16`), explicit `target_chip: a14`, `a15` or `a16`, your Switch 1 `game_title_id`, `program: auto`, `fps_mode: engine-default`, `memory_mode: engine-default`, `game_format: zip/nsp/xci/nsz/xcz`. Run `preflight_only: true` first. This runs a target-CPU compiler probe and the branch's BC decoder CPU tests on the Mac runner, not on an iPhone. Handheld mode, no Metal 4 pipeline archive, and capability-based BC fallback are retained. The older builder lacks the new `--title-id`/`--program` flags; the output profile and bundle identity are checked instead. NX/NUP, Switch 2 and nonzero programs are excluded from this route.
+- A14 (iPhone 12 family), A15 (iPhone 13 family and iPhone 14/14 Plus), A16 (iPhone 14 Pro and 15/15 Plus) are beta only. The legacy project requires iOS 26 or later. NX18 X2.0.2 remains A20-only for the iPhone workflow. No new GPU decoder, shader fix or hardware validation is claimed.
+- `python3 runtime_log.py gameapp.guest.log --expected-commit <full engine SHA>` produces a redacted numeric report of the latest boot, frame timings, GPU memory, thermal and fault indicators. It cannot prove correct graphics or gameplay. Keep raw logs private.
+- `playtest.py` now accepts validated pinned NX18 and legacy build reports as well as overlay reports. Counts remain per engine revision, and tester-reported evidence is not independent verification.
+- Public source checks need no games. Build commercial game IPAs only in a private builder repository. Keep game files, keys and logs out of public releases.
+
+## v0.25 — Isolated NX18 X2.0.2 route
+
+- `auto` selects the exact NX18 X2.0.2 release (`672d855e36cf182402a01ad20d00730eec1712a0`) for an explicitly supplied 0400-series base title ID on A20, with auto/program 0. This is an ID hint, not proof of platform or compatibility. For unknown IDs, select `nx18-x2-release` explicitly; automatic routing retains NXFusion otherwise. Switch 2 Edition sibling programs are not supported by this NX18 release; use NXFusion betaly instead. No fallback after a failed build is automatic.
+- NX18 gets a standalone NUP or NX directly. Mixed containers are rejected rather than silently choosing one. Dump folders remain supported. The original release wrapper, shader chain, compiler lock, Dynamic Fit, handheld defaults and memory management stay intact. No NXFusion overlays are applied to NX18. The pinned release refuses the untested-compiler override.
+- The release incorporates NX18 X2.0.1's fix for premature render-target release under ample memory, and X2.0.2's iPad CPU-check fix. This builder currently targets iPhones, not iPad. These fixes are inherited, not authored here or verified on our devices.
+- Keep FPS, memory and display settings at engine-default initially; use Balanced/Handheld in NX18 and leave frame generation off while investigating graphics. Do not force an older engine's Metal switches into NX18. If graphics are wrong, share the new run's log and screenshots; do not reuse shader libraries from a different engine.
+- Build reports record runtime family and explicitly leave graphics accuracy and device gameplay unverified. No new runtime or shader fixes are claimed by NXFusion v0.25. Requires GitHub macOS compilation and device testing.
+- Credits: [NX18](https://github.com/kencalx/NX18), [X2.0.2 release](https://github.com/kencalx/NX18/releases/tag/X2.0.2) (MIT), and [NXNative](https://github.com/seedds/nxnative) (MIT). Retain their license notices and dependency licenses; the NX18 source is fetched separately at build time.
 
 ## v0.12 changes
 
@@ -30,7 +85,7 @@ packaging do not prove gameplay. No copyrighted game data, game keys, or signed 
   slots and symbol indices before using them. Unknown types fail explicitly rather than being
   written as ABS64. This may reject previously tolerated layouts; test each title.
 * Do not write TLS relocation types 1028–1031 as ordinary symbol pointers. The default rejects
-  them. Experimental opt-in `DM_FUSION_GUEST_TLS=1` defers them to the linked guest SDK **only**
+  them. Beta opt-in `DM_FUSION_GUEST_TLS=1` defers them to the linked guest SDK **only**
   if that SDK is known to initialize them. Isolated NROs still reject TLS. This is not a generic
   implementation of TLS. The approach was informed by S2Arm's relocation classification,
   https://github.com/jhaizhou-ops/S2Arm/blob/ddd30128fea9a55efb692217aa79cb83e2b28c87/runtime/src/reloc_class.h .
@@ -46,7 +101,7 @@ packaging do not prove gameplay. No copyrighted game data, game keys, or signed 
    `apply.py`, `manifest.json`, `overlay/`) to the root of your private builder repository. Replace
    the prior build.yml if desired; avoid leaving duplicate workflows. Keep your own existing secrets
    `GAME_ARCHIVE_URL` and, for encrypted inputs requiring keys, `KEYS_BASE64`. Do not share either.
-2. Actions → NXFusion - v0.24 Native Source Builder → Run workflow.
+2. Actions → NXFusion - v0.29 Native Source Builder (Beta) → Run workflow.
 3. For Jump Force choose `nxnative-jump-force`, `a20`, title `0100183010F12000`, `game_version: v458752` (or auto; the dedicated mode selects v458752), `sonic_update: auto`, `program: auto`, `fps_mode: engine-default`,
    `memory_mode: engine-default`, `crimson_launcher: false`, correct game_format. Leave untested Metal
    and shader workarounds off. For older Jump Force updates select general nxfusion mode instead; they are not supported by the official 1.08 profile.
@@ -88,7 +143,7 @@ The supported target is the Nintendo Switch family, not every Nintendo platform.
 
 ## v0.14: newer SDK relocation alignment
 
-`dm/tools/mod_layout.py` now preserves NONE and guest-managed TLS relocations during 4 KB to 16 KB page relayout. TLS destination offsets move; TLS addends remain unchanged. Table bounds and descriptor width are checked. Guest TLS remains experimental and opt-in at runtime, not a new default. Fourteen table-level regression tests and 56 desktop/reference tests pass; the existing C loader/relocation harnesses pass under GCC and Clang. Full rewriter integration is not run here (Capstone unavailable), and no Apple game execution has been tested. Read `RESEARCH-v0.14.md` at the distribution root for provenance and limitations.
+`dm/tools/mod_layout.py` now preserves NONE and guest-managed TLS relocations during 4 KB to 16 KB page relayout. TLS destination offsets move; TLS addends remain unchanged. Table bounds and descriptor width are checked. Guest TLS remains beta and opt-in at runtime, not a new default. Fourteen table-level regression tests and 56 desktop/reference tests pass; the existing C loader/relocation harnesses pass under GCC and Clang. Full rewriter integration is not run here (Capstone unavailable), and no Apple game execution has been tested. Read `RESEARCH-v0.14.md` at the distribution root for provenance and limitations.
 
 ## v0.15: build choices and Jump Force
 `nxnative-jump-force` uses the NXFusion source with the restored build-gated Jump Force probe. Set `game_version` to `v196608` if that is the locally owned update. After rebuilding, collect the guest log lines beginning `NXFusion JF` along with the crash/backtrace. Do not interpret early nulls as failure without comparing the crash-time state. The probe does not modify the game.
@@ -152,7 +207,7 @@ without source is insufficient. No game licenses or developer accounts included.
 
 1. Upload the package contents to the root of your private GitHub repository.
    Preserve both `.github/workflows/build.yml` and `.github/workflows/pc-port.yml`.
-2. Actions → NXFusion - v0.24 PC Source Port Builder → Run workflow.
+2. Actions → NXFusion - v0.29 PC Source Port Builder (Beta) → Run workflow.
 3. For the original bundled smoke example, leave `source_path` as
    `examples/pc-port-smoke`, `target` as `FusionSmoke`, `app_name` as
    `FusionSmoke.app`. Run preflight first; then start a new run with it off.
@@ -175,9 +230,9 @@ Do not upload proprietary source/assets without authorization.
 
 Pinned upstream `efdac60a0a3c5d03c83af4bf2bbbf4cfc6629cac` (three commits beyond v0.22), including Metal shader cache and graphics fixes. The upstream comparison reported no overlapping changes in the original overlay paths. All 13 local overlay files and the PC source-port workflow remain in place. On a fresh runner the normal hash guards must still pass.
 
-NUP selection now tolerates common archive metadata and README files, while preserving mixed game/DLC inputs and dump layouts. `switch2_profile_policy=warn` permits experimental builds; `require-profile` rejects explicitly requested 0400-series titles or versions missing from the inventory and rejects provisional/unmatched logs. The 0400 ID family is a hint, not proof of platform or gameplay. Specify your actual game title ID for the strict option. Leave game version and FPS at engine-default/auto and use the actual device chip. Do not disable safety checks to force unsupported builds. A build, matching profile or valid IPA does not establish playable gameplay. No new iPhone device validation was performed; 100% Switch 2 compatibility is not claimed.
+NUP selection now tolerates common archive metadata and README files, while preserving mixed game/DLC inputs and dump layouts. `switch2_profile_policy=warn` permits beta builds; `require-profile` rejects explicitly requested 0400-series titles or versions missing from the inventory and rejects provisional/unmatched logs. The 0400 ID family is a hint, not proof of platform or gameplay. Specify your actual game title ID for the strict option. Leave game version and FPS at engine-default/auto and use the actual device chip. Do not disable safety checks to force unsupported builds. A build, matching profile or valid IPA does not establish playable gameplay. No new iPhone device validation was performed; 100% Switch 2 compatibility is not claimed.
 
 
 ## v0.24 — Both Nintendo Switch generations
 
-The upstream revision and 13 runtime overlays are unchanged from v0.23. The builder now accepts explicit nonnegative program indexes up to 4095 (upstream still validates whether the game contains that program), replacing the old 0–2 selector. `game_profile_policy` replaces `switch2_profile_policy`: `warn` permits experimental titles from either generation, and `require-profile` checks both generations and requires a non-provisional profile ID in the build log, including auto-detected titles. Explicit multi-program inputs defer strict validation until the actual profile is selected. A missing warning is no longer sufficient for strict mode. This is a log-based check, not an independent build-ID or device test. Private failed builds can upload a small diagnostic JSON (stage category, profile status and ID) without copying raw logs, keys, game files or IPAs into that artifact. The PC source workflow remains separate. No new game playability or device support is claimed. Use engine-default FPS and memory while diagnosing compatibility, and supply your own authorized files privately.
+The upstream revision and 13 runtime overlays are unchanged from v0.23. The builder now accepts explicit nonnegative program indexes up to 4095 (upstream still validates whether the game contains that program), replacing the old 0–2 selector. `game_profile_policy` replaces `switch2_profile_policy`: `warn` permits beta titles from either generation, and `require-profile` checks both generations and requires a non-provisional profile ID in the build log, including auto-detected titles. Explicit multi-program inputs defer strict validation until the actual profile is selected. A missing warning is no longer sufficient for strict mode. This is a log-based check, not an independent build-ID or device test. Private failed builds can upload a small diagnostic JSON (stage category, profile status and ID) without copying raw logs, keys, game files or IPAs into that artifact. The PC source workflow remains separate. No new game playability or device support is claimed. Use engine-default FPS and memory while diagnosing compatibility, and supply your own authorized files privately.

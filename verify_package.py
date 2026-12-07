@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 
 def verify(root):
     root = Path(root).resolve()
-    required = ('apply.py', 'manifest.json', 'UPSTREAM-LICENSE.txt', '.github/workflows/build.yml', 'README.md', 'compatibility.py', 'tests/test_compatibility.py', 'playtest.py', 'tests/test_playtest.py', 'pc_port.py', 'tests/test_pc_port.py', 'tests/test_switch2.py', 'tests/test_switch_family.py', '.github/workflows/pc-port.yml', 'examples/pc-port-smoke/CMakeLists.txt', 'examples/pc-port-smoke/main.m', 'examples/pc-port-smoke/motion.c')
+    required = ('artwork.py', 'tests/test_artwork.py', 'studio.py', 'game_import.py', 'requirements-desktop.txt', 'assets/nxfusion.png', '.github/workflows/desktop-release.yml', 'tests/test_game_import.py', 'library_store.py', 'tests/test_library_store.py', 'desktop.py', 'desktop_core.py', 'benchmark.py', 'Start-NXFusion.cmd', 'Start-NXFusion.command', 'tests/test_desktop.py', 'ipa_guard.py', 'backlog.py', 'game-test-backlog.json', 'tests/test_ipa_guard.py', 'tests/test_backlog.py', 'apply.py', 'manifest.json', 'UPSTREAM-LICENSE.txt', '.github/workflows/build.yml', 'README.md', 'compatibility.py', 'tests/test_compatibility.py', 'playtest.py', 'tests/test_playtest.py', 'pc_port.py', 'tests/test_pc_port.py', 'tests/test_switch2.py', 'tests/test_switch_family.py', 'nx18_policy.py', 'tests/test_nx18_policy.py', 'legacy_policy.py', 'tests/test_legacy_policy.py', 'runtime_log.py', 'tests/test_runtime_log.py', '.github/workflows/pc-port.yml', 'examples/pc-port-smoke/CMakeLists.txt', 'examples/pc-port-smoke/main.m', 'examples/pc-port-smoke/motion.c')
     for name in required:
         if not (root / name).is_file():
             raise ValueError(f'Missing required file: {name}')
@@ -19,6 +19,12 @@ def verify(root):
     workflow = (root / '.github/workflows/build.yml').read_text(encoding='utf-8')
     if f'expected={commit} ;;' not in workflow or f'v{version} Native Source Builder' not in workflow:
         raise ValueError('Workflow and manifest revision/version mismatch')
+    from nx18_policy import NX18_PIN
+    if f'expected={NX18_PIN} ;;' not in workflow:
+        raise ValueError('NX18 release pin mismatch')
+    from legacy_policy import LEGACY_PIN
+    if f'expected={LEGACY_PIN} ;;' not in workflow:
+        raise ValueError('Legacy engine pin mismatch')
     files = manifest['files']
     if not isinstance(files, dict) or not files:
         raise ValueError('Empty source overlay manifest')

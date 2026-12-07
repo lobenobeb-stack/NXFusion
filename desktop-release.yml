@@ -1,0 +1,62 @@
+name: NXFusion Desktop 0.31 Beta
+"on":
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install desktop dependencies
+        run: python -m pip install -r requirements-desktop.txt
+      - name: Check source and GUI navigation
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python verify_package.py
+          python tests/test_game_import.py
+          python tests/test_artwork.py
+          python tests/test_desktop.py
+          python tests/test_library_store.py
+          python studio.py --smoke
+      - name: Package Windows executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name NXFusion --icon assets/nxfusion.ico --add-data 'assets:assets' studio.py
+          if (!(Test-Path dist/NXFusion.exe)) { throw 'Missing Windows executable' }
+      - name: Package macOS app and disk image
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m PyInstaller --noconfirm --clean --windowed --name NXFusion --icon assets/nxfusion.icns --add-data 'assets:assets' --osx-bundle-identifier org.nxfusion.studio studio.py
+          test -d dist/NXFusion.app
+          mkdir dmg-stage
+          ditto dist/NXFusion.app dmg-stage/NXFusion.app
+          ln -s /Applications dmg-stage/Applications
+          hdiutil create -volname 'NXFusion 0.31 Beta' -srcfolder dmg-stage -format UDZO -ov dist/NXFusion.dmg
+          hdiutil verify dist/NXFusion.dmg
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: NXFusion-Windows-Beta
+          path: dist/NXFusion.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: NXFusion-macOS-Beta
+          path: dist/NXFusion.dmg
+          if-no-files-found: error
