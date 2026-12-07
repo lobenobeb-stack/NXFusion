@@ -11,8 +11,13 @@ class ImportTests(unittest.TestCase):
         self.source=self.root/'Example [0100183010F12000][v0].nsp';self.source.write_bytes(b'local fixture')
     def test_source(self):
         i=inspect_source(self.source);self.assertEqual(i['title_id'],'0100183010F12000');self.assertEqual(i['name'],'Example');self.assertFalse(i['verified'])
-    def test_sidecar(self):
-        p=self.source.with_suffix('.png');p.write_bytes(b'art');self.assertEqual(inspect_source(self.source)['cover'],str(p))
+        def test_sidecar(self):
+        p = self.source.with_suffix('.png')
+        p.write_bytes(b'art')
+        self.assertEqual(
+            Path(inspect_source(self.source)['cover']).resolve(),
+            p.resolve()
+        )
     def test_hash(self):
         h=file_sha256(self.source);self.assertEqual(h,hashlib.sha256(b'local fixture').hexdigest());check_expected_input(self.source,h)
         self.source.write_bytes(b'different')
