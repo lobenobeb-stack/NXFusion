@@ -1,4 +1,4 @@
-name: NXFusion - v0.32 PC Source Port Builder (Beta)
+name: NXFusion - v0.34 PC Source Port Builder (Beta)
 "on":
   workflow_dispatch:
     inputs:

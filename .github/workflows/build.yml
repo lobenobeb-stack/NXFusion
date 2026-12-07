@@ -1,4 +1,4 @@
-name: NXFusion - v0.32 Native Source Builder (Beta)
+name: NXFusion - v0.34 Native Source Builder (Beta)
 
 "on":
   workflow_dispatch:
@@ -712,7 +712,7 @@ jobs:
               name = next(n for n in z.namelist() if n.startswith('Payload/') and n.count('/') == 2 and n.endswith('.app/Info.plist'))
               info = plistlib.loads(z.read(name))
           report = {
-              'builder_version': '0.32',
+              'builder_version': '0.34',
               'source_sha256_verified': os.environ.get('GAME_SHA256') or None,
               'engine': os.environ['ENGINE'],
               'engine_commit': pathlib.Path('engine-commit.txt').read_text().strip(),
@@ -772,7 +772,7 @@ jobs:
         if: ${{ !inputs.preflight_only }}
         uses: actions/upload-artifact@v4
         with:
-          name: NXFusion-v032-beta-${{ steps.resolve_engine.outputs.engine }}-${{ github.run_id }}
+          name: NXFusion-v034-beta-${{ steps.resolve_engine.outputs.engine }}-${{ github.run_id }}
           path: ${{ env.WORK }}/output/
           compression-level: 0
           retention-days: 1

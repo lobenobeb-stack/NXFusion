@@ -1,3 +1,9 @@
+# NXFusion 0.34 Beta — Local Builder / Windows shader preflight
+
+Adds Windows compiler path selection and automatic missing LLVM/.NET/zstd setup using the pinned NX2Apple fetchers. Requires actual ARM64 compile/link and Metal AIR/metallib probe success before local game compilation. No FPS/resolution controls; no GitHub account required for local builds. The Apple tools/SDK and per-game runtime shader capture are not bundled or certified.
+
+Local Build is the default route; no repository or GitHub account required. It uses pinned upstream nxnative on Mac and the credited NX2Apple Windows adapter on Windows. Setup downloads source and Python dependencies; Git, Python and platform SDK/compiler tools still need installation. The local backend does not apply NXFusion overlays or guarantee older-chip compatibility. Cloud builds remain optional in Settings. See LOCAL-SETUP.md.
+
 # NXFusion v0.32 Beta — Native Mac game route
 
 Adds a local Mac Games build tab and a Play on Mac action for `.app` bundles. See [MAC-SETUP.md](MAC-SETUP.md) for the external pinned engine and prerequisites. Existing iPhone workflows remain available. No physical game or desktop binary validation is claimed for this version.
