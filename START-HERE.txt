@@ -1,3 +1,7 @@
+NXFusion 0.32 Beta
+
+Mac games: read MAC-SETUP.md for the local Apple Silicon build and launch route.
+
 NXFusion Studio 0.31 Beta
 ========================
 This is the COMPLETE SOURCE package, not an EXE, DMG or a game IPA.

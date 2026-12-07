@@ -1,3 +1,7 @@
+# NXFusion v0.32 Beta — Native Mac game route
+
+Adds a local Mac Games build tab and a Play on Mac action for `.app` bundles. See [MAC-SETUP.md](MAC-SETUP.md) for the external pinned engine and prerequisites. Existing iPhone workflows remain available. No physical game or desktop binary validation is claimed for this version.
+
 # NXFusion v0.31 Beta — Full-color library
 
 The Qt desktop interface uses black, charcoal and white controls with unchanged full-color SteamGridDB images. Import a local package, enter your own SteamGridDB API key in Settings (https://www.steamgriddb.com/profile/preferences), and use Find artwork to select an exact game edition. The key is session-only, or supplied through STEAMGRIDDB_API_KEY; no key is packaged or written to the library. Imports and selected builds try an exact name match when configured. Only game names and IDs are sent to SteamGridDB; no game files or keys are uploaded. Cached heroes, landscape covers and icons remain available offline. Unavailable art falls back to local art or initials. SteamGridDB is community artwork, not necessarily publisher-official. No downloaded artwork is bundled in the source release.

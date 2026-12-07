@@ -1,0 +1,2 @@
+# Preserve exact verified overlay hashes on every platform.
+overlay/** -text

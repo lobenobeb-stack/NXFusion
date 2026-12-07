@@ -1,4 +1,4 @@
-"""NXFusion Studio 0.31 Beta. Real private build dispatch; no bundled games."""
+"""NXFusion Studio 0.32 Beta. Real private build dispatch; no bundled games."""
 import json, sys, threading, tempfile, os
 from pathlib import Path
 from PySide6.QtCore import Qt, Signal, QObject, QSize
@@ -10,6 +10,7 @@ from desktop_core import gh, private_repo, dispatch_args, download
 from game_import import file_sha256, FORMATS
 from benchmark import compare
 from runtime_log import analyze
+from mac_build import build_mac, launch_mac, require_mac
 
 STYLE='''QWidget{background:#0b0b0b;color:#f5f5f5;font-size:13px;font-family:"Segoe UI","Helvetica Neue",sans-serif;} QLabel#brand{font-size:22px;font-weight:800;} QLabel#heading{font-size:27px;font-weight:700;} QLabel#heroTitle{font-size:42px;font-weight:800;color:white;} QLabel#muted{color:#b2b2b2;} QFrame#panel{background:#171717;border:1px solid #303030;border-radius:14px;} QFrame#panel QLabel,QFrame#hero QLabel{background:transparent;} QFrame#hero{background:transparent;border:0;} QPushButton{background:#202020;border:1px solid #3c3c3c;border-radius:18px;padding:9px 17px;font-weight:600;} QPushButton:hover{background:#363636;} QPushButton:disabled{color:#707070;} QPushButton#primary,QPushButton:checked{background:#f4f4f4;color:#111;border:1px solid white;} QLineEdit,QComboBox,QPlainTextEdit,QListWidget{background:#141414;border:1px solid #303030;border-radius:9px;padding:8px;selection-background-color:#555;} QListWidget::item{padding:6px;border:2px solid transparent;border-radius:10px;} QListWidget::item:selected{background:#262626;border:2px solid #f4f4f4;} QProgressBar{border:0;background:#292929;border-radius:5px;text-align:center;} QProgressBar::chunk{background:#eee;border-radius:5px;}''' 
 
@@ -54,13 +55,13 @@ class Worker(QObject):
 class Studio(QMainWindow):
     def __init__(self,store=None):
         super().__init__();self.store=store or Library();self.selected=None;self.busy=False;self.runs=[];self.runs_repo='';self.bridge=Worker();self.bridge.done.connect(self.finish);self.callback=None
-        self.setWindowTitle('NXFusion Studio · 0.31 Beta'); self.setWindowIcon(QIcon(str(Path(__file__).resolve().parent / "assets/nxfusion.png")));self.resize(1240,820);self.setMinimumSize(940,700);self.setAcceptDrops(True)
+        self.setWindowTitle('NXFusion Studio · 0.32 Beta'); self.setWindowIcon(QIcon(str(Path(__file__).resolve().parent / "assets/nxfusion.png")));self.resize(1240,820);self.setMinimumSize(940,700);self.setAcceptDrops(True)
         root=QWidget();self.setCentralWidget(root);v=QVBoxLayout(root);v.setContentsMargins(26,20,26,18);v.setSpacing(16)
-        top=QHBoxLayout();top.addWidget(label('NXFusion','brand'));top.addWidget(label('0.31 BETA','muted'));top.addStretch();self.nav={};self.stack=QStackedWidget()
-        for n in ('Library','Builds','Import','Performance','Settings'):
+        top=QHBoxLayout();top.addWidget(label('NXFusion','brand'));top.addWidget(label('0.32 BETA','muted'));top.addStretch();self.nav={};self.stack=QStackedWidget()
+        for n in ('Library','Builds','Mac Games','Import','Performance','Settings'):
             b=button(n,lambda _,n=n:self.show_page(n));b.setCheckable(True);self.nav[n]=b;top.addWidget(b)
         top.addWidget(button('+ Import game',self.import_dialog,True));v.addLayout(top);v.addWidget(self.stack,1)
-        self.pages={};self.make_library();self.make_build();self.make_import();self.make_performance();self.make_settings()
+        self.pages={};self.make_library();self.make_build();self.make_mac();self.make_import();self.make_performance();self.make_settings()
         foot=QHBoxLayout();self.status=label('Local library · Ready','muted');foot.addWidget(self.status,1);foot.addWidget(label('PRIVATE BUILDS  /  nxfusion.ipa','muted'));v.addLayout(foot);self.refresh_library();self.show_page('Library')
     def page(self,name):
         w=QWidget();l=QVBoxLayout(w);l.setContentsMargins(0,0,0,0);l.setSpacing(12);self.pages[name]=self.stack.addWidget(w);return l
@@ -68,10 +69,10 @@ class Studio(QMainWindow):
         self.stack.setCurrentIndex(self.pages[name]);[b.setChecked(k==name) for k,b in self.nav.items()]
     def make_library(self):
         l=self.page('Library');top=QHBoxLayout();top.addWidget(label('Your collection','heading'));top.addStretch();self.search=QLineEdit();self.search.setPlaceholderText('Search games or title ID');self.search.textChanged.connect(self.refresh_library);top.addWidget(self.search);l.addLayout(top)
-        self.hero=Hero();col=QVBoxLayout(self.hero);col.setContentsMargins(30,25,30,28);col.addStretch();self.hero_title=label('Import your first game','heroTitle');col.addWidget(self.hero_title);self.hero_meta=label('Add an owned package or a finished IPA.','muted');col.addWidget(self.hero_meta);row=QHBoxLayout();row.addWidget(button('▶  Build for iPhone',self.use_selected,True));row.addWidget(button('Find artwork',self.find_art));row.addWidget(button('Change cover',self.change_art));row.addWidget(button('Locate file',self.locate));row.addWidget(button('Remove',self.remove));row.addStretch();col.addLayout(row);l.addWidget(self.hero,3)
+        self.hero=Hero();col=QVBoxLayout(self.hero);col.setContentsMargins(30,25,30,28);col.addStretch();self.hero_title=label('Import your first game','heroTitle');col.addWidget(self.hero_title);self.hero_meta=label('Add an owned package or a finished IPA.','muted');col.addWidget(self.hero_meta);row=QHBoxLayout();self.primary_action=button('▶  Build for iPhone',self.primary_selected,True);row.addWidget(self.primary_action);row.addWidget(button('Build for Mac',self.use_mac_source));row.addWidget(button('Find artwork',self.find_art));row.addWidget(button('Change cover',self.change_art));row.addWidget(button('Locate file',self.locate));row.addWidget(button('Remove',self.remove));row.addStretch();col.addLayout(row);l.addWidget(self.hero,3)
         bar=QHBoxLayout();bar.addWidget(label('Recently added','heading'));bar.addStretch();bar.addWidget(button('Refresh artwork',self.find_art));l.addLayout(bar);self.cards=QListWidget();self.cards.setViewMode(QListWidget.IconMode);self.cards.setResizeMode(QListWidget.Adjust);self.cards.setMovement(QListWidget.Static);self.cards.setIconSize(QSize(224,126));self.cards.setGridSize(QSize(246,168));self.cards.currentItemChanged.connect(self.select_card);self.cards.setMinimumHeight(185);l.addWidget(self.cards,2)
     def make_import(self):
-        l=self.page('Import');l.addWidget(label('Add your games','heading'));l.addWidget(label('Drop a game file anywhere, or select a file. SteamGridDB retrieves artwork by game name only.','muted'));l.addWidget(button('Choose game package or IPA',self.import_dialog,True));l.addStretch()
+        l=self.page('Import');l.addWidget(label('Add your games','heading'));l.addWidget(label('Drop a game file anywhere, or select a file. SteamGridDB retrieves artwork by game name only.','muted'));l.addWidget(button('Choose game package or IPA',self.import_dialog,True));l.addWidget(button('Import macOS .app',self.import_mac_app));l.addStretch()
     def client(self):
         return ArtworkClient(self.art_key.text() or os.environ.get('STEAMGRIDDB_API_KEY',''), self.store.root/'artwork')
     def find_art(self):
@@ -109,7 +110,7 @@ class Studio(QMainWindow):
     def select_card(self,item,old):
         self.selected=item.data(Qt.UserRole) if item else None;self.render_hero()
     def render_hero(self):
-        game=self.selected;self.hero.game=game;self.hero.update();self.hero_title.setText(game['name'] if game else 'Import your first game');self.hero_meta.setText('  ·  '.join([game['kind'].upper(),game.get('title_id') or 'Title ID not detected','Package verified / gameplay untested' if game.get('verified') else 'Beta · not device verified']) if game else 'Your own game files stay local until you configure a private build source.')
+        game=self.selected;self.primary_action.setText('▶  Play on Mac' if game and game['kind']=='app' else '▶  Build for iPhone');self.hero.game=game;self.hero.update();self.hero_title.setText(game['name'] if game else 'Import your first game');self.hero_meta.setText('  ·  '.join([game['kind'].upper(),game.get('title_id') or 'Title ID not detected','Package verified / gameplay untested' if game.get('verified') else 'Beta · not device verified']) if game else 'Your own game files stay local until you configure a private build source.')
     def import_dialog(self):
         p,_=QFileDialog.getOpenFileName(self,'Import game or IPA','','Game packages (*.nsp *.xci *.nsz *.xcz *.nup *.nx *.zip *.ipa);;All files (*)')
         if p:self.add(p)
@@ -144,6 +145,62 @@ class Studio(QMainWindow):
         if not self.busy and not self.source.get('hero') and (self.art_key.text() or os.environ.get('STEAMGRIDDB_API_KEY')):
             try:self.fetch_art(self.source,self.client())
             except ValueError as e:self.error(e)
+    def primary_selected(self):
+        if self.selected and self.selected['kind']=='app':
+            self.play_mac()
+        else:self.use_selected()
+    def play_mac(self):
+        if not self.selected or self.selected['kind']!='app':return self.error('Select an installed macOS game app.')
+        try:
+            require_mac()
+            if QMessageBox.question(self,'Open Mac game','Open this trusted local application? macOS security checks still apply.') != QMessageBox.Yes:return
+            path=self.selected['path'];self.task(lambda:launch_mac(path),lambda _:self.log.appendPlainText('Launch requested; gameplay not verified.'))
+        except Exception as e:self.error(e)
+    def import_mac_app(self):
+        # Native Finder dialogs can treat app bundles as files; Qt directory dialog permits explicit selection.
+        p=QFileDialog.getExistingDirectory(self,'Select a macOS .app bundle',options=QFileDialog.DontUseNativeDialog|QFileDialog.ShowDirsOnly)
+        if p:
+            if Path(p).suffix.lower()!='.app':return self.error('Select the .app directory itself.')
+            self.add(p)
+    def make_mac(self):
+        l=self.page('Mac Games');l.addWidget(label('Native Mac game builder','heading'))
+        l.addWidget(label('Apple Silicon only. Uses a locally prepared pinned nxnative checkout and Python environment. No cloud upload. See MAC-SETUP.md.','muted'))
+        form=QFormLayout();self.mac_engine=QLineEdit(self.store.settings.get('mac_engine',''));self.mac_python=QLineEdit(self.store.settings.get('mac_python',''));self.mac_source=QLineEdit();self.mac_keys=QLineEdit();self.mac_title=QLineEdit();self.mac_version=QLineEdit('auto')
+        self.mac_keys.setEchoMode(QLineEdit.Password)
+        for title,field in [('Prepared engine folder',self.mac_engine),('Python executable (venv)',self.mac_python),('Owned game file or folder',self.mac_source),('Own key file (if required)',self.mac_keys),('Title ID (optional)',self.mac_title),('Game version',self.mac_version)]:form.addRow(title,field)
+        l.addLayout(form)
+        row=QHBoxLayout();row.addWidget(button('Select game file',self.choose_mac_file));row.addWidget(button('Select game folder',self.choose_mac_folder));row.addWidget(button('Import finished .app',self.import_mac_app));l.addLayout(row)
+        l.addWidget(button('Build for Mac',self.start_mac,True));l.addWidget(label('Build output and private log are saved to a new local folder. Successful packaging does not establish gameplay.','muted'))
+        l.addWidget(button('Open local build folder',self.open_mac_folder));l.addStretch()
+    def choose_mac_file(self):
+        p,_=QFileDialog.getOpenFileName(self,'Choose owned game','','Game packages (*.nsp *.xci *.nsz *.xcz *.nup *.nx *.zip)')
+        if p:self.mac_source.setText(p)
+    def choose_mac_folder(self):
+        p=QFileDialog.getExistingDirectory(self,'Choose owned game folder')
+        if p:self.mac_source.setText(p)
+    def use_mac_source(self):
+        if self.selected and self.selected['kind'] in FORMATS:
+            self.mac_source.setText(self.selected['path']);self.mac_title.setText(self.selected.get('title_id',''))
+        self.show_page('Mac Games')
+    def open_mac_folder(self):
+        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtCore import QUrl
+        p=self.store.root/'mac-builds';p.mkdir(parents=True,exist_ok=True);QDesktopServices.openUrl(QUrl.fromLocalFile(str(p)))
+    def start_mac(self):
+        try:
+            require_mac()
+            if self.busy:return self.error('Another action is running.')
+            engine,python,source,keys,title,version=[f.text().strip() for f in (self.mac_engine,self.mac_python,self.mac_source,self.mac_keys,self.mac_title,self.mac_version)]
+            if not all((engine,python,source)):raise ValueError('Enter the prepared engine, Python executable and owned game source.')
+            if QMessageBox.question(self,'Local Mac build','Build with your trusted local engine? Game files and keys remain local.')!=QMessageBox.Yes:return
+            self.store.settings.update(mac_engine=engine,mac_python=python);self.store.save()
+            root=self.store.root/'mac-builds';root.mkdir(parents=True,exist_ok=True)
+            folder=Path(tempfile.mkdtemp(prefix='game-',dir=root));output=folder/'Game.app'
+            self.mac_keys.clear();self.log.appendPlainText('Local Mac build log: '+str(folder/'mac-build.log'))
+            def done(app):
+                item=self.store.add(app);self.selected=item;self.refresh_library();self.show_page('Library');self.log.appendPlainText('Mac app packaged: '+str(app));self.status.setText('Mac game packaged · playtest required')
+            self.task(lambda:build_mac(engine,python,source,output,keys or None,title,version),done)
+        except Exception as e:self.error(e)
     def make_build(self):
         l=self.page('Builds');l.addWidget(label('Build studio','heading'));self.source=None
         split=QSplitter();left=QFrame();left.setObjectName('panel');a=QVBoxLayout(left);a.setContentsMargins(18,18,18,18);r=QHBoxLayout();self.build_art=QLabel();self.build_art.setPixmap(art(None,150,84));r.addWidget(self.build_art);self.source_name=label('Select an imported game','heading');r.addWidget(self.source_name,1);a.addLayout(r);a.addWidget(button('Choose source package',self.choose_source));form=QFormLayout();self.title=QLineEdit();self.title.setPlaceholderText('16-digit base title ID');self.chip=QComboBox();self.chip.addItems(['a20','a19','a18','a17-pro','a17-plus','a16','a15','a14']);self.fmt=QComboBox();self.fmt.addItems(list(FORMATS));self.version=QLineEdit('auto');self.runner=QComboBox();self.runner.addItems(['xcode-27','xcode-27-xlarge','nxnative-mac']);self.preflight=QCheckBox('Preflight only (no IPA)');form.addRow('Title ID',self.title);form.addRow('Target chip',self.chip);form.addRow('Input format',self.fmt);form.addRow('Game version',self.version);form.addRow('Mac runner',self.runner);a.addLayout(form);a.addWidget(self.preflight);a.addWidget(label('Output: nxfusion.ipa\nPrivate GAME_ARCHIVE_URL must point to this exact source file.','muted'));a.addWidget(button('Start build',self.start_build,True));a.addStretch();split.addWidget(left)

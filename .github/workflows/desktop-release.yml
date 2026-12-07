@@ -1,4 +1,4 @@
-name: NXFusion Desktop 0.31 Beta
+name: NXFusion Desktop 0.32 Beta
 "on":
   workflow_dispatch:
 permissions:
@@ -25,6 +25,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           python verify_package.py
+          python tests/test_mac_build.py
           python tests/test_game_import.py
           python tests/test_artwork.py
           python tests/test_desktop.py
@@ -46,7 +47,7 @@ jobs:
           mkdir dmg-stage
           ditto dist/NXFusion.app dmg-stage/NXFusion.app
           ln -s /Applications dmg-stage/Applications
-          hdiutil create -volname 'NXFusion 0.31 Beta' -srcfolder dmg-stage -format UDZO -ov dist/NXFusion.dmg
+          hdiutil create -volname 'NXFusion 0.32 Beta' -srcfolder dmg-stage -format UDZO -ov dist/NXFusion.dmg
           hdiutil verify dist/NXFusion.dmg
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
