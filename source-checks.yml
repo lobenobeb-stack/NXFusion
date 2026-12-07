@@ -13,6 +13,12 @@ name: NXFusion - Source Checks (no game files)
       - 'legacy_policy.py'
       - 'runtime_log.py'
       - 'studio.py'
+      - 'appearance.py'
+      - 'appearance_qt.py'
+      - 'mac_build.py'
+      - 'local_build.py'
+      - 'fusion_engine.py'
+      - 'THIRD-PARTY-NOTICES.md'
       - 'artwork.py'
       - 'game_import.py'
       - 'requirements-desktop.txt'
@@ -41,6 +47,12 @@ name: NXFusion - Source Checks (no game files)
       - 'legacy_policy.py'
       - 'runtime_log.py'
       - 'studio.py'
+      - 'appearance.py'
+      - 'appearance_qt.py'
+      - 'mac_build.py'
+      - 'local_build.py'
+      - 'fusion_engine.py'
+      - 'THIRD-PARTY-NOTICES.md'
       - 'artwork.py'
       - 'game_import.py'
       - 'requirements-desktop.txt'
@@ -71,6 +83,11 @@ jobs:
         run: python3 verify_package.py
       - name: Test desktop build controls and benchmark comparison
         run: |
+          python3 tests/test_appearance.py
+          python3 tests/test_fusion_engine.py
+          python3 tests/test_local_build.py
+          python3 tests/test_recent_mac.py
+          python3 tests/test_mac_build.py
           python3 tests/test_desktop.py
           python3 tests/test_library_store.py
           python3 tests/test_game_import.py
