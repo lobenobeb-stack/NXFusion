@@ -1,0 +1,110 @@
+name: NXFusion - Source Checks (no game files)
+"on":
+  workflow_dispatch:
+  push:
+    paths:
+      - 'overlay/**'
+      - 'tests/**'
+      - 'manifest.json'
+      - 'apply.py'
+      - 'verify_package.py'
+      - 'compatibility.py'
+      - 'nx18_policy.py'
+      - 'legacy_policy.py'
+      - 'runtime_log.py'
+      - 'studio.py'
+      - 'artwork.py'
+      - 'game_import.py'
+      - 'requirements-desktop.txt'
+      - 'assets/**'
+      - 'desktop.py'
+      - 'desktop_core.py'
+      - 'library_store.py'
+      - 'benchmark.py'
+      - 'Start-NXFusion.*'
+      - 'ipa_guard.py'
+      - 'backlog.py'
+      - 'game-test-backlog.json'
+      - 'playtest.py'
+      - 'pc_port.py'
+      - 'examples/**'
+      - '.github/workflows/**'
+  pull_request:
+    paths:
+      - 'overlay/**'
+      - 'tests/**'
+      - 'manifest.json'
+      - 'apply.py'
+      - 'verify_package.py'
+      - 'compatibility.py'
+      - 'nx18_policy.py'
+      - 'legacy_policy.py'
+      - 'runtime_log.py'
+      - 'studio.py'
+      - 'artwork.py'
+      - 'game_import.py'
+      - 'requirements-desktop.txt'
+      - 'assets/**'
+      - 'desktop.py'
+      - 'desktop_core.py'
+      - 'library_store.py'
+      - 'benchmark.py'
+      - 'Start-NXFusion.*'
+      - 'ipa_guard.py'
+      - 'backlog.py'
+      - 'game-test-backlog.json'
+      - 'playtest.py'
+      - 'pc_port.py'
+      - 'examples/**'
+      - '.github/workflows/**'
+permissions:
+  contents: read
+jobs:
+  source-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify release files and source hashes
+        run: python3 verify_package.py
+      - name: Test desktop build controls and benchmark comparison
+        run: |
+          python3 tests/test_desktop.py
+          python3 tests/test_library_store.py
+          python3 tests/test_game_import.py
+          python3 tests/test_artwork.py
+      - name: Test integrity checker
+        run: python3 tests/test_verify_package.py
+      - name: Test compatibility inventory and NUP input handling
+        run: python3 tests/test_compatibility.py
+      - name: Test Switch 2 input selection and profile policy
+        run: python3 tests/test_switch2.py
+      - name: Test both Switch generations and multi-program builds
+        run: python3 tests/test_switch_family.py
+      - name: Test isolated NX18 routing and input policy
+        run: python3 tests/test_nx18_policy.py
+      - name: Test legacy compatibility and private runtime diagnostics
+        run: |
+          python3 tests/test_legacy_policy.py
+          python3 tests/test_runtime_log.py
+      - name: Test IPA device metadata and game test backlog
+        run: |
+          python3 tests/test_ipa_guard.py
+          python3 tests/test_backlog.py
+      - name: Test device compatibility ledger
+        run: python3 tests/test_playtest.py
+      - name: Test PC source-port tooling
+        run: python3 tests/test_pc_port.py
+      - name: Test build-gated Jump Force diagnostics
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -I overlay/dm/host overlay/dm/host/tests/t_fusion_jumpforce.c -o /tmp/nxfusion-jf-test
+          /tmp/nxfusion-jf-test
+      - name: Test loader metadata and relocation paths (Linux host harnesses)
+        run: |
+          python3 tests/test_loader.py
+          python3 tests/test_reloc.py
+          python3 tests/test_relr.py
+          cc -std=c11 -Wall -Wextra -Werror -I overlay/dm/host tests/test_symcount.c -o /tmp/nxfusion-symcount
+          /tmp/nxfusion-symcount

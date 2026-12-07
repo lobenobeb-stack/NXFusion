@@ -1,0 +1,42 @@
+name: Compatibility report
+description: Report an actual test on your own game copy.
+title: '[Compatibility] '
+body:
+  - type: input
+    id: game
+    attributes:
+      label: Game title and title ID
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Game version, NXFusion version and exact engine commit
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device model, OS version and platform (iOS or macOS)
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Furthest stage personally verified
+      options:
+        - Build failed
+        - IPA built only
+        - Launch failed
+        - Title screen only
+        - In-game (limited testing)
+        - Extended gameplay tested
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Test duration, settings, reproduction steps and sanitized error messages
+      description: Do not attach commercial game data, keys, private download links, unredacted logs or IPAs.
+    validations:
+      required: true
