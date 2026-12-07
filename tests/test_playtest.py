@@ -33,4 +33,14 @@ class Tests(unittest.TestCase):
     def test_title_mismatch(self):
         with self.assertRaises(ValueError): make(profile_selection={'requested_title_id':'0400000000000000'})
     def test_boot_not_playable(self): self.assertEqual(summarize([make(outcome='boots',minutes=2,checks=False)],C,V)['playable_reported_unique_titles'],0)
+    def test_nx18_report(self):
+        from nx18_policy import NX18_PIN
+        self.assertEqual(make(overlay_applied=False,engine='nx18-x2-release',runtime_family='nx18',engine_commit=NX18_PIN)['engine_commit'],NX18_PIN)
+    def test_legacy_report(self):
+        from legacy_policy import LEGACY_PIN, LEGACY_ENGINE
+        self.assertEqual(make(overlay_applied=False,engine=LEGACY_ENGINE,runtime_family='nxnative',target_chip_requested='a14',engine_commit=LEGACY_PIN)['engine_commit'],LEGACY_PIN)
+    def test_wrong_pin(self):
+        with self.assertRaises(ValueError): make(overlay_applied=False,engine='nx18-x2-release',runtime_family='nx18')
+    def test_observed_mismatch(self):
+        with self.assertRaises(ValueError): make(profile_evidence={'profile_id':'0400000000000000'})
 if __name__=='__main__': unittest.main()

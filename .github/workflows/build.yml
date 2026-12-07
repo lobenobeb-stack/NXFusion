@@ -1,0 +1,816 @@
+name: NXFusion - v0.31 Native Source Builder (Beta)
+
+"on":
+  workflow_dispatch:
+    inputs:
+      engine:
+        description: Engine layer (auto routes A20 Switch 2 title hints to NX18 X2.0.2)
+        type: choice
+        default: auto
+        options: [nxfusion, auto, nxnative-jump-force, nxnative-standard, nxnative-sonic-fixed, nxnative-sonic-v720896, nx18-x2-release, nx18-x2-preview, nx18-standard, nxnative-legacy-a15-a16]
+      target_chip:
+        description: Apple chip (legacy A14-A16 beta)
+        type: choice
+        default: a20
+        options: [auto, a20, a19, a18, a17-pro, a17-plus, a16, a15, a14]
+      game_title_id:
+        description: Optional 16-digit title ID
+        type: string
+        default: ''
+      game_version:
+        description: Optional package version (auto or v<number> from your own files)
+        type: string
+        default: auto
+      sonic_update:
+        description: Sonic update (1.43 beta)
+        type: choice
+        default: auto
+        options: [auto, v589824, v720896]
+      program:
+        description: Game program (auto or numeric index, e.g. 3 for multi-game collections)
+        type: string
+        default: auto
+      fps_mode:
+        description: Frame rate (requests only)
+        type: choice
+        default: engine-default
+        options: [engine-default, target-30, target-60]
+      memory_mode:
+        description: Memory capability requests
+        type: choice
+        default: engine-default
+        options: [engine-default, max-available, file-backed]
+      display_mode:
+        description: Display shape (game support varies)
+        type: choice
+        default: engine-default
+        options: [engine-default, auto-aspect, original-16-9, fullscreen-crop, fullscreen-stretch]
+      crimson_launcher:
+        description: Optional custom launcher (off for upstream compatibility)
+        type: boolean
+        default: false
+      allow_other_metal:
+        description: Allow untested Metal compiler
+        type: boolean
+        default: false
+      disable_pipeline_archive:
+        description: Omit GPU pipeline archive
+        type: boolean
+        default: false
+      reclaim_hosted_disk:
+        description: Clean unused simulator runtimes on hosted Mac
+        type: boolean
+        default: false
+      runner:
+        description: Apple Silicon runner (self-hosted requires label nxnative-mac)
+        type: choice
+        default: xcode-27
+        options:
+          - xcode-27
+          - xcode-27-xlarge
+          - nxnative-mac
+      game_format:
+        description: Format of your private game download (ZIP may contain base/update/DLC or dump)
+        type: choice
+        default: zip
+        options: [zip, nsp, xci, nsz, xcz, nup, nx]
+      game_sha256:
+        description: Optional SHA-256 of exact private source package (desktop import)
+        type: string
+        default: ''
+      game_profile_policy:
+        description: "Both Switch generations: warn or require a non-provisional profile"
+        type: choice
+        default: warn
+        options: [warn, require-profile]
+      preflight_only:
+        description: Check engine, SDK and tools without downloading your game
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+concurrency:
+  group: nxnative-private-builder
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: bash
+    env:
+      ENGINE: ${{ inputs.engine }}
+      GAME_FORMAT: ${{ inputs.game_format }}
+      GAME_SHA256: ${{ inputs.game_sha256 }}
+      TARGET_CHIP: ${{ inputs.target_chip }}
+      GAME_TITLE_ID_INPUT: ${{ inputs.game_title_id }}
+      SONIC_UPDATE: ${{ inputs.sonic_update }}
+      GAME_VERSION: ${{ inputs.game_version }}
+      PROGRAM_INPUT: ${{ inputs.program }}
+      FPS_MODE: ${{ inputs.fps_mode }}
+      MEMORY_MODE: ${{ inputs.memory_mode }}
+      DISPLAY_MODE: ${{ inputs.display_mode }}
+      ALLOW_OTHER_METAL_INPUT: ${{ inputs.allow_other_metal }}
+      DISABLE_PIPELINE_ARCHIVE: ${{ inputs.disable_pipeline_archive }}
+      GAME_PROFILE_POLICY: ${{ inputs.game_profile_policy }}
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check complete NXFusion package before engine setup
+        run: |
+          set -euo pipefail
+          python3 verify_package.py
+          python3 tests/test_verify_package.py
+          python3 tests/test_compatibility.py
+          python3 tests/test_playtest.py
+          python3 tests/test_switch2.py
+          python3 tests/test_switch_family.py
+          python3 tests/test_nx18_policy.py
+          python3 tests/test_legacy_policy.py
+          python3 tests/test_runtime_log.py
+          python3 tests/test_ipa_guard.py
+          python3 tests/test_backlog.py
+          python3 tests/test_game_import.py
+      - name: Initialize working directory
+        run: |
+          set -euo pipefail
+          printf 'WORK=%s/nxnative-%s-%s\n' "$RUNNER_TEMP" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+      - name: Resolve engine and validate configuration
+        id: resolve_engine
+        run: |
+          set -euo pipefail
+          title="$(printf '%s' "$GAME_TITLE_ID_INPUT" | tr '[:lower:]' '[:upper:]' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          [[ -z "$title" || "$title" =~ ^[0-9A-F]{16}$ ]] || { echo '::error::Invalid title ID'; exit 1; }
+          selected="$ENGINE"
+          update="$SONIC_UPDATE"
+          [[ "$GAME_VERSION" == auto || "$GAME_VERSION" =~ ^v[0-9]+$ ]] || { echo '::error::Invalid game version'; exit 1; }
+          [[ "$GAME_VERSION" == auto || "$update" == auto ]] || { echo '::error::Use either game_version or sonic_update'; exit 1; }
+          version="$GAME_VERSION"
+          fps="$FPS_MODE"
+          program="$(python3 "$GITHUB_WORKSPACE/compatibility.py" program "$PROGRAM_INPUT")"
+          if [[ "$selected" == nxnative-jump-force ]]; then
+            [[ "$update" == auto ]] || { echo '::error::Jump Force cannot use Sonic updates'; exit 1; }
+            title="${title:-0100183010F12000}"
+            [[ "$title" == 0100183010F12000 ]] || { echo '::error::Jump Force title mismatch'; exit 1; }
+            [[ "$version" == auto || "$version" == v458752 ]] || { echo '::error::Official Jump Force profile requires update 1.08 (v458752). Use your owned 1.08 update. For older beta builds select nxfusion instead.'; exit 1; }
+            version=v458752
+            fps="$FPS_MODE"
+            program=auto
+            echo 'DISPLAY_MODE=engine-default' >> "$GITHUB_ENV"
+          fi
+          case "$selected:$update" in
+            nxnative-sonic-fixed:auto) update=v589824 ;;
+            nxnative-sonic-v720896:auto) update=v720896 ;;
+          esac
+          case "$update" in
+            auto) ;;
+            v589824|v720896)
+              [[ -z "$title" || "$title" == 01006E001823C000 ]] || { echo '::error::Sonic title mismatch'; exit 1; }
+              title=01006E001823C000
+              fps=engine-default
+              program=auto
+              ;;
+            *) exit 2 ;;
+          esac
+          if [[ "$selected" == auto ]]; then
+            selected="$(python3 "$GITHUB_WORKSPACE/nx18_policy.py" route "$TARGET_CHIP" "$title" "$update" "$program")"
+            if [[ -z "$title" && "$TARGET_CHIP" == a20 ]]; then
+              echo '::notice::No title ID provided. Auto uses NXFusion; choose nx18-x2-release explicitly for a Switch 2 container.'
+            fi
+          fi
+          python3 "$GITHUB_WORKSPACE/nx18_policy.py" check "$selected" "$title" "$program" "$ALLOW_OTHER_METAL_INPUT"
+          case "$selected" in
+            nxnative-sonic-fixed|nxnative-sonic-v720896) [[ "$GAME_VERSION" == auto ]] || { echo '::error::Pinned Sonic mode selects its own version'; exit 1; } ;;
+          esac
+          case "$update:$selected" in
+            auto:*|v589824:nxnative-sonic-fixed|v720896:nxnative-sonic-v720896) ;;
+            *) echo '::error::Sonic update conflicts with selected engine'; exit 1 ;;
+          esac
+          case "$selected" in
+            nx18-*) case "$TARGET_CHIP" in auto|a20) ;; *) echo '::error::NX18 requires A20'; exit 1 ;; esac ;;
+            nxnative-legacy-a15-a16)
+              python3 "$GITHUB_WORKSPACE/legacy_policy.py" check "$TARGET_CHIP" "$title" "$program" "$GAME_FORMAT"
+              [[ "$MEMORY_MODE" == engine-default ]] || { echo '::error::Legacy requires engine-default memory'; exit 1; }
+              ;;
+            nxfusion|nxnative-jump-force|nxnative-standard|nxnative-sonic-fixed|nxnative-sonic-v720896)
+              case "$TARGET_CHIP" in auto|a17-pro|a17-plus|a18|a19|a20) ;; *) exit 1 ;; esac ;;
+            *) exit 2 ;;
+          esac
+          {
+            echo "ENGINE=$selected"
+            echo "GAME_TITLE_ID_INPUT=$title"
+            echo "SONIC_UPDATE=$update"
+            echo "GAME_VERSION=$version"
+            echo "FPS_MODE=$fps"
+            echo "PROGRAM_INPUT=$program"
+          } >> "$GITHUB_ENV"
+          echo "engine=$selected" >> "$GITHUB_OUTPUT"
+          echo "Selected $selected, $TARGET_CHIP, update $update"
+      - name: Require private repository and select engine
+        env:
+          PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          set -euo pipefail
+          if [[ "$PRIVATE" != true ]]; then
+            echo '::error::Use a private repository. Do not distribute game builds or keys.'
+            exit 1
+          fi
+          umask 077
+          mkdir -p "$WORK"
+          expected=''
+          case "$ENGINE" in
+            nx18-x2-release) repo=https://github.com/kencalx/NX18.git; ref=X2.0.2; expected=672d855e36cf182402a01ad20d00730eec1712a0 ;;
+            nx18-x2-preview) repo=https://github.com/kencalx/NX18.git; ref=x2-preview ;;
+            nx18-standard) repo=https://github.com/kencalx/NX18.git; ref=main ;;
+            nxfusion|nxnative-jump-force) repo=https://github.com/seedds/nxnative.git; ref=main; expected=efdac60a0a3c5d03c83af4bf2bbbf4cfc6629cac ;;
+            nxnative-standard) repo=https://github.com/seedds/nxnative.git; ref=main ;;
+            nxnative-sonic-fixed) repo=https://github.com/seedds/nxnative.git; ref=main; expected=0d9d84b0332456f16434de3f26abf78d1374433d ;;
+            nxnative-sonic-v720896) repo=https://github.com/seedds/nxnative.git; ref=main; expected=5b42b6d369acd294ed93fabe3924cca232f66c3c ;;
+            nxnative-legacy-a15-a16) repo=https://github.com/seedds/nxnative.git; ref=refs/pull/488/head; expected=9f2a895c56bd62422e901d70e0a982036c876749 ;;
+            *) exit 2 ;;
+          esac
+          if [[ -z "$expected" ]]; then
+            git clone --depth 1 --branch "$ref" --recurse-submodules --shallow-submodules "$repo" "$WORK/engine"
+          else
+            git init "$WORK/engine"
+            git -C "$WORK/engine" remote add origin "$repo"
+            if ! git -C "$WORK/engine" fetch --depth 1 origin "$expected"; then
+              if [[ "$ENGINE" == nxnative-legacy-a15-a16 ]]; then
+                git -C "$WORK/engine" fetch --depth 1 https://github.com/v0lumehi/nxnative.git "$expected"
+              else
+                git -C "$WORK/engine" fetch --depth 1 origin "$ref"
+              fi
+            fi
+            [[ "$(git -C "$WORK/engine" rev-parse FETCH_HEAD)" == "$expected" ]] || { echo '::error::Engine revision mismatch'; exit 1; }
+            git -C "$WORK/engine" checkout --detach "$expected"
+            git -C "$WORK/engine" submodule update --init --recursive --depth 1
+          fi
+          git -C "$WORK/engine" rev-parse HEAD | tee "$WORK/engine-commit.txt"
+          echo "Engine: $ENGINE ($ref)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Commit: $(cat "$WORK/engine-commit.txt")" >> "$GITHUB_STEP_SUMMARY"
+          git -C "$WORK/engine" log -1 --format="%cs %s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Select compatible Xcode
+        if: ${{ runner.environment == 'github-hosted' }}
+        run: |
+          set -euo pipefail
+          candidates=(/Applications/Xcode_27.2.app /Applications/Xcode_27.2.0.app /Applications/Xcode-27.2.app)
+          if [[ "$ENGINE" == nx18-* ]]; then
+            candidates=(/Applications/Xcode_27.3.app /Applications/Xcode_27.3.0.app /Applications/Xcode-27.3.app "${candidates[@]}")
+          fi
+          for app in "${candidates[@]}"; do
+            [[ -d "$app/Contents/Developer" ]] || continue
+            if sudo xcode-select --switch "$app/Contents/Developer"; then break; fi
+          done
+          xcodebuild -version
+      - name: Clean unused hosted simulator data
+        if: ${{ inputs.reclaim_hosted_disk && runner.environment == 'github-hosted' }}
+        run: |
+          set -euo pipefail
+          [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+          xcrun simctl shutdown all || true
+          xcrun simctl delete all || true
+          xcrun simctl runtime delete all || true
+          brew cleanup -s || true
+          df -h "$WORK"
+      - name: Verify Apple Silicon, Xcode and Metal tools
+        run: |
+          set -euo pipefail
+          [[ "$(uname -m)" == arm64 ]] || { echo '::error::Apple Silicon arm64 required'; exit 1; }
+          sw_vers
+          xcodebuild -version
+          xcodebuild -showsdks
+          xcrun --sdk iphoneos --show-sdk-version
+          xcodebuild -downloadComponent MetalToolchain
+          xcrun --sdk iphoneos --find metal
+          xcrun --sdk iphoneos --find metallib
+          df -h "$WORK"
+          system_profiler SPDisplaysDataType || true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: arm64
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install dependencies and verify builder CLI
+        run: |
+          set -euo pipefail
+          brew install xcodegen zstd glslang spirv-cross
+          python -m venv "$WORK/venv"
+          "$WORK/venv/bin/python" -m pip install lz4 'capstone>=5,<6' fonttools nsz zbic 'backports.zstd; python_version < "3.14"'
+          cd "$WORK/engine"
+          "$WORK/venv/bin/python" scripts/build_ipa_from_nsp.py --help > "$WORK/help.txt"
+          cat "$WORK/help.txt"
+          if ! grep -Eq -- '(^|[[:space:],])(-o|--output)([[:space:],=]|$)' "$WORK/help.txt"; then
+            echo '::error::Upstream output argument changed; inspect CLI help before building.'
+            exit 1
+          fi
+
+      - name: Apply NXFusion native loader source
+        if: ${{ steps.resolve_engine.outputs.engine == 'nxfusion' || steps.resolve_engine.outputs.engine == 'nxnative-jump-force' }}
+        run: |
+          set -euo pipefail
+          test "$(git -C "$WORK/engine" rev-parse HEAD)" = "$(python -c 'import json; print(json.load(open("manifest.json"))["upstream_commit"])')"
+          "$WORK/venv/bin/python" "$GITHUB_WORKSPACE/apply.py" "$WORK/engine"
+          "$WORK/venv/bin/python" "$WORK/engine/dm/tools/tests/test_fusion_relayout.py"
+          "$WORK/venv/bin/python" "$WORK/engine/dm/tools/tests/test_fusion_relr_layout.py"
+          "$WORK/venv/bin/python" "$WORK/engine/dm/tools/tests/test_mod_layout.py"
+          xcrun clang -std=c11 -Wall -Wextra -Werror -I "$WORK/engine/dm/host" "$WORK/engine/dm/host/tests/t_fusion_jumpforce.c" -o "$WORK/jf-probe-test"
+          "$WORK/jf-probe-test"
+          git -C "$WORK/engine" diff --check
+          cp "$GITHUB_WORKSPACE/manifest.json" "$WORK/nxfusion-source.json"
+          echo 'NXFusion native source modifications applied (not a device test).' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Inventory Switch-family profiles
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/compatibility.py" catalog "$WORK/engine" "$WORK/output" --title "$GAME_TITLE_ID_INPUT" --version "$GAME_VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
+          # A multi-program input can resolve to a sibling profile; enforce actual log evidence after packing.
+          policy="$GAME_PROFILE_POLICY"
+          if [[ "$PROGRAM_INPUT" != auto ]]; then policy=warn; fi
+          python3 "$GITHUB_WORKSPACE/compatibility.py" check "$WORK/output/profile-selection.json" --policy "$policy"
+          python3 "$GITHUB_WORKSPACE/backlog.py" "$WORK/engine" "$WORK/output/backlog-matches.json"
+      - name: Inspect Jump Force upstream profile
+        if: ${{ steps.resolve_engine.outputs.engine == 'nxnative-jump-force' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$WORK/output"
+          profile="$WORK/engine/dm/games/$GAME_TITLE_ID_INPUT/game.tsv"
+          {
+            echo "Title ID: $GAME_TITLE_ID_INPUT"
+            echo "Engine commit: $(cat "$WORK/engine-commit.txt")"
+            if [[ -f "$profile" ]]; then
+              echo 'Upstream profile found (not proof of device compatibility).'
+              grep -E '^build[[:space:]]' "$profile" || true
+            else
+              echo 'No upstream profile found; provisional build may fail.'
+            fi
+            echo 'Runtime verification: not performed'
+          } | tee "$WORK/output/jump-force-profile.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+          test -f "$profile" || { echo '::error::Missing official Jump Force profile'; exit 1; }
+          python - "$profile" <<'PYJF'
+          import pathlib, sys
+          rows = [line.split('\t') for line in pathlib.Path(sys.argv[1]).read_text().splitlines()]
+          expected = ['build', 'v458752', '1.08', 'main=1667568420912c733119f8ed92a52794', 'subsdk0=5a7ada8dd7447c10aa244944f64d0aff', 'sdk=ad3fdfbd62a5f4b082d385ffe420d440']
+          if expected not in rows or ['package','v458752'] not in rows or ['fps_target','60'] not in rows:
+              raise SystemExit('Official Jump Force 1.08 profile or build IDs mismatch')
+          print('Official Jump Force 1.08 profile verified; owned input build still needs to match.')
+          PYJF
+          grep -q -- '--title-id' "$WORK/help.txt"
+      - name: Prepare engine settings
+        run: |
+          set -euo pipefail
+          python - <<'PYSET'
+          import os, pathlib, plistlib, ast, sys
+          sys.path.insert(0, os.environ['GITHUB_WORKSPACE'])
+          from legacy_policy import prepare
+          r = pathlib.Path(os.environ['WORK'])
+          engine = os.environ['ENGINE']
+          help_text = (r/'help.txt').read_text()
+          docs = dict((l.split('\t',1)[0],l) for l in (r/'engine/docs/env_switches.tsv').read_text().splitlines() if '\t' in l)
+          settings = {}
+          def put(k,v):
+              if k not in docs: raise SystemExit('Unsupported setting: '+k)
+              settings[k] = str(v)
+          if engine == 'nxnative-legacy-a15-a16':
+              p = r/'engine/dm/ios/project.yml'
+              project, legacy = prepare(p.read_text(), os.environ['TARGET_CHIP'], help_text, docs)
+              p.write_text(project)
+              settings.update(legacy)
+          if engine == 'nxnative-sonic-fixed':
+              p = r/'engine/dm/games/01006E001823C000'
+              build = '6455a932b210658fff0eaccc1d143a22'
+              if not any(l.startswith('build\tv589824\t1.41\tmain='+build+'\t') for l in (p/'game.tsv').read_text().splitlines()): raise SystemExit('Sonic profile mismatch')
+              nodes=ast.parse((p/'patches.py').read_text()).body
+              cuts=next((n.value for n in nodes if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='CUTS' for t in n.targets)),None)
+              if not isinstance(cuts,ast.Dict) or not any(isinstance(k,ast.Constant) and k.value==build for k in cuts.keys): raise SystemExit('Sonic timing patch mismatch')
+          if engine in ('nxnative-sonic-fixed','nxnative-sonic-v720896'):
+              for flag in ('--package','--title-id','--env-file'):
+                  if flag not in help_text: raise SystemExit('Missing '+flag)
+              put('DM_FPS_TARGET',0)
+              if engine.endswith('v720896'): print('::warning::Sonic 1.43 derived profile; boot and timing unverified')
+          elif os.environ['FPS_MODE'] in ('target-30','target-60'):
+              put('DM_FPS_TARGET',os.environ['FPS_MODE'].split('-')[1])
+          mode=os.environ['MEMORY_MODE']
+          if mode != 'engine-default':
+              script=(r/'engine/dm/ios/tools/build_ipa.sh').read_text()
+              if 'DM_ENTITLEMENTS' not in script: raise SystemExit('No entitlement override support')
+              p=r/'memory.entitlements'
+              p.write_bytes(plistlib.dumps({'com.apple.developer.kernel.increased-memory-limit':True,'com.apple.developer.kernel.extended-virtual-addressing':True}))
+              with open(os.environ['GITHUB_ENV'],'a') as f: f.write(f'DM_ENTITLEMENTS={p}\n')
+              if mode == 'file-backed': put('DM_GUEST_FILE',1)
+          display=os.environ['DISPLAY_MODE']
+          if display == 'auto-aspect':
+              put('DM_SCREEN_ASPECT','auto')
+              if 'DM_PICTURE_FIT' in docs: put('DM_PICTURE_FIT','fit')
+          elif display == 'original-16-9':
+              if 'DM_SCREEN_ASPECT' in docs: put('DM_SCREEN_ASPECT',0)
+              if 'DM_PICTURE_FIT' in docs: put('DM_PICTURE_FIT','fit')
+              if not any(k in settings for k in ('DM_SCREEN_ASPECT','DM_PICTURE_FIT')): raise SystemExit('Display override unsupported')
+          elif display in ('fullscreen-crop','fullscreen-stretch'):
+              value='fill' if display=='fullscreen-crop' else 'stretch'
+              put('DM_PICTURE_FIT',value)
+              if f'`{value}`' not in docs['DM_PICTURE_FIT']: raise SystemExit('Unsupported fit value')
+              if 'DM_SCREEN_ASPECT' in docs: put('DM_SCREEN_ASPECT',0)
+          if settings and '--env-file' not in help_text: raise SystemExit('No environment file support')
+          (r/'build-settings.env').write_text(''.join(f'{k}={v}\n' for k,v in settings.items()))
+          print('Settings:',settings)
+          PYSET
+          if [[ "$ENGINE" == nxnative-legacy-a15-a16 ]]; then
+            cpu="apple-$TARGET_CHIP"
+            printf 'int main(void) { return 0; }\n' | xcrun -sdk iphoneos clang -arch arm64 -mcpu="$cpu" -x c -c -o "$WORK/legacy-cpu-probe.o" -
+            cd "$WORK/engine/dm/gfx/tex/tests"
+            make t_bcdec
+            ./t_bcdec
+          fi
+      - name: Verify official X2.0 setup
+        if: ${{ steps.resolve_engine.outputs.engine == 'nx18-x2-release' }}
+        run: |
+          set -euo pipefail
+          ln -s "$WORK/venv" "$WORK/engine/.venv"
+          export DEVELOPER_DIR="$(xcode-select -p)"
+          bash "$WORK/engine/scripts/release/nx18-setup.sh" --check --json --dir "$WORK/engine" --ref X2.0.2
+
+      - name: Install crimson launcher only
+        if: ${{ inputs.crimson_launcher && (steps.resolve_engine.outputs.engine == 'nxnative-standard' || steps.resolve_engine.outputs.engine == 'nxnative-sonic-fixed' || steps.resolve_engine.outputs.engine == 'nxnative-sonic-v720896') }}
+        run: |
+          set -euo pipefail
+
+          repo='https://raw.githubusercontent.com/huzaifahshahid71-ops/Bad-Man-Will-Cry-5/fde6b15803a3fce35fe311ebc62fdae0eac68111'
+          sources="$WORK/engine/dm/ios/Sources"
+          test -f "$sources/Launcher.swift"
+          test -f "$sources/LauncherSettings.swift"
+          test ! -e "$sources/LauncherDevil.swift"
+
+          curl -fsSL --proto '=https' --proto-redir '=https' \
+            "$repo/dm/ios/Sources/LauncherDevil.swift" \
+            -o "$WORK/LauncherDevil.swift"
+          curl -fsSL --proto '=https' --proto-redir '=https' \
+            "$repo/LICENSE" -o "$WORK/launcher-license.txt"
+
+          python - <<'PY'
+          import os
+          import pathlib
+
+          work = pathlib.Path(os.environ['WORK'])
+          sources = work / 'engine/dm/ios/Sources'
+          path = sources / 'Launcher.swift'
+          original = path.read_text()
+          theme = (work / 'LauncherDevil.swift').read_text()
+          license_text = (work / 'launcher-license.txt').read_text()
+          if 'MIT License' not in license_text:
+              raise SystemExit('Unexpected launcher license')
+          if 'struct DevilBoard: View' not in theme:
+              raise SystemExit('Unexpected launcher source')
+
+          # Keep the selected game's existing launcher model and settings.
+          marker = 'private struct LauncherView: View {'
+          body_marker = '    var body: some View {\n        GeometryReader { geometry in'
+          layout_marker = '            if geometry.size.width >= geometry.size.height {'
+          background_marker = '        .background(Surface.ground.ignoresSafeArea())'
+          if original.count(marker) != 1:
+              raise SystemExit('Unsupported launcher view layout')
+          prefix, view = original.split(marker, 1)
+          if view.count(body_marker) != 1 or view.count(layout_marker) != 1 or view.count(background_marker) != 1:
+              raise SystemExit('Unsupported launcher revision; original launcher left unchanged')
+          for required in ('let play: () -> Void', 'private func start()', 'private func go(', 'settingsPane'):
+              if required not in view:
+                  raise SystemExit('Launcher callback mismatch: ' + required)
+
+          view = '\n    @State private var nxShowPlainLauncher = false' + view
+          view = view.replace(layout_marker, '''            if geometry.size.width >= geometry.size.height && !nxShowPlainLauncher {
+                          DevilBoard(m: m, checking: checking, memory: Int(memory), start: start,
+                                     playWithoutSync: { check += 1; go("offline") },
+                                     openAll: { nxShowPlainLauncher = true })
+                      } else if geometry.size.width >= geometry.size.height {''', 1)
+          view = view.replace(background_marker, '''        .safeAreaInset(edge: .top, alignment: .trailing, spacing: 0) {
+                      if nxShowPlainLauncher {
+                          Button("Back to launcher") { nxShowPlainLauncher = false }
+                              .font(.footnote.weight(.semibold))
+                              .padding(8)
+                      }
+                  }
+          ''' + background_marker, 1)
+
+          # Avoid DMC5-specific performance promises in other games.
+          theme = theme.replace(
+              "60 is the console's rate and the smoothest. 30 runs cooler; pair it with Frame Gen to still see 60.",
+              'Choose a frame-rate option supported by this game.')
+          theme = theme.replace(
+              'Shows 60 frames a second while the game draws 30: about half the heat of real 60, a little more input delay.',
+              'Generates intermediate frames when supported. Results depend on the game and device.')
+          theme = theme.replace(
+              'The controller\'s rumble when hits land and Devil Triggers fire.',
+              'Controller vibration when supported by the game.')
+          theme = theme.replace('fg ? " → 60" : ""', 'fg ? " + FG" : ""')
+          theme = '// Launcher from huzaifahshahid71-ops/Bad-Man-Will-Cry-5; adapted for NXNative.\n/*\n' + license_text + '\n*/\n' + theme
+          path.write_text(prefix + marker + view)
+          (sources / 'LauncherDevil.swift').write_text(theme)
+          PY
+
+          xcrun swiftc -frontend -parse \
+            "$sources/Launcher.swift" "$sources/LauncherDevil.swift"
+          git -C "$WORK/engine" diff --check
+          echo 'Crimson launcher installed. Existing game runtime retained.'
+
+      - name: Download and stage your own game
+        if: ${{ !inputs.preflight_only }}
+        env:
+          GAME_ARCHIVE_URL: ${{ secrets.GAME_ARCHIVE_URL }}
+          KEYS_BASE64: ${{ secrets.KEYS_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ -n "$GAME_ARCHIVE_URL" ]] || { echo '::error::Missing GAME_ARCHIVE_URL repository secret.'; exit 1; }
+          [[ "$GAME_ARCHIVE_URL" == https://* ]] || { echo '::error::An HTTPS download URL is required.'; exit 1; }
+          mkdir -p "$WORK/game" "$WORK/output"
+          # Direct HTTPS link (Dropbox links should use dl=1). Never print it.
+          if ! curl --fail --location --silent --show-error --retry 3 --proto '=https' --proto-redir '=https' --output "$WORK/input.$GAME_FORMAT" "$GAME_ARCHIVE_URL" 2>"$WORK/download-error.txt"; then
+            echo '::error::Game download failed. Check the private direct link and expiration.'
+            exit 1
+          fi
+          python3 - <<'PY'
+          import os, sys, pathlib
+          sys.path.insert(0, os.environ["GITHUB_WORKSPACE"])
+          from game_import import check_expected_input
+          check_expected_input(pathlib.Path(os.environ["WORK"])/ ("input."+os.environ["GAME_FORMAT"]), os.environ["GAME_SHA256"])
+          PY
+          if [[ "$GAME_FORMAT" == zip ]]; then
+            python - <<'PY'
+          import os, pathlib, shutil, stat, zipfile
+          root = pathlib.Path(os.environ['WORK'])
+          target = root / 'game'
+          with zipfile.ZipFile(root / 'input.zip') as z:
+              entries = z.infolist()
+              total = sum(i.file_size for i in entries)
+              if total > shutil.disk_usage(root).free:
+                  raise SystemExit('Not enough disk space to extract the archive.')
+              for i in entries:
+                  name = i.filename.replace('\\','/')
+                  if name.startswith('//'): raise SystemExit('Unsafe ZIP network path')
+                  p = pathlib.PurePosixPath(name.removeprefix('/'))
+                  mode = stat.S_IFMT(i.external_attr >> 16)
+                  if mode not in (0, stat.S_IFREG, stat.S_IFDIR) or p.is_absolute() or '..' in p.parts or any(':' in part for part in p.parts): raise SystemExit('Unsafe ZIP entry')
+                  dest = target.joinpath(*p.parts).resolve()
+                  if not dest.is_relative_to(target.resolve()): raise SystemExit('Unsafe ZIP destination')
+                  if i.is_dir() or name.endswith('/') or mode == stat.S_IFDIR:
+                      dest.mkdir(parents=True,exist_ok=True)
+                  else:
+                      if not p.parts: raise SystemExit('Empty file path')
+                      dest.parent.mkdir(parents=True,exist_ok=True)
+                      with z.open(i) as src, dest.open('xb') as out: shutil.copyfileobj(src,out,1024*1024)
+          PY
+            rm -f "$WORK/input.zip"
+          else
+            case "$GAME_FORMAT" in
+              nsp|xci|nsz|xcz)
+                if [[ -n "$GAME_TITLE_ID_INPUT" ]]; then
+                  mv "$WORK/input.$GAME_FORMAT" "$WORK/game/game [$GAME_TITLE_ID_INPUT][v0].$GAME_FORMAT"
+                else
+                  mv "$WORK/input.$GAME_FORMAT" "$WORK/game/game.$GAME_FORMAT"
+                fi ;;
+              *) mv "$WORK/input.$GAME_FORMAT" "$WORK/game/game.$GAME_FORMAT" ;;
+            esac
+          fi
+          if [[ -n "$KEYS_BASE64" ]]; then
+            python - <<'PY'
+          import base64, os, pathlib
+          data = base64.b64decode(os.environ['KEYS_BASE64'].strip(), validate=True)
+          if not data.strip(): raise SystemExit('Empty keys file')
+          (pathlib.Path(os.environ['WORK']) / 'prod.keys').write_bytes(data)
+          PY
+            chmod 600 "$WORK/prod.keys"
+          fi
+          df -h "$WORK"
+
+      - name: Build unsigned iOS IPA
+        if: ${{ !inputs.preflight_only }}
+        run: |
+          set -euo pipefail
+          umask 077
+          # Ignore packaging metadata, but never silently choose between multiple games.
+          game_dir="$(python3 "$GITHUB_WORKSPACE/compatibility.py" directory "$WORK/game")"
+          game_input="$game_dir"
+          case "$ENGINE" in
+            nxnative-legacy-a15-a16)
+              python3 "$GITHUB_WORKSPACE/legacy_policy.py" input "$game_dir" ;;
+            nx18-*)
+              game_input="$(python3 "$GITHUB_WORKSPACE/nx18_policy.py" input "$game_dir")" ;;
+            nxfusion|nxnative-jump-force|nxnative-standard)
+              game_input="$(python3 "$GITHUB_WORKSPACE/compatibility.py" input "$game_dir")" ;;
+          esac
+          args=("$game_input" -o "$WORK/output/nxfusion.ipa")
+          if [[ -s "$WORK/build-settings.env" ]]; then args+=(--env-file "$WORK/build-settings.env"); fi
+          case "$ENGINE" in
+            nxnative-sonic-fixed) args+=(--title-id 01006E001823C000 --package v589824) ;;
+            nxnative-sonic-v720896) args+=(--title-id 01006E001823C000 --package v720896) ;;
+            *)
+              if [[ -n "$GAME_TITLE_ID_INPUT" && "$ENGINE" != nxnative-legacy-a15-a16 ]]; then
+                grep -q -- '--title-id' "$WORK/help.txt" || { echo '::error::Selected engine does not support title ID override'; exit 1; }
+                args+=(--title-id "$GAME_TITLE_ID_INPUT")
+              fi ;;
+          esac
+          if [[ "$GAME_VERSION" != auto ]]; then args+=(--package "$GAME_VERSION"); fi
+          if [[ "$PROGRAM_INPUT" != auto && "$ENGINE" != nxnative-legacy-a15-a16 ]]; then
+            grep -q -- '--program' "$WORK/help.txt"
+            args+=(--program "$PROGRAM_INPUT")
+          fi
+          if [[ "$ALLOW_OTHER_METAL_INPUT" == true ]]; then
+            grep -q -- '--allow-other-metal' "$WORK/help.txt"
+            args+=(--allow-other-metal)
+          fi
+          if [[ "$DISABLE_PIPELINE_ARCHIVE" == true || "$ENGINE" == nxnative-legacy-a15-a16 ]]; then
+            grep -q -- '--gpu' "$WORK/help.txt"
+            args+=(--gpu none)
+          fi
+          if [[ -s "$WORK/prod.keys" ]]; then
+            if [[ "$ENGINE" != nx18-x2-release ]]; then args+=(-k "$WORK/prod.keys"); fi
+          elif find "$game_dir" -type f \( -iname '*.nsp' -o -iname '*.xci' -o -iname '*.nsz' -o -iname '*.xcz' \) -print -quit | grep -q .; then
+            echo '::error::This game format requires your own prod.keys (KEYS_BASE64 secret).'
+            exit 1
+          fi
+          cd "$WORK/engine"
+          if [[ "$ENGINE" == nx18-x2-release ]]; then
+            export NX18_DIR="$WORK/engine" NX18_GAME="$game_input" NX18_TARGET=iphone
+            export NX18_OUTPUT="$WORK/output/nxfusion.ipa" NX18_PYTHON="$WORK/venv/bin/python"
+            export NX18_ROMFS_SEPARATE=no NX18_SHADER_FILES=no
+            if [[ -s "$WORK/prod.keys" ]]; then export NX18_KEYS="$WORK/prod.keys"; fi
+            export DEVELOPER_DIR="$(xcode-select -p)"
+            bash scripts/release/nx18-build.sh "${args[@]:3}" 2>&1 | tee "$WORK/build.log"
+          else
+            if [[ "$ENGINE" == nxnative-jump-force ]]; then
+              "$WORK/venv/bin/python" scripts/build_ipa_from_nsp.py "${args[@]}" 2>&1 | tee "$WORK/build.log"
+              if grep -Ei 'provisional game profile|no profile registers|no game profile' "$WORK/build.log"; then
+                echo '::error::Jump Force input did not match the official profile. Check your owned 1.08 update and build IDs.'
+                exit 1
+              fi
+            else
+              "$WORK/venv/bin/python" scripts/build_ipa_from_nsp.py "${args[@]}" 2>&1 | tee "$WORK/build.log"
+            fi
+          fi
+          test -s "$WORK/output/nxfusion.ipa"
+          python3 "$GITHUB_WORKSPACE/compatibility.py" evidence "$WORK/build.log" --policy "$GAME_PROFILE_POLICY" > "$WORK/output/profile-evidence.json"
+
+      - name: Validate IPA structure
+        if: ${{ !inputs.preflight_only }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os, pathlib, zipfile, plistlib, sys, json
+          sys.path.insert(0, os.environ['GITHUB_WORKSPACE'])
+          from legacy_policy import validate_result
+          from ipa_guard import check_ipa
+          p = pathlib.Path(os.environ['WORK']) / 'output' / 'nxfusion.ipa'
+          with zipfile.ZipFile(p) as z:
+              names = z.namelist()
+              plists = [n for n in names if n.startswith('Payload/') and n.count('/') == 2 and n.endswith('.app/Info.plist')]
+              if len(plists) != 1: raise SystemExit('Invalid IPA: expected one application Info.plist')
+              info = plistlib.loads(z.read(plists[0]))
+              engine = os.environ['ENGINE']
+              bundle = str(info.get('CFBundleIdentifier','')).lower()
+              version = str(info.get('CFBundleShortVersionString',''))
+              if engine == 'nxnative-jump-force' and ('0100183010f12000' not in bundle or version != '1.08'): raise SystemExit('Wrong Jump Force 1.08 IPA')
+              if engine == 'nxnative-sonic-fixed' and ('01006e001823c000' not in bundle or version != '1.41'): raise SystemExit('Wrong Sonic 1.41 IPA')
+              if engine == 'nxnative-sonic-v720896' and ('01006e001823c000' not in bundle or version not in ('1.43','1.4.3')): raise SystemExit('Wrong Sonic 1.43 IPA')
+              if os.environ['DISABLE_PIPELINE_ARCHIVE']=='true' or engine=='nxnative-legacy-a15-a16':
+                  if any('/pso/' in n and n.lower().endswith('.mtl4a') for n in names): raise SystemExit('Unexpected GPU archive')
+              if engine == 'nxnative-legacy-a15-a16':
+                  evidence = json.loads((p.parent/'profile-evidence.json').read_text())
+                  validate_result(os.environ['GAME_TITLE_ID_INPUT'], evidence['profile_id'], bundle)
+              requested = os.environ['GAME_TITLE_ID_INPUT'].lower()
+              if requested and os.environ['PROGRAM_INPUT'] in ('auto','0') and requested not in bundle:
+                  raise SystemExit('IPA bundle does not match requested title ID')
+              executable = info.get('CFBundleExecutable')
+              if not executable or plists[0].rsplit('/', 1)[0] + '/' + executable not in names:
+                  raise SystemExit('Invalid IPA: missing app executable')
+              bad = z.testzip()
+              if bad: raise SystemExit('IPA CRC check failed')
+          binary = check_ipa(p)
+          (p.parent/'binary-check.json').write_text(json.dumps(binary, indent=2)+'\n')
+          print('IPA structure, CRC and iOS ARM64 metadata OK (not a device boot test).')
+          PY
+          cp "$WORK/engine-commit.txt" "$WORK/output/engine-commit.txt"
+          if [[ -f "$WORK/nxfusion-source.json" ]]; then cp "$WORK/nxfusion-source.json" "$WORK/output/nxfusion-source.json"; fi
+          if [[ -s "$WORK/build-settings.env" ]]; then cp "$WORK/build-settings.env" "$WORK/output/env.txt"; fi
+          if [[ -s "$WORK/launcher-license.txt" ]]; then cp "$WORK/launcher-license.txt" "$WORK/output/launcher-license.txt"; fi
+          PROFILE_LOG_STATUS="$(python3 "$GITHUB_WORKSPACE/compatibility.py" log "$WORK/build.log")"
+          export PROFILE_LOG_STATUS
+          cd "$WORK/output"
+          shasum -a 256 nxfusion.ipa > SHA256.txt
+          python - <<'PYREPORT'
+          import json, os, pathlib, plistlib, zipfile
+          p = pathlib.Path('nxfusion.ipa')
+          with zipfile.ZipFile(p) as z:
+              name = next(n for n in z.namelist() if n.startswith('Payload/') and n.count('/') == 2 and n.endswith('.app/Info.plist'))
+              info = plistlib.loads(z.read(name))
+          report = {
+              'builder_version': '0.31',
+              'source_sha256_verified': os.environ.get('GAME_SHA256') or None,
+              'engine': os.environ['ENGINE'],
+              'engine_commit': pathlib.Path('engine-commit.txt').read_text().strip(),
+              'runtime_family': 'nx18' if os.environ['ENGINE'].startswith('nx18-') else 'nxnative',
+              'graphics_accuracy_verified': False,
+              'overlay_applied': pathlib.Path('nxfusion-source.json').is_file(),
+              'bundle_id': info.get('CFBundleIdentifier'),
+              'game_version': info.get('CFBundleShortVersionString'),
+              'target_chip_requested': os.environ['TARGET_CHIP'],
+              'ipa_bytes': p.stat().st_size,
+              'ipa_sha256': pathlib.Path('SHA256.txt').read_text().split()[0],
+              'ipa_structure_and_crc_verified': True,
+              'binary_check': json.loads(pathlib.Path('binary-check.json').read_text()),
+              'final_signing_verified': False,
+              'device_boot_verified': False,
+              'gameplay_verified': False,
+              'profile_log_status': os.environ['PROFILE_LOG_STATUS'],
+              'profile_evidence': json.loads(pathlib.Path('profile-evidence.json').read_text()),
+              'profile_selection': json.loads(pathlib.Path('profile-selection.json').read_text()),
+          }
+          pathlib.Path('build-report.json').write_text(json.dumps(report, indent=2) + '\n')
+          PYREPORT
+          echo 'IPA package structure and CRC validated. Device gameplay not tested.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify embedded memory requests
+        id: verify_memory
+        if: ${{ !inputs.preflight_only }}
+        run: |
+          set -euo pipefail
+          if [[ "$MEMORY_MODE" == engine-default && "$ENGINE" != nx18-x2-release ]]; then exit 0; fi
+          python - <<'PY'
+          import json, os, pathlib, plistlib, shutil, subprocess, tempfile, zipfile
+          r=pathlib.Path(os.environ['WORK'])
+          with tempfile.TemporaryDirectory(dir=r) as td, zipfile.ZipFile(r/'output/nxfusion.ipa') as z:
+              p=next(n for n in z.namelist() if n.startswith('Payload/') and n.count('/')==2 and n.endswith('.app/Info.plist'))
+              exe=pathlib.Path(td)/'game-executable'
+              member=p.rsplit('/',1)[0]+'/'+plistlib.loads(z.read(p))['CFBundleExecutable']
+              with z.open(member) as src, exe.open('wb') as dst: shutil.copyfileobj(src,dst)
+              exe.chmod(0o700)
+              ent=subprocess.check_output(['codesign','-d','--entitlements','-','--xml',str(exe)],stderr=subprocess.PIPE)
+              xml=subprocess.check_output(['plutil','-convert','xml1','-o','-','-'],input=ent,stderr=subprocess.PIPE)
+              values=plistlib.loads(xml)
+              requests={k:values.get(k) is True for k in ('com.apple.developer.kernel.increased-memory-limit','com.apple.developer.kernel.extended-virtual-addressing')}
+              if not all(requests.values()): raise SystemExit('Missing memory capability request')
+          (r/'output/memory-entitlements.json').write_text(json.dumps({'embedded_requests':requests,'runtime_memory_limit_verified':False,'final_signing_verified':False},indent=2)+'\n')
+          PY
+      - name: Preserve IPA after entitlement inspection failure
+        if: ${{ failure() && steps.verify_memory.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: NXFusion-unverified-${{ steps.resolve_engine.outputs.engine }}-${{ github.run_id }}
+          path: ${{ env.WORK }}/output/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Upload private unsigned IPA
+        if: ${{ !inputs.preflight_only }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: NXFusion-v030-beta-${{ steps.resolve_engine.outputs.engine }}-${{ github.run_id }}
+          path: ${{ env.WORK }}/output/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Upload Jump Force profile diagnostics
+        if: ${{ always() && steps.resolve_engine.outputs.engine == 'nxnative-jump-force' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Jump-Force-profile-${{ github.run_id }}
+          path: ${{ env.WORK }}/output/jump-force-profile.txt
+          if-no-files-found: ignore
+          retention-days: 1
+      - name: Write failure diagnostics (no raw logs or game files)
+        if: ${{ failure() && !inputs.preflight_only && github.event.repository.private }}
+        run: |
+          set -euo pipefail
+          [[ -n "${WORK:-}" && "$WORK" == "$RUNNER_TEMP"/nxnative-* ]] || exit 0
+          mkdir -p "$WORK/diagnostics"
+          python3 "$GITHUB_WORKSPACE/compatibility.py" evidence "$WORK/build.log" > "$WORK/diagnostics/profile-evidence.json"
+          if [[ -f "$WORK/engine-commit.txt" ]]; then cp "$WORK/engine-commit.txt" "$WORK/diagnostics/engine-commit.txt"; fi
+          if [[ -f "$WORK/output/profile-selection.json" ]]; then cp "$WORK/output/profile-selection.json" "$WORK/diagnostics/profile-selection.json"; fi
+      - name: Upload private failure diagnostics
+        if: ${{ failure() && !inputs.preflight_only && github.event.repository.private }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: NXFusion-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.WORK }}/diagnostics/
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Clean temporary files
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${WORK:-}" && "$WORK" == "$RUNNER_TEMP"/nxnative-* ]]; then
+            for attempt in 1 2 3; do
+              if rm -rf -- "$WORK"; then break; fi
+              sleep 2
+            done
+            [[ ! -e "$WORK" ]] || { echo '::error::Cleanup incomplete'; exit 1; }
+          fi

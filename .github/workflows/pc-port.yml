@@ -1,0 +1,70 @@
+name: NXFusion - v0.31 PC Source Port Builder (Beta)
+"on":
+  workflow_dispatch:
+    inputs:
+      source_path:
+        description: Repository-relative path to CMake source or exported iOS Xcode project/workspace
+        type: string
+        default: examples/pc-port-smoke
+        required: true
+      target:
+        description: CMake target or shared Xcode scheme
+        type: string
+        default: FusionSmoke
+        required: true
+      app_name:
+        description: Expected built app bundle filename
+        type: string
+        default: FusionSmoke.app
+        required: true
+      preflight_only:
+        description: Inspect project only, no compilation
+        type: boolean
+        default: true
+      runner:
+        description: macOS runner with Xcode (use a trusted runner)
+        type: choice
+        default: xcode-27
+        options: [xcode-27, xcode-27-xlarge, macos-latest]
+permissions:
+  contents: read
+jobs:
+  pc-source-port:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 120
+    env:
+      SOURCE_PATH: ${{ inputs.source_path }}
+      PORT_TARGET: ${{ inputs.target }}
+      APP_NAME: ${{ inputs.app_name }}
+      PREFLIGHT: ${{ inputs.preflight_only }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Source integrity and port tests
+        run: |
+          python3 verify_package.py
+          python3 tests/test_pc_port.py
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+      - name: Inspect or compile native iOS source
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(--source "$SOURCE_PATH" --target "$PORT_TARGET" --app "$APP_NAME")
+          if [[ "$PREFLIGHT" == true ]]; then
+            python3 pc_port.py "${args[@]}" --preflight
+          else
+            python3 pc_port.py "${args[@]}" --work "$RUNNER_TEMP/pc-build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --output "$RUNNER_TEMP/pc-output-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          fi
+      - name: Upload unsigned source port (private repository only)
+        if: ${{ !inputs.preflight_only && github.event.repository.private }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: NXFusion-PC-Source-Port
+          path: ${{ runner.temp }}/pc-output-${{ github.run_id }}-${{ github.run_attempt }}/
+          if-no-files-found: error
+          retention-days: 3
