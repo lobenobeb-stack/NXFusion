@@ -30,7 +30,7 @@ class PackageTests(unittest.TestCase):
             verify(self.root)
     def test_wrong_workflow(self):
         p = self.root / '.github/workflows/build.yml'
-        p.write_text(p.read_text().replace('v0.34 Native Source Builder (Beta)', 'v0.21 Native Source Builder'))
+        p.write_text(p.read_text().replace('v0.36 Native Source Builder (Beta)', 'v0.21 Native Source Builder'))
         with self.assertRaisesRegex(ValueError, 'revision/version mismatch'):
             verify(self.root)
     def test_unexpected_overlay(self):

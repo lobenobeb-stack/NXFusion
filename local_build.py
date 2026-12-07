@@ -10,10 +10,28 @@ import sys
 from pathlib import Path
 from mac_build import PIN, app_executable
 from ipa_guard import check_ipa
+import fusion_engine
 
 WINDOWS_PIN = 'bb30093f6595aeec937241e0b63301a5bca9cd81'
 WINDOWS_REPO = 'https://github.com/LNPANDY/NX2Apple.git'
 MAC_REPO = 'https://github.com/seedds/nxnative.git'
+# Separate checkout: do not apply the older overlay to this revision.
+RECENT_MAC_PIN = 'ba97cd07c1fa52eec29a8476a1e49ef9a268e562'
+RECENT_MAC_GAMES = {'0400F5802371E000': ('Elden Ring Tarnished Edition', '1.0.1'),
+                    '040074F013262001': ('Xenoblade Chronicles 3 Switch 2 Edition', '3.0.0')}
+
+def engine_pin(system, mode='fusion'):
+    if mode not in ('fusion', 'recent-mac') or (mode == 'recent-mac' and system != 'mac'):
+        raise ValueError('The newer game engine is available on Apple Silicon Mac only.')
+    if mode == 'recent-mac': return RECENT_MAC_PIN
+    return WINDOWS_PIN if system == 'windows' else PIN
+
+def validate_target(system, target, mode='fusion'):
+    engine_pin(system, mode)
+    if target not in ('ios','mac-app') or (system=='windows' and target!='ios'):
+        raise ValueError('Windows builds iPhone IPAs only; Mac apps require Apple Silicon.')
+    if mode == 'recent-mac' and target != 'mac-app':
+        raise ValueError('Newer game profiles are available here for Mac apps only. Choose This Mac (.app).')
 PACKAGES = ['lz4', 'capstone>=5,<6', 'fonttools', 'nsz', 'zbic', 'backports.zstd; python_version < "3.14"']
 
 def host():
@@ -22,12 +40,19 @@ def host():
     if system == 'Darwin' and platform.machine() == 'arm64': return 'mac'
     raise ValueError('Local builds require Windows or an Apple Silicon Mac.')
 
-def paths(root, system):
+def paths(root, system, mode='fusion'):
+    engine_pin(system, mode)
     root = Path(root).resolve()
+    if mode == 'recent-mac':
+        root = root / ('recent-' + RECENT_MAC_PIN[:12])
     checkout = root / ('nx2apple-win' if system == 'windows' else 'nxnative-mac')
     engine = checkout / 'engine' if system == 'windows' else checkout
     python = root / ('venv-win' if system == 'windows' else 'venv-mac') / ('Scripts/python.exe' if system == 'windows' else 'bin/python')
     return checkout, engine, python
+
+def engine_log(root, system, mode, filename):
+    checkout, _, _ = paths(root, system, mode)
+    return checkout.parent / filename
 
 def env_for(engine, python, system):
     env = os.environ.copy()
@@ -120,12 +145,12 @@ for name, install in [('llvm', fetch.install_llvm), ('dotnet', fetch.install_dot
         install(log=lambda s: print(s, flush=True))
 """
 
-def setup(root):
-    system=host(); root=Path(root).resolve(); root.mkdir(parents=True,exist_ok=True)
-    checkout,engine,python=paths(root,system); log=root/'setup.log'
+def setup(root, mode='fusion'):
+    system=host(); checkout,engine,python=paths(root,system,mode)
+    root=checkout.parent; root.mkdir(parents=True,exist_ok=True); log=root/'setup.log'
     if not shutil.which('git'): raise ValueError('Install Git from git-scm.com and restart NXFusion.')
     bootstrap=find_python(system); env=env_for(engine,python,system)
-    pin=WINDOWS_PIN if system=='windows' else PIN
+    pin=engine_pin(system,mode)
     url=WINDOWS_REPO if system=='windows' else MAC_REPO
     if not checkout.exists():
         run_logged(['git','clone','--no-checkout','-c','core.autocrlf=false',url,checkout],root,env,log)
@@ -139,13 +164,18 @@ def setup(root):
         windows_preflight(checkout,python,env,log)
     else:
         if not shutil.which('brew',path=env['PATH']): raise ValueError('Install Homebrew and Xcode first (see LOCAL-SETUP.md).')
+        if mode == 'fusion':
+            changed = fusion_engine.prepare_mac_overlay(engine)
+            with log.open('a', encoding='utf-8') as f: f.write(f'NXFusion runtime overlay: {changed} files applied; all verified.\n')
+        else:
+            with log.open('a', encoding='utf-8') as f: f.write(f'Newer Mac engine: {pin}. Uses upstream runtime without older NXFusion overlays.\n')
         run_logged(['brew','install','xcodegen','zstd','glslang'],root,env,log)
         run_logged(['xcodebuild','-downloadComponent','MetalToolchain'],root,env,log)
     return str(log)
 
-def build_args(root,source,output,target,keys='',title='',version='auto',system=None):
-    system=system or host(); checkout,engine,python=paths(root,system)
-    if target not in ('ios','mac-app') or (system=='windows' and target!='ios'): raise ValueError('Windows builds iPhone IPAs only; Mac apps require Apple Silicon.')
+def build_args(root,source,output,target,keys='',title='',version='auto',system=None,mode='fusion'):
+    system=system or host(); validate_target(system,target,mode)
+    checkout,engine,python=paths(root,system,mode)
     source=Path(source).expanduser().resolve(strict=True); output=Path(output).absolute()
     if not source.is_dir() and (not source.is_file() or source.suffix.lower() not in ('.nsp','.xci','.nsz','.xcz','.nup','.nx')): raise ValueError('Choose your own game file or extracted dump folder. Extract ZIP archives first.')
     if output.exists() or output.is_symlink() or output.suffix!=('.ipa' if target=='ios' else '.app'): raise ValueError('Choose a new output with the correct extension.')
@@ -163,21 +193,24 @@ def build_args(root,source,output,target,keys='',title='',version='auto',system=
     if version!='auto': args+=['--package',version]
     return args
 
-def build(root,source,output,target,keys='',title='',version='auto'):
-    system=host(); checkout,engine,python=paths(root,system)
-    args=build_args(root,source,output,target,keys,title,version,system)
+def build(root,source,output,target,keys='',title='',version='auto',mode='fusion'):
+    system=host(); checkout,engine,python=paths(root,system,mode)
+    args=build_args(root,source,output,target,keys,title,version,system,mode)
     if not python.is_file() or not (engine/'scripts/build_ipa_from_nsp.py').is_file(): raise ValueError('Run Set up local engine first.')
-    if git_head(checkout)!=(WINDOWS_PIN if system=='windows' else PIN): raise ValueError('Local engine revision mismatch.')
+    if git_head(checkout)!=engine_pin(system,mode): raise ValueError('Local engine revision mismatch.')
     output=Path(output).absolute(); output.parent.mkdir(parents=True,exist_ok=True); log=output.parent/'local-build.log'
     env=env_for(engine,python,system); cwd=checkout/'frontend-qt' if system=='windows' else engine
+    overlay_count = 0
     if system=='windows': windows_preflight(checkout,python,env,log)
+    elif mode=='fusion': overlay_count = fusion_engine.verify_mac_overlay(engine)
     run_logged(args,cwd,env,log)
     if target=='ios': check_ipa(output)
     else: app_executable(output)
+    fusion_engine.write_receipt(output, system, target, engine_pin(system,mode), overlay_count)
     return output
 
-def check_tools(root):
-    system=host(); checkout,engine,python=paths(root,system); log=Path(root)/'tools.log'
+def check_tools(root,mode='fusion'):
+    system=host(); checkout,engine,python=paths(root,system,mode); log=checkout.parent/'tools.log'
     if not python.is_file(): raise ValueError('Set up the local engine first.')
     if system=='windows': windows_preflight(checkout,python,env_for(engine,python,system),log)
     else:

@@ -1,4 +1,4 @@
-name: NXFusion Desktop 0.34 Beta
+name: NXFusion Desktop 0.36 Beta
 "on":
   workflow_dispatch:
 permissions:
@@ -25,7 +25,11 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           python verify_package.py
+          python tests/test_appearance.py
+          python tests/test_appearance_qt.py
+          python tests/test_fusion_engine.py
           python tests/test_local_build.py
+          python tests/test_recent_mac.py
           python tests/test_mac_build.py
           python tests/test_game_import.py
           python tests/test_artwork.py
@@ -36,19 +40,19 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name NXFusion --icon assets/nxfusion.ico --add-data 'assets:assets' studio.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name NXFusion --icon assets/nxfusion.ico --add-data 'assets:assets' --add-data 'manifest.json:.' --add-data 'overlay:overlay' --add-data 'UPSTREAM-LICENSE.txt:.' --add-data 'THIRD-PARTY-NOTICES.md:.' studio.py
           if (!(Test-Path dist/NXFusion.exe)) { throw 'Missing Windows executable' }
       - name: Package macOS app and disk image
         if: runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
-          python -m PyInstaller --noconfirm --clean --windowed --name NXFusion --icon assets/nxfusion.icns --add-data 'assets:assets' --osx-bundle-identifier org.nxfusion.studio studio.py
+          python -m PyInstaller --noconfirm --clean --windowed --name NXFusion --icon assets/nxfusion.icns --add-data 'assets:assets' --add-data 'manifest.json:.' --add-data 'overlay:overlay' --add-data 'UPSTREAM-LICENSE.txt:.' --add-data 'THIRD-PARTY-NOTICES.md:.' --osx-bundle-identifier org.nxfusion.studio studio.py
           test -d dist/NXFusion.app
           mkdir dmg-stage
           ditto dist/NXFusion.app dmg-stage/NXFusion.app
           ln -s /Applications dmg-stage/Applications
-          hdiutil create -volname 'NXFusion 0.34 Beta' -srcfolder dmg-stage -format UDZO -ov dist/NXFusion.dmg
+          hdiutil create -volname 'NXFusion 0.36 Beta' -srcfolder dmg-stage -format UDZO -ov dist/NXFusion.dmg
           hdiutil verify dist/NXFusion.dmg
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'

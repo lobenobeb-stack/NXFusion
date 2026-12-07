@@ -1,2 +1,4 @@
-NXFusion 0.34 Beta — complete source package
-Run NXFusion Desktop 0.34 Beta in GitHub Actions to package the EXE and DMG. For users, Local Build does not need GitHub login or a private repository. Read LOCAL-SETUP.md for platform tools and first-time setup. Optional private cloud builds remain under Settings. No game files or engine binaries are included. Local builds use upstream backends and need actual platform testing.
+NXFusion 0.36 Beta — complete source package
+Run NXFusion Desktop 0.36 Beta in GitHub Actions to package the EXE and DMG. For users, Local Build does not need GitHub login or a private repository. Read LOCAL-SETUP.md for platform tools and first-time setup. Optional private cloud builds remain under Settings. No game files or engine binaries are included. The managed Mac engine applies the NXFusion overlay. Windows uses its pinned compiler adapter. See THIRD-PARTY-NOTICES.md. Actual game builds still need platform testing.
+
+For the new Elden Ring and Xenoblade 3 profiles on Mac: Local Build > Engine > Newer Mac game profiles > Set up local engine. See LOCAL-SETUP.md.

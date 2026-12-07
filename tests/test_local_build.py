@@ -23,13 +23,14 @@ class LocalTests(unittest.TestCase):
     @patch('local_build.host',return_value='windows')
     def test_setup_required(self,_):
         with self.assertRaisesRegex(ValueError,'Set up'):lb.build(self.root,self.source,self.output,'ios')
+    @patch('local_build.fusion_engine.write_receipt')
     @patch('local_build.check_ipa')
     @patch('local_build.windows_preflight')
     @patch('local_build.run_logged')
     @patch('local_build.git_head',return_value=lb.WINDOWS_PIN)
     @patch('local_build.host',return_value='windows')
-    def test_windows_build_dispatch(self,host,head,run,preflight,check):
-        checkout,engine,python=lb.paths(self.root,'windows');(engine/'scripts').mkdir(parents=True);(engine/'scripts/build_ipa_from_nsp.py').touch();python.parent.mkdir(parents=True);python.touch();self.assertEqual(lb.build(self.root,self.source,self.output,'ios'),self.output);self.assertEqual(run.call_count,1);preflight.assert_called_once();self.assertIn('nspb_qt.win.driver',run.call_args_list[0].args[0]);check.assert_called_once_with(self.output)
+    def test_windows_build_dispatch(self,host,head,run,preflight,check,receipt):
+        checkout,engine,python=lb.paths(self.root,'windows');(engine/'scripts').mkdir(parents=True);(engine/'scripts/build_ipa_from_nsp.py').touch();python.parent.mkdir(parents=True);python.touch();self.assertEqual(lb.build(self.root,self.source,self.output,'ios'),self.output);self.assertEqual(run.call_count,1);preflight.assert_called_once();self.assertIn('nspb_qt.win.driver',run.call_args_list[0].args[0]);check.assert_called_once_with(self.output);receipt.assert_called_once_with(self.output,'windows','ios',lb.WINDOWS_PIN,0)
     @patch('local_build.host',return_value='mac')
     @patch('local_build.git_head',return_value='wrong')
     def test_pin(self,*_):

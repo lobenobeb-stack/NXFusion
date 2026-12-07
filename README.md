@@ -1,3 +1,22 @@
+# NXFusion 0.36 Beta — Native Engine & UI Update
+
+**Appearance:** Settings → Appearance provides six color themes (Black & White, Pure White, Ocean Blue, Dark Ocean, Midnight, Gray Glass), a local PNG/JPEG/WebP wallpaper picker, adjustable background softening, brightness and panel transparency, and reset controls. Changes preview immediately and persist in the local library settings. Wallpaper images are copied into the local application data folder, resized as needed, and never uploaded. Theme changes do not alter game art, engine versions or build inputs. The layout uses a rounded toolbar, larger game cards and grouped build controls. No resolution or FPS controls added.
+
+Adds an optional **Newer Mac game profiles** engine in Local Build, pinned to nxnative `ba97cd07c1fa52eec29a8476a1e49ef9a268e562` (19 commits newer than the managed engine). Select it, run Set up local engine, choose This Mac (.app), and build your owned game. The separate checkout leaves the managed NXFusion engine and its 13 verified overlay files intact. No GitHub account is needed for local builds. The Windows backend, iOS route and optional cloud builder are unchanged.
+
+| Profile | Version | Evidence |
+| --- | --- | --- |
+| Elden Ring Tarnished Edition (`0400F5802371E000`) | 1.0.1 / v0 | Upstream Mac development-host boot, character creation and opening gameplay; iOS untested. |
+| Xenoblade Chronicles 3 Switch 2 Edition (`040074F013262001`) | 3.0.0 | Upstream M6 development-host opening gameplay; final Mac app and IPA not tested. |
+
+The newer engine includes upstream shader translation, memory/storage-class, NUP extraction, compressed module and controller changes. Four overlay paths changed upstream; the older patches are deliberately not applied to the new engine. No claim that these games work on M3, iPhone or Windows. This update integrates a pinned build route; it does not certify finished game packages or gameplay. See [LOCAL-SETUP.md](LOCAL-SETUP.md), [component notices](THIRD-PARTY-NOTICES.md) and [upstream changes](https://github.com/seedds/nxnative/compare/efdac60a0a3c5d03c83af4bf2bbbf4cfc6629cac...ba97cd07c1fa52eec29a8476a1e49ef9a268e562).
+
+# NXFusion 0.35 Beta — Managed Native Builder
+
+NXFusion provides its own desktop library, artwork integration, local build management, runtime overlay and diagnostics. Import an owned game, configure tools once and build locally without a cloud account. On Apple Silicon, the managed engine now applies and verifies the NXFusion runtime overlay before building. The Windows compiler adapter remains independently pinned. Each successful local build records backend and output provenance. No graphics/FPS settings are added.
+
+See [Local setup](LOCAL-SETUP.md) and [component notices](THIRD-PARTY-NOTICES.md). Physical Windows/Mac game builds and gameplay still require validation. Compiler and SDK tools are installed separately. This release does not claim an independently written translation or shader compiler.
+
 # NXFusion 0.34 Beta — Local Builder / Windows shader preflight
 
 Adds Windows compiler path selection and automatic missing LLVM/.NET/zstd setup using the pinned NX2Apple fetchers. Requires actual ARM64 compile/link and Metal AIR/metallib probe success before local game compilation. No FPS/resolution controls; no GitHub account required for local builds. The Apple tools/SDK and per-game runtime shader capture are not bundled or certified.
