@@ -1,4 +1,4 @@
-import hashlib, tempfile, unittest, subprocess, ast, json
+import hashlib, tempfile, unittest, subprocess, ast, json, os
 from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
@@ -130,27 +130,27 @@ class Tests(unittest.TestCase):
         b=(BASE/'nxfusion.png').read_bytes();self.assertEqual(hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest(),'2132cf72ec7c282785f2d30882a24b9c40696a8b');self.assertEqual((BASE/'nxfusion.ico').read_bytes()[:4],b'\0\0\1\0')
     def test_fetch_upgrade_reapply(self):
         with tempfile.TemporaryDirectory() as d:
-            root=Path(d);src=root/'upstream';src.mkdir();git(src,'init')
+            root=Path(d);src=root/'upstream';src.mkdir();git(src,'init');git(src,'config','core.autocrlf','false')
             for rel,content in FIXTURES.items():
-                p=src/rel;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(content)
-            (src/'LICENSE').write_text('MIT license fixture\n');(src/'driver.py').write_text('unchanged\n')
+                p=src/rel;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(content, encoding='utf-8', newline='\n')
+            (src/'LICENSE').write_text('MIT license fixture\n', encoding='utf-8', newline='\n');(src/'driver.py').write_text('unchanged\n', encoding='utf-8', newline='\n')
             git(src,'add','.');git(src,'-c','user.email=test@example.test','-c','user.name=Test','commit','-m','fixture')
             pin=git(src,'rev-parse','HEAD');target=root/'dest';checkout(target,src.as_uri(),pin)
-            for rel in PATHS[:3]:(target/rel).write_text(brand_old(rel,FIXTURES[rel]))
+            for rel in PATHS[:3]:(target/rel).write_text(brand_old(rel,FIXTURES[rel]), encoding='utf-8', newline='\n')
             apply_branding(target)
-            for rel in DESKTOP_PATHS: (target/rel).write_text(brand_galaxy(rel,FIXTURES[rel]))
-            for rel in [ENV_REL, EN_REL]: (target/rel).write_text(FIXTURES[rel])
+            for rel in DESKTOP_PATHS: (target/rel).write_text(brand_galaxy(rel,FIXTURES[rel]), encoding='utf-8', newline='\n')
+            for rel in [ENV_REL, EN_REL]: (target/rel).write_text(FIXTURES[rel], encoding='utf-8', newline='\n')
             apply_branding(target)
-            for rel in DESKTOP_PATHS: (target/rel).write_text(brand_nebula(rel,FIXTURES[rel]))
-            for rel in [ENV_REL, EN_REL]: (target/rel).write_text(FIXTURES[rel])
+            for rel in DESKTOP_PATHS: (target/rel).write_text(brand_nebula(rel,FIXTURES[rel]), encoding='utf-8', newline='\n')
+            for rel in [ENV_REL, EN_REL]: (target/rel).write_text(FIXTURES[rel], encoding='utf-8', newline='\n')
             apply_branding(target);apply_branding(target)
-            for rel in PATHS: (target/rel).write_text(brand_legacy(rel,FIXTURES[rel]))
+            for rel in PATHS: (target/rel).write_text(brand_legacy(rel,FIXTURES[rel]), encoding='utf-8', newline='\n')
             apply_branding(target)
-            self.assertIn('Orion',(target/PATHS[1]).read_text());self.assertEqual((target/'driver.py').read_text(),'unchanged\n')
+            self.assertIn('Orion',(target/PATHS[1]).read_text(encoding='utf-8'));self.assertEqual((target/'driver.py').read_text(encoding='utf-8'),'unchanged\n')
             self.assertEqual((target/'frontend-qt/nspb_qt/assets/app_icon.png').read_bytes(),(BASE/'nxfusion.png').read_bytes())
-            (target/PATHS[1]).write_text('# custom edit\n')
+            (target/PATHS[1]).write_text('# custom edit\n', encoding='utf-8', newline='\n')
             with self.assertRaises(RuntimeError):apply_branding(target)
-            self.assertEqual((target/PATHS[1]).read_text(),'# custom edit\n');self.assertEqual((target/'LICENSE').read_text(),'MIT license fixture\n')
+            self.assertEqual((target/PATHS[1]).read_text(encoding='utf-8'),'# custom edit\n');self.assertEqual((target/'LICENSE').read_text(encoding='utf-8'),'MIT license fixture\n')
     def test_batch_no_loss(self):
         ns={'stale_reason':lambda s:None};exec('class UI:\n'+LOG_METHODS,ns);u=ns['UI']()
         class Timer:
@@ -202,8 +202,16 @@ class Tests(unittest.TestCase):
         u.m.stages=[];u._refresh_stages();self.assertEqual(u.stages_col.count(),0)
     def test_mac_commands(self):
         for name in ['Install NXFusion.command','Launch NXFusion.command']:
-            p=BASE/name;self.assertTrue(p.is_file());subprocess.run(['bash','-n',str(p)],check=True)
-        self.assertIn('arm64',(BASE/'Install NXFusion.command').read_text())
+            p = BASE / name
+            self.assertTrue(p.is_file())
+            script = p.read_text(encoding='utf-8')
+            self.assertTrue(script.startswith('#!/bin/bash\n'))
+            self.assertIn('python3.12 install_nxfusion.py', script)
+            # Windows can resolve bash.exe to WSL, even with no Linux distribution.
+            # Real bash syntax validation is performed on the Linux and macOS CI jobs.
+            if os.name != 'nt':
+                subprocess.run(['bash', '-n'], input=script, encoding='utf-8', check=True)
+        self.assertIn('arm64',(BASE/'Install NXFusion.command').read_text(encoding='utf-8'))
     def test_legacy_env_is_opt_in(self):
         ns={'Lang': str, 'ios_game_menu_env_line':lambda lang:'DM_GAME_MENU_TEXT=menu',
             'ios_screenshot_env_line':lambda lang:'DM_SCREENSHOT_TEXT=shot'}
