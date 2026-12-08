@@ -51,7 +51,11 @@ def unpack(path,dest):
         seen=set(); entries=z.infolist()
         if sum(i.file_size for i in entries)>shutil.disk_usage(dest).free: raise ValueError('Insufficient space to extract game ZIP')
         for i in entries:
-            p=PurePosixPath(i.filename)
+            # ZipInfo.filename may normalize backslashes on Windows. Reject the raw archive name.
+            raw=i.orig_filename
+            if '\\' in raw or '\x00' in raw or raw != i.filename:
+                raise ValueError('Unsafe ZIP path')
+            p=PurePosixPath(raw)
             if p.is_absolute() or not p.parts or '..' in p.parts or '\\' in i.filename or any(':' in part for part in p.parts): raise ValueError('Unsafe ZIP path')
             key=str(p).casefold()
             if key in seen: raise ValueError('Duplicate ZIP path')
