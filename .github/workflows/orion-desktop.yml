@@ -1,0 +1,57 @@
+name: NXFusion v0.37.3 Orion - Desktop Source Release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s orion -p 'test_installer.py'
+      - run: python -m unittest discover -s ci -p 'test_*.py'
+  package:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare actual pinned frontend and validate original anchors
+        run: |
+          python - <<'PY'
+          import sys, tempfile
+          from pathlib import Path
+          sys.path.insert(0,'orion')
+          import install_nxfusion as n
+          with tempfile.TemporaryDirectory() as d:
+              root=Path(d)/'source'
+              n.checkout(root)
+              n.verify_legacy_sources(root)
+              n.apply_branding(root)
+          PY
+      - name: Package source installer (not compiled binaries)
+        run: |
+          mkdir -p dist
+          cd orion
+          chmod +x *.command
+          zip -9 ../dist/NXFusion-Orion-v0.37.3.zip *.cmd *.command *.py *.txt *.ico *.png
+          cd ../dist
+          sha256sum NXFusion-Orion-v0.37.3.zip > SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NXFusion-Orion-v0.37.3-Source
+          path: dist/
+          if-no-files-found: error
