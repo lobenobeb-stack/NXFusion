@@ -1,5 +1,6 @@
 import tempfile, unittest, zipfile, sys
 from pathlib import Path
+from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import orion_build as b
 class BuildTests(unittest.TestCase):
@@ -20,8 +21,29 @@ class BuildTests(unittest.TestCase):
         for name in ('../evil','/evil','game/prod.keys','C:/evil','game\\bad'):
             with self.subTest(name=name),tempfile.TemporaryDirectory() as d:
                 p=Path(d);z=p/'game.zip'
-                with zipfile.ZipFile(z,'w') as f:f.writestr(name,b'x')
+                # Write portable slash names, then patch both ZIP headers to preserve a raw backslash.
+                safe_name=name.replace('\\','/')
+                with zipfile.ZipFile(z,'w') as f:f.writestr(safe_name,b'x')
+                if safe_name != name:
+                    data=z.read_bytes(); old=safe_name.encode(); new=name.encode()
+                    self.assertEqual(data.count(old),2)
+                    z.write_bytes(data.replace(old,new))
                 with self.assertRaises(ValueError):b.unpack(z,p/'extract')
+    def test_windows_normalized_unsafe_zip(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d); z=p/'game.zip'
+            with zipfile.ZipFile(z,'w') as f: f.writestr('game/bad',b'x')
+            data=z.read_bytes(); self.assertEqual(data.count(b'game/bad'),2)
+            z.write_bytes(data.replace(b'game/bad',b'game\\bad'))
+            # Simulate Windows ZipInfo filename normalization on a POSIX test host.
+            with patch.object(zipfile.os,'sep','\\'):
+                with zipfile.ZipFile(z) as f:
+                    i=f.infolist()[0]
+                    self.assertEqual(i.filename,'game/bad')
+                    self.assertEqual(i.orig_filename,'game\\bad')
+                with self.assertRaisesRegex(ValueError,'Unsafe ZIP path'):
+                    b.unpack(z,p/'extract')
+            self.assertEqual(list((p/'extract').iterdir()),[])
     def test_nup_direct_and_package_folder(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d);conf=b.config({'GAME_FORMAT':'nup','GAME_VERSION':'v0','GAME_TITLE_ID':'040013C00E930000'});args,_=b.arguments(p,p/'game.nup',None,conf);self.assertIn(str(p/'game.nup'),args);self.assertIn('v0',args)
