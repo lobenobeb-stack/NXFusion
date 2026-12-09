@@ -3,6 +3,16 @@ name: NXFusion v0.37.8 - Windows and macOS installers
 
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Select platform to build
+        required: true
+        default: macos
+        type: choice
+        options:
+          - macos
+          - windows
+          - both
 
 permissions:
   contents: read
@@ -16,47 +26,70 @@ jobs:
           - os: windows-latest
             arch: x64
             name: Windows-x64
+            platform: windows
 
-          - os: macos-26
+          - os: xcode-27
             arch: arm64
             name: macOS-arm64
+            platform: macos
 
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout update
+        if: inputs.platform == 'both' || inputs.platform == matrix.platform
+        uses: actions/checkout@v4
         with:
           path: update
           persist-credentials: false
 
-      - uses: actions/checkout@v4
+      - name: Checkout original NXFusion
+        if: inputs.platform == 'both' || inputs.platform == matrix.platform
+        uses: actions/checkout@v4
         with:
           repository: lobenobeb-stack/NXFusion
           ref: 1b0748beaf3ab7ee6b45fcee8eff7e6ddbdeba0d
           path: source
           persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - name: Set up Python 3.12
+        if: inputs.platform == 'both' || inputs.platform == matrix.platform
+        uses: actions/setup-python@v5
         with:
           python-version: '3.12'
           architecture: ${{ matrix.arch }}
 
+      - name: Verify macOS environment
+        if: runner.os == 'macOS' && (inputs.platform == 'both' || inputs.platform == matrix.platform)
+        shell: bash
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          python --version
+          test "$(uname -m)" = "arm64"
+
       - name: Apply and test cumulative update
+        if: inputs.platform == 'both' || inputs.platform == matrix.platform
         run: python update/nxfusion-platform-update/platform_update.py --prepare-existing source
 
       - name: Test patched original installer
+        if: inputs.platform == 'both' || inputs.platform == matrix.platform
         working-directory: source
         run: python -m unittest discover -s orion -p 'test_installer.py'
 
       - name: Test patched build workflow helpers
+        if: inputs.platform == 'both' || inputs.platform == matrix.platform
         working-directory: source
         run: python -m unittest discover -s ci -p 'test_*.py'
 
       - name: Prepare native installer payloads
+        if: inputs.platform == 'both' || inputs.platform == matrix.platform
         run: python update/nxfusion-platform-update/platform_packaging.py source
 
       - name: Build Windows x64 setup
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && (inputs.platform == 'both' || inputs.platform == 'windows')
         working-directory: source
         shell: pwsh
         run: |
@@ -65,29 +98,67 @@ jobs:
 
           New-Item -ItemType Directory -Force release/payload | Out-Null
 
-          @('install_nxfusion.py','orion_layout.py','fusion_room.py','nxfusion.png','nxfusion.ico','UPSTREAM-LICENSE.txt','README.txt','Install NXFusion.cmd','Launch NXFusion.cmd') | ForEach-Object {
+          @(
+            'install_nxfusion.py',
+            'orion_layout.py',
+            'fusion_room.py',
+            'nxfusion.png',
+            'nxfusion.ico',
+            'UPSTREAM-LICENSE.txt',
+            'README.txt',
+            'Install NXFusion.cmd',
+            'Launch NXFusion.cmd'
+          ) | ForEach-Object {
             Copy-Item -LiteralPath (Join-Path orion $_) -Destination release/payload
           }
 
-          python -m PyInstaller --noconfirm --clean --onefile --console --name NXFusion-Orion-0.37.8-Windows-x64-Setup --icon orion/nxfusion.ico --add-data 'release/payload:payload' release/windows_setup.py
+          python -m PyInstaller `
+            --noconfirm `
+            --clean `
+            --onefile `
+            --console `
+            --name NXFusion-Orion-0.37.8-Windows-x64-Setup `
+            --icon orion/nxfusion.ico `
+            --add-data 'release/payload:payload' `
+            release/windows_setup.py
 
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $f = Get-Item dist/NXFusion-Orion-0.37.8-Windows-x64-Setup.exe
-          if ($f.Length -lt 1024) { throw 'Invalid setup exe' }
 
-          "$((Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower())  $($f.Name)" | Set-Content -Encoding ascii dist/SHA256.txt
+          if ($f.Length -lt 1024) {
+            throw 'Invalid setup executable'
+          }
+
+          "$((Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower())  $($f.Name)" |
+            Set-Content -Encoding ascii dist/SHA256.txt
 
       - name: Build Apple Silicon setup DMG
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && (inputs.platform == 'both' || inputs.platform == 'macos')
         working-directory: source
         shell: bash
         run: |
-          python release/package_macos.py
-          cd dist
-          shasum -a 256 NXFusion-Orion-0.37.8-macOS-arm64.dmg > SHA256.txt
+          set -euo pipefail
 
-      - uses: actions/upload-artifact@v4
+          echo "Building NXFusion Orion for Apple Silicon"
+
+          python release/package_macos.py
+
+          cd dist
+
+          DMG="NXFusion-Orion-0.37.8-macOS-arm64.dmg"
+
+          test -s "$DMG"
+
+          hdiutil verify "$DMG"
+
+          shasum -a 256 "$DMG" > SHA256.txt
+
+          ls -lh
+
+      - name: Upload NXFusion installer
+        if: inputs.platform == 'both' || inputs.platform == matrix.platform
+        uses: actions/upload-artifact@v4
         with:
           name: NXFusion-Orion-0.37.8-${{ matrix.name }}
           path: |
@@ -95,3 +166,4 @@ jobs:
             source/dist/*.dmg
             source/dist/SHA256.txt
           if-no-files-found: error
+          retention-days: 30
