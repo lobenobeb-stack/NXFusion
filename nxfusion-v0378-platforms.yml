@@ -1,0 +1,73 @@
+name: NXFusion v0.37.8 - Windows and macOS installers
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  installers:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arch: x64
+            name: Windows-x64
+          - os: macos-26
+            arch: arm64
+            name: macOS-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: update
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: lobenobeb-stack/NXFusion
+          ref: 1b0748beaf3ab7ee6b45fcee8eff7e6ddbdeba0d
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.arch }}
+      - name: Apply and test cumulative update
+        run: python update/nxfusion-platform-update/platform_update.py --prepare-existing source
+      - name: Test patched original installer
+        working-directory: source
+        run: python -m unittest discover -s orion -p 'test_installer.py'
+      - name: Test patched build workflow helpers
+        working-directory: source
+        run: python -m unittest discover -s ci -p 'test_*.py'
+      - name: Prepare native installer payloads
+        run: python update/nxfusion-platform-update/platform_packaging.py source
+      - name: Build Windows x64 setup
+        if: runner.os == 'Windows'
+        working-directory: source
+        shell: pwsh
+        run: |
+          python -m pip install 'pyinstaller==6.16.0'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force release/payload | Out-Null
+          @('install_nxfusion.py','orion_layout.py','fusion_room.py','nxfusion.png','nxfusion.ico','UPSTREAM-LICENSE.txt','README.txt','Install NXFusion.cmd','Launch NXFusion.cmd') | ForEach-Object { Copy-Item -LiteralPath (Join-Path orion $_) -Destination release/payload }
+          python -m PyInstaller --noconfirm --clean --onefile --console --name NXFusion-Orion-0.37.8-Windows-x64-Setup --icon orion/nxfusion.ico --add-data 'release/payload:payload' release/windows_setup.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $f = Get-Item dist/NXFusion-Orion-0.37.8-Windows-x64-Setup.exe
+          if ($f.Length -lt 1024) { throw 'Invalid setup exe' }
+          "$((Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower())  $($f.Name)" | Set-Content -Encoding ascii dist/SHA256.txt
+      - name: Build Apple Silicon setup DMG
+        if: runner.os == 'macOS'
+        working-directory: source
+        shell: bash
+        run: |
+          python release/package_macos.py
+          cd dist
+          shasum -a 256 NXFusion-Orion-0.37.8-macOS-arm64.dmg > SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NXFusion-Orion-0.37.8-${{ matrix.name }}
+          path: |
+            source/dist/*.exe
+            source/dist/*.dmg
+            source/dist/SHA256.txt
+          if-no-files-found: error
