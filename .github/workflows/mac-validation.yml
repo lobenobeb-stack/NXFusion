@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    tags: ['v0.78*']
+    tags: ['v0.79*']
 permissions:
   contents: read
 jobs:
@@ -60,13 +60,13 @@ jobs:
         run: |
           set -euo pipefail
           cp "$RUNNER_TEMP/nxfusion-engine/upstream-runtimes/fusion077-mac-deeec402621a/preflight-"*.json dist/validation/
-          shasum -a 256 dist/NXFusion-v078-macOS-arm64.dmg > dist/SHA256.txt
+          shasum -a 256 dist/NXFusion-v079-macOS-arm64.dmg > dist/SHA256.txt
           printf '%s\n' 'Native Studio launcher, CPU tests and original iOS package passed on this runner. Commercial game builds and Metal GPU gameplay were not tested.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: NXFusion-v078-Mac-validated-build
+          name: NXFusion-v079-Mac-validated-build
           path: |
-            dist/NXFusion-v078-macOS-arm64.dmg
+            dist/NXFusion-v079-macOS-arm64.dmg
             dist/SHA256.txt
             dist/registered-profiles.json
             dist/validation/
@@ -76,7 +76,7 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: NXFusion-v078-Mac-failure-evidence
+          name: NXFusion-v079-Mac-failure-evidence
           path: |
             dist/validation/
             dist/mac-smoke/*/build-report.json

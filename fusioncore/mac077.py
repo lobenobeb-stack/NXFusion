@@ -1,5 +1,5 @@
 """NXFusion's isolated Apple Silicon build backend; credited nxnative source, no game downloads."""
-import argparse, contextlib, hashlib, json, os, platform, plistlib, re, shutil, struct, subprocess, sys, tempfile
+import argparse, contextlib, hashlib, json, os, platform, plistlib, re, shutil, struct, subprocess, sys, tempfile, time
 from pathlib import Path
 from .build import BuildError, dump_json, validate_ipa, sha
 from .engine import git
@@ -8,6 +8,7 @@ from .game_compat import profile, audit
 from .next_windows import (UPSTREAM, REPO as ADAPTER_REPO, PIN as WINDOWS_PIN, package_input,
                            select_profile, check_nup_modules, verify_built_modules, verify_bundle, catalog)
 from .windows_build import input_fingerprint, run_stream, env_for
+from . import mac_reliability as reliability
 
 PIN = UPSTREAM
 REPO = 'https://github.com/seedds/nxnative.git'
@@ -80,11 +81,13 @@ def fetch(base,log=print):
 
 def prepare(base,log=print,*,install_brew=False):
     require_mac();slot,root,python=locations(base);root=fetch(base,log);env=environment(python)
-    if not python.is_file():command([sys.executable,'-m','venv',python.parent.parent],slot,env,log)
+    recreated=not python.is_file()
+    if recreated:command([sys.executable,'-m','venv',python.parent.parent],slot,env,log)
     stamp=slot/'dependencies.json'; expected={'pin':PIN,'packages':PACKAGES}
     try:current=json.loads(stamp.read_text())
     except (OSError,ValueError):current=None
-    if current!=expected:
+    if recreated or current!=expected:
+        stamp.unlink(missing_ok=True)
         command([python,'-m','pip','install',*PACKAGES],slot,env,log);dump_json(stamp,expected)
     if install_brew:
         brew=shutil.which('brew',path=env['PATH'])
@@ -213,36 +216,52 @@ def build(base,source,title,version,out,target='ios',keys=None,log=print):
     if source.is_dir() and out.is_relative_to(source):raise BuildError('Choose output outside game input.')
     out.mkdir(parents=True,exist_ok=True);job=Path(tempfile.mkdtemp(prefix='fusion077-mac-',dir=out));slot,_,_=locations(base)
     pending=job/('game.pending.ipa' if target=='ios' else 'game.pending.app');final=job/('game.ipa' if target=='ios' else 'game.app')
-    report={'schema':1,'status':'started','engine_pin':PIN,'target':target,'playable_verified':False}
+    started=time.monotonic();stage='setup';cache=None;shared_cache=False
+    report={'schema':1,'status':'started','engine_pin':PIN,'target':target,'playable_verified':False,'builder_version':'0.79'}
     with (job/'build.log').open('w',encoding='utf-8',buffering=1) as f:
         def emit(line):
-            line=str(line)
-            if keys:line=line.replace(str(Path(keys).resolve()),'<local key file>')
+            line=reliability.redact(line,keys)
             f.write(line+'\n');log(line)
         def progress(n,count,seconds):emit(f'[Integrity] {n/1024**3:.2f} GiB, {count} files, {seconds:.0f}s')
         try:
             with lock(slot):
                 root,python,env=prepare(base,emit)
+                stage='input'
                 source,title,version,p=select_input(root,source,title,version,keys)
                 report.update(title_id=title,version=version)
                 emit(f'[Profile] {p["name"]} {version} · registered, not device-verified')
+                stage='toolchain'
                 tool=preflight(slot,env,emit,target);report['toolchain']=tool
+                stage='input'
                 emit('[Phase] Hashing game input');manifest=input_fingerprint(source,progress=progress);report['input_manifest']=manifest
                 # Do not share keyed inputs; cache otherwise scoped to source bytes, engine, target and tools.
                 identity=hashlib.sha256(json.dumps([PIN,title,version,target,manifest,tool],sort_keys=True).encode()).hexdigest()
-                cache=job/'work' if keys else slot/'work-cache'/identity;cache.mkdir(parents=True,exist_ok=True)
+                stage='storage'
+                report['storage']={'output':reliability.storage_check(job,manifest['bytes'],emit),'work':reliability.storage_check(slot,manifest['bytes'],emit)}
+                stage='cache'
+                if keys:
+                    cache=job/'work';cache.mkdir(parents=True,exist_ok=True)
+                else:
+                    cache=reliability.begin_cache(slot/'work-cache',identity,emit);shared_cache=True
                 report['work_cache']=str(cache);emit('[Work] '+str(cache))
                 cmd=[python,'-u',root/'scripts/build_ipa_from_nsp.py',source,'--title-id',title,'--package',version,'--platform',target,'--keep-extracted','--progress','lines','--work-dir',cache,'--profile-out',cache/'profile','--bundle-id','org.nxnative.'+title.lower(),'-o',pending]
                 if keys:cmd+=['-k',Path(keys).resolve()]
+                stage='compile'
                 emit('[Phase] Running native Apple Silicon game compiler');command(cmd,root,env,emit)
+                stage='validation'
                 if input_fingerprint(source,progress=progress)!=manifest:raise BuildError('Input changed during compilation.')
                 report['extracted_module_checks']=verify_built_modules(root,cache,title,version,p,False)
                 if target=='ios':
                     result=validate_ipa(pending);verify_bundle(result,title);report['ipa']=result;status='ipa_structurally_valid'
                 else:report['app']=validate_app(pending,title);status='app_structurally_valid'
-                os.replace(pending,final);report['status']=status;emit('[Output] '+str(final)+' — structure verified, gameplay untested.')
+                stage='publish'
+                if shared_cache:reliability.finish_cache(cache,identity)
+                os.replace(pending,final);report['status']=status;report['elapsed_seconds']=round(time.monotonic()-started,2);emit('[Output] '+str(final)+' — structure verified, gameplay untested.')
         except Exception as e:
-            report.update(status='failed',error=str(e));emit('[ERROR] '+str(e));raise BuildError(f'{e}. Report: {job}') from e
+            if shared_cache:
+                try:(cache/reliability.MARKER).unlink(missing_ok=True)
+                except OSError as cleanup_error:emit('[Warning] Could not invalidate work cache marker: '+str(cleanup_error))
+            reliability.failure_report(report,e,stage,started,keys);emit('[ERROR] '+report['failure_kind']+' / '+stage+': '+report['error']);raise BuildError(f"{report['error']}. Report: {job}") from None
         finally:dump_json(job/'build-report.json',report)
     return job
 

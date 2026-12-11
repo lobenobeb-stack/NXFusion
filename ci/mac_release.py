@@ -3,7 +3,7 @@ import argparse, json, os, platform, plistlib, shutil, subprocess, sys, tempfile
 from pathlib import Path
 from ci.package_release import ROOT, source_files
 
-VERSION='0.78'
+VERSION='0.79'
 
 def assemble(app,executable,root=ROOT):
     app=Path(app);root=Path(root);contents=app/'Contents';payload=contents/'Resources/Studio';mac=contents/'MacOS';mac.mkdir(parents=True)
@@ -13,7 +13,7 @@ def assemble(app,executable,root=ROOT):
         if rel.parts[0] in ('.github','tests','windows-launcher','mac-launcher') or rel.name=='NXFusion.exe':continue
         target=payload/rel;target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source,target)
     if not (payload/'bootstrap.py').is_file() or not (payload/'fusioncore/mac077.py').is_file():raise RuntimeError('Incomplete Studio payload')
-    plist={'CFBundleName':'NXFusion','CFBundleDisplayName':'NXFusion Studio','CFBundleIdentifier':'org.nxfusion.studio','CFBundleExecutable':'NXFusion','CFBundlePackageType':'APPL','CFBundleVersion':'78','CFBundleShortVersionString':VERSION,'LSMinimumSystemVersion':'26.6','LSArchitecturePriority':['arm64'],'NSHighResolutionCapable':True,'LSUIElement':True}
+    plist={'CFBundleName':'NXFusion','CFBundleDisplayName':'NXFusion Studio','CFBundleIdentifier':'org.nxfusion.studio','CFBundleExecutable':'NXFusion','CFBundlePackageType':'APPL','CFBundleVersion':'79','CFBundleShortVersionString':VERSION,'LSMinimumSystemVersion':'26.6','LSArchitecturePriority':['arm64'],'NSHighResolutionCapable':True,'LSUIElement':True}
     (contents/'Info.plist').write_bytes(plistlib.dumps(plist))
     return app
 
@@ -38,7 +38,7 @@ def build(out):
         run('codesign','--force','--sign','-',app)
         run('codesign','--verify','--strict','--verbose=2',app)
         (stage/'Applications').symlink_to('/Applications')
-        dest=out/'NXFusion-v078-macOS-arm64.dmg'
+        dest=out/'NXFusion-v079-macOS-arm64.dmg'
         if dest.exists():raise FileExistsError(dest)
         run('hdiutil','create','-volname','NXFusion Studio','-srcfolder',stage,'-format','UDZO',dest)
         run('hdiutil','verify',dest)

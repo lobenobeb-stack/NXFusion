@@ -31,7 +31,7 @@ class Mac078Tests(unittest.TestCase):
     def test_mac_app_payload(self):
         exe=self.root/'fake-native-launcher';exe.write_bytes(b'fixture')
         app=mac_release.assemble(self.root/'NXFusion.app',exe)
-        plist=plistlib.loads((app/'Contents/Info.plist').read_bytes());self.assertEqual(plist['CFBundleIdentifier'],'org.nxfusion.studio');self.assertEqual(plist['CFBundleShortVersionString'],'0.78')
+        plist=plistlib.loads((app/'Contents/Info.plist').read_bytes());self.assertEqual(plist['CFBundleIdentifier'],'org.nxfusion.studio');self.assertEqual(plist['CFBundleShortVersionString'],'0.79')
         payload=app/'Contents/Resources/Studio';self.assertTrue((payload/'bootstrap.py').is_file());self.assertTrue((payload/'fusioncore/mac077.py').is_file());self.assertFalse((payload/'NXFusion.exe').exists());self.assertFalse((payload/'.github').exists())
         self.assertEqual((app/'Contents/MacOS/NXFusion').read_bytes(),b'fixture')
     def test_mac_dmg_not_faked_on_linux(self):
