@@ -10,7 +10,7 @@ from fusioncore.history import recent_jobs
 
 class Mac077Tests(unittest.TestCase):
     def setUp(self):
-        t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup);self.root=Path(t.name);self.engine=self.root/'engine'
+        t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup);self.root=Path(t.name).resolve();self.engine=self.root/'engine'
         self.source=fixture(self.root/'game.nup');self.ver='v262144'
         with Nup(self.source) as n:self.mods=n.inspect(TID,self.ver)['modules']
         p=self.engine/'dm/games'/TID/'game.tsv';p.parent.mkdir(parents=True)

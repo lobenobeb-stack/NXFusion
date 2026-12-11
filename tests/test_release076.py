@@ -8,7 +8,7 @@ from tests.test_nup069 import fixture, TID
 
 class RegisteredTests(unittest.TestCase):
     def setUp(self):
-        t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup);self.root=Path(t.name)
+        t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup);self.root=Path(t.name).resolve()
         self.source=fixture(self.root/'game.nup');self.version='v262144'
         with Nup(self.source) as f: self.mods=f.inspect(TID,self.version)['modules']
         self.profile={'builds':{self.version:{'modules':self.mods}},'recommended':self.version}

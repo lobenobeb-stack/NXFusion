@@ -9,7 +9,7 @@ from tests.test_build import module
 
 class AutoBuild(unittest.TestCase):
     def setUp(self):
-        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup);self.root=Path(tmp.name);self.src=self.root/'own.nup'
+        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup);self.root=Path(tmp.name).resolve();self.src=self.root/'own.nup'
     def test_switch2_placeholder(self):
         fixture(self.src);d=detect(self.src);self.assertEqual((d['title'],d['version'],d['versions']),(TID,'v262144',['v262144']))
     def test_switch1(self):

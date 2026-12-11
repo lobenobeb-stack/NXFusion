@@ -4,7 +4,22 @@ import subprocess,tempfile,shutil
 root=Path(__file__).resolve().parents[1]
 s=(root/'overlay/dm/host/loader.c').read_text()
 code=r'''
+#include <stdint.h>
+#if defined(__APPLE__)
+/* ELF64 dynamic and relocation record layouts; synthetic guest data on Darwin. */
+typedef struct { int64_t d_tag; union { uint64_t d_val; uint64_t d_ptr; } d_un; } Elf64_Dyn;
+typedef struct { uint64_t r_offset; uint64_t r_info; int64_t r_addend; } Elf64_Rela;
+#define DT_PLTRELSZ 2
+#define DT_RELA 7
+#define DT_RELASZ 8
+#define DT_JMPREL 23
+#define DT_RELRSZ 35
+#define DT_RELR 36
+_Static_assert(sizeof(Elf64_Dyn) == 16, "ELF64 dynamic record layout");
+_Static_assert(sizeof(Elf64_Rela) == 24, "ELF64 relocation record layout");
+#else
 #include <elf.h>
+#endif
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>

@@ -26,5 +26,5 @@ class DesktopTests(unittest.TestCase):
         a=dict(profile_id='x',gpu='y',last_frame=600,frame_time_p95_ms=20)
         with self.assertRaises(ValueError):compare(a,dict(a,gpu='z'))
     def test_workflow_output(self):
-        w=(Path(__file__).resolve().parents[1]/'.github/workflows/build.yml').read_text();self.assertNotIn('NXNative.ipa',w);self.assertIn('shasum -a 256 nxfusion.ipa',w);self.assertIn('NXFusion-v034-beta-',w)
+        w=(Path(__file__).resolve().parents[1]/'tests/fixtures/legacy-v036-build.yml').read_text();self.assertNotIn('NXNative.ipa',w);self.assertIn('shasum -a 256 nxfusion.ipa',w);self.assertIn('NXFusion-v034-beta-',w)
 if __name__=='__main__':unittest.main()

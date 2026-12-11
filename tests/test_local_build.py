@@ -37,7 +37,7 @@ class LocalTests(unittest.TestCase):
         checkout,engine,python=lb.paths(self.root,'mac');(engine/'scripts').mkdir(parents=True);(engine/'scripts/build_ipa_from_nsp.py').touch();python.parent.mkdir(parents=True);python.touch()
         with self.assertRaisesRegex(ValueError,'revision mismatch'):lb.build(self.root,self.source,self.output,'ios')
     def test_local_default(self):
-        s=(Path(__file__).resolve().parents[1]/'studio.py').read_text();self.assertIn("self.show_page('Local Build')",s);self.assertIn('local_build.build(',s);self.assertIn('Set up local engine',s)
+        s=(Path(__file__).resolve().parents[1]/'studio.py').read_text();self.assertIn('def page_build(',s);self.assertIn('self.start_mac077',s);self.assertIn('Setup Mac tools',s);self.assertIn('from fusioncore.mac077 import build,require_mac',s)
     def report(self):
         return [{'id': name, 'name':name, 'state':'ok', 'required':True} for name in lb.REQUIRED_PROBES]
     def test_valid_probe_report(self):

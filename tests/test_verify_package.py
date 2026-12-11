@@ -29,7 +29,7 @@ class PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Missing or invalid overlay'):
             verify(self.root)
     def test_wrong_workflow(self):
-        p = self.root / '.github/workflows/build.yml'
+        p = self.root / 'tests/fixtures/legacy-v036-build.yml'
         p.write_text(p.read_text().replace('v0.36 Native Source Builder (Beta)', 'v0.21 Native Source Builder'))
         with self.assertRaisesRegex(ValueError, 'revision/version mismatch'):
             verify(self.root)

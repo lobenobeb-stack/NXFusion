@@ -4,11 +4,11 @@ from unittest.mock import patch
 from fusioncore.independent import inspect_input,prepare_input
 from fusioncore.build import BuildError
 from tests.test_build import module
-import test_game_compat066
+from tests import test_game_compat066
 
 class IndependentTests(unittest.TestCase):
     def setUp(self):
-        t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup);self.root=Path(t.name);self.tid='040091C0232EE000';self.source=self.root/'dump';self.ver='v262144'
+        t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup);self.root=Path(t.name).resolve();self.tid='040091C0232EE000';self.source=self.root/'dump';self.ver='v262144'
         for dest in (self.source/'base',self.source/'updates/262144'):
             e=dest/'exefs';e.mkdir(parents=True);(dest/'romfs').mkdir();h=bytearray(0x98);h[:4]=b'META';struct.pack_into('<II',h,0x70,0x80,24);h[0x80:0x84]=b'ACI0';struct.pack_into('<Q',h,0x90,int(self.tid,16));(e/'main.npdm').write_bytes(h);(e/'main').write_bytes(module()[0])
     def test_dump_prepare_without_backend(self):

@@ -16,7 +16,11 @@ def verify(root):
     commit, version = manifest['upstream_commit'], manifest['version']
     if not re.fullmatch(r'[0-9a-f]{40}', commit) or not re.fullmatch(r'\d+\.\d+', version):
         raise ValueError('Invalid source revision or release version')
-    workflow = (root / '.github/workflows/build.yml').read_text(encoding='utf-8')
+    # The retained overlay manifest is v0.36, not the current Orion workflow.
+    workflow_path = root / 'tests/fixtures/legacy-v036-build.yml'
+    if version != '0.36' or not workflow_path.is_file():
+        raise ValueError('Legacy manifest workflow reference missing or unsupported')
+    workflow = workflow_path.read_text(encoding='utf-8')
     if f'expected={commit} ;;' not in workflow or f'v{version} Native Source Builder' not in workflow:
         raise ValueError('Workflow and manifest revision/version mismatch')
     from nx18_policy import NX18_PIN

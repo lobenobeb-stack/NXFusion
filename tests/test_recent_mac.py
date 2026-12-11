@@ -51,5 +51,5 @@ class RecentMacTests(unittest.TestCase):
         self.assertIn(lb.RECENT_MAC_PIN,Path(log).read_text())
     def test_ui_and_catalog(self):
         self.assertEqual(set(lb.RECENT_MAC_GAMES),{'0400F5802371E000','040074F013262001'})
-        self.assertIn('Newer Mac game profiles',(Path(__file__).resolve().parents[1]/'studio.py').read_text())
+        self.assertIn('from fusioncore.mac077 import inventory',(Path(__file__).resolve().parents[1]/'studio.py').read_text())
 if __name__=='__main__':unittest.main()

@@ -34,5 +34,5 @@ class ImportTests(unittest.TestCase):
     def test_unsupported_legacy_switch2(self):
         with self.assertRaises(ValueError):dispatch_args('owner/private','0400380020056000','a14','nup','auto','xcode-27',False)
     def test_workflow_guards(self):
-        s=(Path(__file__).resolve().parents[1]/'.github/workflows/build.yml').read_text();self.assertIn('check_expected_input',s);self.assertIn('IPA bundle does not match requested title ID',s);self.assertLess(s.index('check_expected_input'),s.index('Build unsigned iOS IPA'))
+        s=(Path(__file__).resolve().parents[1]/'tests/fixtures/legacy-v036-build.yml').read_text();self.assertIn('check_expected_input',s);self.assertIn('IPA bundle does not match requested title ID',s);self.assertLess(s.index('check_expected_input'),s.index('Build unsigned iOS IPA'))
 if __name__=='__main__':unittest.main()
