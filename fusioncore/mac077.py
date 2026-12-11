@@ -10,7 +10,7 @@ from .next_windows import (UPSTREAM, REPO as ADAPTER_REPO, PIN as WINDOWS_PIN, p
 from .windows_build import input_fingerprint, run_stream, env_for
 from . import mac_reliability as reliability
 
-PIN = UPSTREAM
+PIN = '43ff3b7906a5ae50da814c356bb4013a167a0115'
 REPO = 'https://github.com/seedds/nxnative.git'
 XCODE_VERSION = '27.2'
 PACKAGES = ['lz4','capstone>=5,<6','fonttools','nsz','zbic','backports.zstd','zstandard','Pillow']

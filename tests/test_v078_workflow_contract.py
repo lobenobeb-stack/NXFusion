@@ -16,5 +16,5 @@ class CurrentMacWorkflow(unittest.TestCase):
         self.assertIn('verify_bundle(result,title)', mac)
         self.assertIn('validate_app(pending,title)', mac)
         self.assertLess(mac.index('verify_built_modules(root,cache'), mac.index('os.replace(pending,final)'))
-        self.assertIn("report.update(status='failed'", mac)
+        self.assertIn("reliability.failure_report(", mac)
         self.assertIn('if: success()', workflow)
