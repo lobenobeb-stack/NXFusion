@@ -133,3 +133,30 @@ else()
   target_compile_options(fusion_channels084_test PRIVATE -Wall -Wextra -Werror)
 endif()
 add_test(NAME direct_channels084 COMMAND fusion_channels084_test)
+
+# Independent guest memory primitives; native and CI regression test.
+add_executable(fusion_guest_memory_test test_guest_memory.cpp)
+if(MSVC)
+  target_compile_options(fusion_guest_memory_test PRIVATE /W4 /UNDEBUG)
+else()
+  target_compile_options(fusion_guest_memory_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+endif()
+add_test(NAME guest_memory COMMAND fusion_guest_memory_test)
+
+# Bounded page-map runtime regression.
+add_executable(fusion_guest_vm_test test_guest_vm.cpp)
+if(MSVC)
+  target_compile_options(fusion_guest_vm_test PRIVATE /W4 /UNDEBUG)
+else()
+  target_compile_options(fusion_guest_vm_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+endif()
+add_test(NAME guest_virtual_memory COMMAND fusion_guest_vm_test)
+
+# Independent cooperative guest scheduler regression.
+add_executable(fusion_guest_scheduler_test test_guest_scheduler.cpp)
+if(MSVC)
+  target_compile_options(fusion_guest_scheduler_test PRIVATE /W4 /UNDEBUG)
+else()
+  target_compile_options(fusion_guest_scheduler_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+endif()
+add_test(NAME guest_scheduler COMMAND fusion_guest_scheduler_test)

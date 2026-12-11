@@ -1,18 +1,43 @@
 """Original bounded A64-to-C++ AOT compiler. No Horizon OS or external engine.
 Compiles every instruction in a small, closed code region before execution.
-Guest memory is a private little-endian 4 KiB arena, never a host pointer.
+Guest memory uses bounded little-endian offsets; optional 64 KiB guarded arena.
 """
 import struct
 from pathlib import Path
 from .a64 import TranslationError
 
-RUNTIME = (Path(__file__).resolve().parents[1] / "native/guest_kernel.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + r'''
+RUNTIME = (Path(__file__).resolve().parents[1] / "native/guest_kernel.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + (Path(__file__).resolve().parents[1] / "native/guest_memory.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + (Path(__file__).resolve().parents[1] / "native/guest_vm.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + r'''
 #include <stdint.h>
+#ifndef FUSION_GUEST_BYTES
+#define FUSION_GUEST_BYTES 4096
+#endif
 struct State {
-    uint64_t r[31]={}, sp=4096;
-    uint8_t mem[4096]={};
+    uint64_t r[31]={}, sp=FUSION_GUEST_BYTES;
+    uint8_t mem[FUSION_GUEST_BYTES]={};
+    fusion_guest::GuestPages<sizeof(mem)> vm;
+    State() {
+        using namespace fusion_guest;
+        if constexpr (sizeof(mem)==4096) {
+            vm.map(mem,0,sizeof(mem),read_write);
+        } else {
+            // Page 0 and page 8 are guard pages; page 1 is read-only.
+            vm.map(mem,4096,4096,read_access);
+            vm.map(mem,8192,24576,read_write);
+            vm.map(mem,36864,28672,read_write);
+        }
+    }
     bool n=false,z=false,c=false,v=false;
     FusionKernel kernel;
+    bool kernel_call(unsigned call){
+        // Validate the full handle-array span before passing it to the event model.
+        if(call==0x18 && r[3]==0){
+            const uint32_t count=uint32_t(r[2]);
+            if(count && count<=64 && !vm.allowed(r[1],uint64_t(count)*4,fusion_guest::read_access)){
+                r[0]=FusionKernel::invalid_pointer;return true;
+            }
+        }
+        return kernel.dispatch(call,r,mem,sizeof(mem));
+    }
     uint64_t read(unsigned i, bool stack=false) const {return i==31 ? (stack?sp:0) : r[i];}
     void write(unsigned i,uint64_t x,unsigned bits,bool stack=false) {
         if(bits==32) x=(uint32_t)x;
@@ -32,6 +57,60 @@ struct State {
         case 2:return (x>>amount)|(((x>>(bits-1)?m:0)<<(bits-amount))&m);
         default:return ((x>>amount)|(x<<(bits-amount)))&m;}
     }
+    // Unsigned arithmetic avoids undefined behavior at signed minima.
+    uint64_t carry_arith(uint64_t a,uint64_t b,unsigned bits,bool sub,bool flags){
+        const uint64_t m=mask(bits),sign=UINT64_C(1)<<(bits-1);
+        a&=m;b&=m;if(sub)b=(~b)&m;
+        const uint64_t carry=c?1:0, first=(a+b)&m, result=(first+carry)&m;
+        if(flags){n=(result&sign)!=0;z=result==0;c=first<a||result<first;
+            v=((~(a^b)&(a^result)&sign)!=0);}
+        return result;
+    }
+    static uint64_t signed_div(uint64_t a,uint64_t b,unsigned bits){
+        const uint64_t m=mask(bits),sign=UINT64_C(1)<<(bits-1);
+        a&=m;b&=m;if(!b)return 0;
+        const bool an=(a&sign)!=0,bn=(b&sign)!=0;
+        const uint64_t q=(an?((UINT64_C(0)-a)&m):a)/(bn?((UINT64_C(0)-b)&m):b);
+        return (an!=bn?UINT64_C(0)-q:q)&m;
+    }
+    static uint64_t extend_reg(uint64_t x,unsigned option,unsigned amount,unsigned bits){
+        const unsigned width=8u<<(option&3);
+        const uint64_t m=width==64?UINT64_MAX:((UINT64_C(1)<<width)-1);
+        x&=m;
+        if(option>=4 && width<64 && (x&(UINT64_C(1)<<(width-1))))x|=~m;
+        return (x<<amount)&mask(bits);
+    }
+    static uint64_t bitfield(uint64_t src,uint64_t dst,unsigned bits,unsigned opc,unsigned r,unsigned s,uint64_t wm,uint64_t tm){
+        uint64_t bot=shift(src,3,r,bits)&wm,top=0;
+        if(opc==1){bot=(dst&~wm)|bot;top=dst;}
+        if(opc==0 && ((src>>s)&1))top=mask(bits);
+        return ((top&~tm)|(bot&tm))&mask(bits);
+    }
+    static uint64_t extract(uint64_t hi,uint64_t lo,unsigned shift_n,unsigned bits){
+        const uint64_t m=mask(bits);hi&=m;lo&=m;
+        if(!shift_n)return lo;
+        return ((hi<<(bits-shift_n))|(lo>>shift_n))&m;
+    }
+    static uint64_t bit_unary(uint64_t x,unsigned bits,unsigned op){
+        x&=mask(bits);
+        if(op>=4){
+            if(op==5 && (x>>(bits-1)))x=(~x)&mask(bits);
+            unsigned n=0;for(unsigned i=bits;i>0;--i){if((x>>(i-1))&1)break;++n;}
+            return op==5?n-1:n;
+        }
+        if(op==0){
+            x=((x>>1)&UINT64_C(0x5555555555555555))|((x&UINT64_C(0x5555555555555555))<<1);
+            x=((x>>2)&UINT64_C(0x3333333333333333))|((x&UINT64_C(0x3333333333333333))<<2);
+            x=((x>>4)&UINT64_C(0x0f0f0f0f0f0f0f0f))|((x&UINT64_C(0x0f0f0f0f0f0f0f0f))<<4);
+        }
+        const unsigned group=op==0?bits/8:1u<<op;
+        uint64_t y=0;
+        for(unsigned b=0;b<bits/8;b++){
+            const unsigned to=(b/group)*group+group-1-b%group;
+            y|=((x>>(8*b))&255)<<(8*to);
+        }
+        return y;
+    }
     bool cond(unsigned k) const {switch(k){case 0:return z;case 1:return !z;
         case 2:return c;case 3:return !c;case 4:return n;case 5:return !n;
         case 6:return v;case 7:return !v;case 8:return c&&!z;case 9:return !c||z;
@@ -44,13 +123,44 @@ struct State {
         a=base+off;return size<=sizeof(mem)-a;
     }
     bool load(unsigned rt,unsigned rn,uint64_t off,unsigned size){
-        uint64_t a,x=0;if(!address(rn,off,size,a))return false;
+        uint64_t a,x=0;if(!address(rn,off,size,a)||!vm.allowed(a,size,fusion_guest::read_access))return false;
         for(unsigned i=0;i<size;++i)x|=uint64_t(mem[a+i])<<(i*8);
         write(rt,x,size==8?64:32);return true;
     }
     bool store(unsigned rt,unsigned rn,uint64_t off,unsigned size){
-        uint64_t a;if(!address(rn,off,size,a))return false;
+        uint64_t a;if(!address(rn,off,size,a)||!vm.allowed(a,size,fusion_guest::write_access))return false;
         uint64_t x=read(rt);for(unsigned i=0;i<size;++i)mem[a+i]=uint8_t(x>>(i*8));return true;
+    }
+    // Integer immediate access. Writeback only after successful bounded access.
+    bool single(unsigned rt,unsigned rn,int64_t delta,unsigned size,unsigned mode,unsigned opc){
+        const uint64_t base=read(rn,true);
+        if(rn==31 && (base&15))return false;
+        uint64_t updated=0;
+        if(!fusion_guest::offset(base,delta,sizeof(mem),updated))return false;
+        const uint64_t at=mode==1?base:updated;
+        if(!vm.allowed(at,size,opc==0?fusion_guest::write_access:fusion_guest::read_access))return false;
+        if(opc==0){
+            if(!fusion_guest::write(mem,sizeof(mem),at,size,read(rt)))return false;
+        }else{
+            uint64_t x=0;
+            if(!fusion_guest::read(mem,sizeof(mem),at,size,x))return false;
+            if(opc>=2)x=fusion_guest::sign_extend(x,size);
+            write(rt,x,(opc==2||(opc==1&&size==8))?64:32);
+        }
+        if(mode==1||mode==3)write(rn,updated,64,true);
+        return true;
+    }
+    // Register-offset integer access, checked before signed conversion or scaling.
+    bool indexed(unsigned rt,unsigned rn,unsigned rm,unsigned option,unsigned scale,unsigned size,unsigned opc){
+        uint64_t raw=read(rm);
+        if(option==2||option==6)raw=uint32_t(raw);
+        const unsigned bits=option==6?32:64;
+        const bool neg=(option==6||option==7)&&((raw>>(bits-1))&1);
+        uint64_t mag=raw;
+        if(neg)mag=bits==32?uint64_t(uint32_t(0)-uint32_t(raw)):uint64_t(0)-raw;
+        if(scale>3||mag>(sizeof(mem)>>scale))return false;
+        const int64_t delta=int64_t(mag<<scale);
+        return single(rt,rn,neg?-delta:delta,size,0,opc);
     }
     bool pair(unsigned rt,unsigned rt2,unsigned rn,int64_t off,unsigned size,unsigned mode,bool reading){
         // mode 1 post-index, 2 signed offset, 3 pre-index. No host pointers.
@@ -60,7 +170,7 @@ struct State {
         if(off<0){auto n=uint64_t(-off);if(n>base)return false;updated=base-n;}
         else{if(uint64_t(off)>sizeof(mem)-base)return false;updated=base+uint64_t(off);}
         uint64_t a=mode==1?base:updated;
-        if(size*2>sizeof(mem)-a)return false;
+        if(!vm.allowed(a,uint64_t(size)*2,reading?fusion_guest::read_access:fusion_guest::write_access))return false;
         if(reading){uint64_t x=0,y=0;for(unsigned i=0;i<size;++i){x|=uint64_t(mem[a+i])<<(i*8);y|=uint64_t(mem[a+size+i])<<(i*8);}write(rt,x,size*8);write(rt2,y,size*8);}
         else{uint64_t x=read(rt),y=read(rt2);for(unsigned i=0;i<size;++i){mem[a+i]=uint8_t(x>>(i*8));mem[a+size+i]=uint8_t(y>>(i*8));}}
         if(mode!=2)write(rn,updated,64,true);
@@ -79,7 +189,20 @@ extern "C" int fusion_run(uint64_t arg,uint64_t budget,uint64_t *out){
 def sext(x,n): return (x ^ (1<<(n-1))) - (1<<(n-1))
 def lit(x): return f'UINT64_C({x})'
 
-def translate_region(code, *, kernel=False):
+def decode_masks(n, imms, immr, bits, *, logical):
+    # ARM DecodeBitMasks: determine the power-of-two element and replicate it.
+    length=((n<<6)|((~imms)&63)).bit_length()-1
+    if length<1 or (1<<length)>bits:raise TranslationError('Invalid bitmask element')
+    levels=(1<<length)-1;size=1<<length
+    s=imms&levels;r=immr&levels
+    if logical and s==levels:raise TranslationError('Reserved logical immediate')
+    d=(s-r)&levels
+    element=(1<<(s+1))-1
+    element=((element>>r)|(element<<(size-r)))&((1<<size)-1)
+    top=(1<<(d+1))-1
+    return (sum(element<<i for i in range(0,bits,size)),sum(top<<i for i in range(0,bits,size)))
+
+def translate_region(code, *, kernel=False, paged_memory=False):
     if not code or len(code)%4 or len(code)>16384:
         raise TranslationError('Expected 1–4096 aligned A64 instructions')
     rows=[]
@@ -103,7 +226,7 @@ def translate_region(code, *, kernel=False):
         elif w&0xffe0001f==0xd4000001 and kernel:
             call=w>>5&0xffff
             if call==7:s='*out=0;return 0;';go='' # ExitProcess in the bounded fixture
-            elif call in (0x11,0x12,0x16,0x18,0x45):s=f'if(!s.kernel.dispatch({call},s.r,s.mem,sizeof(s.mem)))return 5;'
+            elif call in (0x11,0x12,0x16,0x18,0x45):s=f'if(!s.kernel_call({call}))return 5;'
             else:raise TranslationError(f'Unsupported SVC 0x{call:x} at 0x{pc:x}')
         elif w&0x9f000000==0x10000000:
             # ADR, byte-relative address within the original closed region.
@@ -120,6 +243,40 @@ def translate_region(code, *, kernel=False):
         elif w&0x7e000000==0x36000000:
             t=branch(pc,sext(w>>5&0x3fff,14));bit=(w>>31)*32+(w>>19&31);op='!=' if w&(1<<24) else '=='
             s=f'pc=((s.read({rd})>>{bit}&1){op}0)?{t}:{nxt};break;';go=''
+        elif w&0x1f800000==0x12000000:
+            # AND/ORR/EOR/ANDS immediate: replicate the decoded logical mask.
+            n=w>>22&1;opc=w>>29&3
+            if bits==32 and n:raise TranslationError('Invalid 32-bit logical immediate')
+            wm,_=decode_masks(n,w>>10&63,w>>16&63,bits,logical=True)
+            if opc==3:
+                s=f'uint64_t result=s.read({rn})&{lit(wm)};s.n=(result>>({bits}-1))!=0;s.z=result==0;s.c=s.v=false;'+write('result')
+            else:s=write(f's.read({rn}){["&","|","^"][opc]}{lit(wm)}',True)
+        elif w&0x1f800000==0x13000000:
+            # SBFM/BFM/UBFM (including common bitfield and shift aliases).
+            n=w>>22&1;opc=w>>29&3;r=w>>16&63;t=w>>10&63
+            if n!=int(bits==64) or opc==3 or r>=bits or t>=bits:raise TranslationError('Invalid bitfield encoding')
+            wm,tm=decode_masks(n,t,r,bits,logical=False)
+            s=write(f'State::bitfield(s.read({rn}),s.read({rd}),{bits},{opc},{r},{t},{lit(wm)},{lit(tm)})')
+        elif w&0x7fa00000==0x13800000:
+            n=w>>22&1;amount=w>>10&63
+            if n!=int(bits==64) or amount>=bits:raise TranslationError('Invalid EXTR encoding')
+            s=write(f'State::extract(s.read({rn}),s.read({rm}),{amount},{bits})')
+        elif w&0x1fe0fc00==0x1a000000:
+            sub=str(bool(w&(1<<30))).lower();flags=str(bool(w&(1<<29))).lower()
+            s=write(f's.carry_arith(s.read({rn}),s.read({rm}),{bits},{sub},{flags})')
+        elif w&0x1fe00000==0x0b200000:
+            option=w>>13&7;amount=w>>10&7;flags=bool(w&(1<<29))
+            if amount>4 or (bits==32 and option in (3,7)):raise TranslationError('Unsupported extended register encoding')
+            s=write(f's.arith(s.read({rn},true),State::extend_reg(s.read({rm}),{option},{amount},{bits}),{bits},{str(bool(w&(1<<30))).lower()},{str(flags).lower()})',not flags)
+        elif w&0x7fe0fc00==0x1ac00c00:
+            s=write(f'State::signed_div(s.read({rn}),s.read({rm}),{bits})')
+        elif w&0x7fe0fc00 in (0x1ac02000,0x1ac02400,0x1ac02800,0x1ac02c00):
+            kind=(w>>10)&3
+            s=write(f'State::shift(s.read({rn}),{kind},unsigned(s.read({rm})&{bits-1}),{bits})')
+        elif w&0x7ffffc00 in (0x5ac00000,0x5ac00400,0x5ac00800,0x5ac00c00,0x5ac01000,0x5ac01400):
+            op=(w>>10)&7
+            if bits==32 and op==3:raise TranslationError('Reserved 32-bit REV64')
+            s=write(f'State::bit_unary(s.read({rn}),{bits},{op})')
         elif w&0x1f800000==0x12800000:
             opc=w>>29&3;shift=(w>>21&3)*16;imm=(w>>5&0xffff)<<shift
             if opc==1 or shift>=bits:raise TranslationError('Invalid move-wide encoding')
@@ -155,13 +312,30 @@ def translate_region(code, *, kernel=False):
             alt=f's.read({rm})';op=((w>>30&1)<<1)|(w>>10&1)
             alt=[alt,f'({alt}+1)',f'~{alt}',f'(UINT64_C(0)-{alt})'][op]
             s=write(f's.cond({w>>12&15})?s.read({rn}):{alt}')
-        elif w&0x3f000000==0x39000000:
+        elif w&0x3f200c00==0x38200800:
+            # Register-offset integer LD/ST, no SIMD, prefetch, or reserved extends.
+            size=1<<(w>>30);opc=w>>22&3;option=w>>13&7
+            if option not in (2,3,6,7) or (opc==2 and size==8) or (opc==3 and size>=4):
+                raise TranslationError('Unsupported register-offset access')
+            scale=(w>>30) if w&(1<<12) else 0
+            s=f'if(!s.indexed({rd},{rn},{rm},{option},{scale},{size},{opc}))return 2;'
+        elif w&0x3f000000==0x39000000 or w&0x3f200000==0x38000000:
+            # Integer immediate: scaled unsigned or signed unscaled/pre/post index.
+            # Opc 2 is sign extension to X; opc 3 to W. No PRFM or unprivileged forms.
             size=1<<(w>>30);opc=w>>22&3
-            if opc>1:raise TranslationError('Unsupported signed/extended load')
-            off=(w>>10&0xfff)*size;s=f'if(!s.{"load" if opc else "store"}({rd},{rn},{off},{size}))return 2;'
+            if (opc==2 and size==8) or (opc==3 and size>=4):
+                raise TranslationError('Unsupported signed/extended load')
+            if w&0x3f000000==0x39000000:
+                mode=0;off=(w>>10&0xfff)*size
+            else:
+                mode=w>>10&3;off=sext(w>>12&0x1ff,9)
+                if mode==2:raise TranslationError('Unsupported unprivileged access')
+                if mode in (1,3) and rn!=31 and rn==rd:
+                    raise TranslationError('Unsupported overlapping writeback register')
+            s=f'if(!s.single({rd},{rn},{off},{size},{mode},{opc}))return 2;'
         if s is None:raise TranslationError(f'Unsupported instruction 0x{w:08x} at byte 0x{pc:x}')
         rows.append(f'case {pc}:{{{s}{go}}}')
-    return RUNTIME+'\n'.join(rows)+'\ndefault:return 3;}}}\n'
+    return ('#define FUSION_GUEST_BYTES 65536\n' if paged_memory else '')+RUNTIME+'\n'.join(rows)+'\ndefault:return 3;}}}\n'
 
 # Original fixture: stack frame, loop, memory round-trip, return (arg+3).
 # sub sp,sp,#16; movz x1,#3; add x0,x0,#1; subs x1,x1,#1;

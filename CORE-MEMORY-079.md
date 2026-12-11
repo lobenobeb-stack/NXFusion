@@ -1,0 +1,5 @@
+# NXFusion independent runtime — memory instruction expansion
+
+Adds an original freestanding checked little-endian guest-memory helper and integrates it into the independent A64-to-C++ translator. Integer unscaled, pre-index and post-index load/store forms and signed byte/halfword/word loads are now translated. Address arithmetic is bounded; unsupported unprivileged forms, reserved encodings and writeback register overlap are rejected. The existing 4 KiB arena, calling convention and event subset remain intact. This is not a full guest virtual memory manager, an Apple GPU implementation, or a commercial game runtime. Both macOS and GitHub game builders continue to use the pinned upstream engine; this independent runtime is used by the original diagnostic and regression tests only.
+
+Native test `guest_memory` is registered in CMake; `tests.test_aot_memory079` exercises translation and original executable instruction fixtures. The existing macOS validation and core workflows discover these tests automatically. No game binaries are included. No claim of increased playable game count, FPS or memory performance is made.
