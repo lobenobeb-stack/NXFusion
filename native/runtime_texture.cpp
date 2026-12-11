@@ -1,6 +1,7 @@
 #include "runtime_texture.h"
 #include "texture_upload.hpp"
 #include "parallel_rows.hpp"
+#include "texture_channels083.hpp"
 #include <cstring>
 #include <memory>
 #include <new>
@@ -76,14 +77,18 @@ extern "C" int fx_texture_prepare_workers(const uint8_t* src,size_t size,fx_form
                 const auto& in=levels[k];const auto& m=t->levels[k];auto l=fusion::layout(m.width,m.height,fmt);
                 fusion::parallel_rows(l.bh,l.bw*l.bh,workers,[&](size_t y) noexcept {
                     for(size_t x=0;x<l.bw;x++){
-                        auto block=fusion::decode_block(src+in.offset+y*in.row_pitch+x*fusion::block_bytes(fmt),fmt);
+                        const auto* packed=src+in.offset+y*in.row_pitch+x*fusion::block_bytes(fmt);
                         const size_t vw=std::min<size_t>(4,m.width-x*4),vh=std::min<size_t>(4,m.height-y*4);
-                        for(size_t j=0;j<vh;j++){
-                            auto pos=m.offset+(y*4+j)*m.row_pitch+x*4*bpp;
-                            if(bpp==4){
-                                static_assert(sizeof(fusion::Pixel)==4,"RGBA pixel layout");
+                        if(channels){
+                            auto* dst=t->bytes.data()+m.offset+y*4*m.row_pitch+x*4*bpp;
+                            fusion::decode_channels083(packed,fmt,dst,m.row_pitch,vw,vh);
+                        }else{
+                            auto block=fusion::decode_block(packed,fmt);
+                            static_assert(sizeof(fusion::Pixel)==4,"RGBA pixel layout");
+                            for(size_t j=0;j<vh;j++){
+                                auto pos=m.offset+(y*4+j)*m.row_pitch+x*4*bpp;
                                 std::memcpy(t->bytes.data()+pos,block.data()+j*4,vw*4);
-                            }else for(size_t i=0;i<vw;i++)std::copy_n(block[j*4+i].begin(),bpp,t->bytes.begin()+pos+i*bpp);
+                            }
                         }
                     }
                 });

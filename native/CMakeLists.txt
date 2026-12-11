@@ -115,3 +115,12 @@ else()
   target_compile_options(fusion_guest_kernel_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 endif()
 add_test(NAME guest_kernel_events COMMAND fusion_guest_kernel_test)
+
+# NXFusion 0.83 direct channel fallback parity and optional CPU benchmark.
+add_executable(fusion_channels083_test test_channels083.cpp)
+if(MSVC)
+  target_compile_options(fusion_channels083_test PRIVATE /W4)
+else()
+  target_compile_options(fusion_channels083_test PRIVATE -Wall -Wextra -Werror)
+endif()
+add_test(NAME direct_channels083 COMMAND fusion_channels083_test)
