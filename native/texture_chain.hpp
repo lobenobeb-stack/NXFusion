@@ -17,7 +17,8 @@ inline MipChain plan_mips(uint32_t w,uint32_t h,BC format,uint32_t count,size_t 
         chain.source_bytes+=l.compressed;chain.decoded_bytes+=l.rgba;
         if(i+1<count&&w==1&&h==1)throw std::invalid_argument("mip count exceeds complete chain");
         w=std::max(1u,w/2);h=std::max(1u,h/2);
-    }return chain;
+    }
+    return chain;
 }
 inline std::vector<uint8_t> decode_mips(const std::vector<uint8_t>& data,uint32_t w,uint32_t h,BC format,uint32_t count,size_t budget){
     const auto p=plan_mips(w,h,format,count,budget);

@@ -21,6 +21,7 @@ inline GpuPlan gpu_plan(size_t source_size,fx_format f,const fx_input_level* lev
         if(astc>output_budget-p.texture_bytes||scratch>scratch_budget)throw std::length_error("GPU conversion budget exceeded");
         p.texture_bytes+=astc;p.peak_scratch=std::max(p.peak_scratch,scratch);
         p.levels.push_back({m.width,m.height,in.offset,in.row_pitch,row,l.bh,l.compressed,astc,errors});
-    }return p;
+    }
+    return p;
 }
 }

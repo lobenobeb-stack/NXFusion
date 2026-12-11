@@ -30,7 +30,8 @@ inline FastBlock encode_candidate(const Block& pixels,const Pixel& a,const Pixel
         }
         for(unsigned c=0;c<4;c++)out.max_error=std::max(out.max_error,unsigned(std::abs(int(pixels[i][c])-int(palette[best][c]))));
         for(unsigned j=0;j<bits;j++)if((best>>j)&1u){unsigned pos=127-bits*i-j;out.bytes[pos/8]|=uint8_t(1u<<(pos%8));}
-    }return out;
+    }
+    return out;
 }
 inline FastBlock encode_fast(const Block& pixels){
     Pixel a=pixels[0],b=a;unsigned far=0;bool opaque=true;
@@ -57,6 +58,7 @@ inline FastImage transcode_fast(const std::vector<uint8_t>& src,uint32_t w,uint3
         const auto r=encode_fast(block);result.max_error=std::max(result.max_error,r.max_error);
         if(r.max_error>limit)throw std::runtime_error("ASTC approximation exceeds error limit; use full astcenc or RGBA fallback");
         std::copy(r.bytes.begin(),r.bytes.end(),result.bytes.begin()+i*16);
-    }return result;
+    }
+    return result;
 }
 }

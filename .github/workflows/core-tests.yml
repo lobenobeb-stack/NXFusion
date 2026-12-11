@@ -22,7 +22,7 @@ jobs:
           $env:FUSION_ADAPTIVE_EXE = (Resolve-Path native-build/Release/fusion_adaptive.exe).Path
           $env:FUSION_ASTC_EXE = (Resolve-Path native-build/Release/fusion_astc.exe).Path
           $env:FUSION_TEXTURE_EXE = (Resolve-Path native-build/Release/fusion_texture.exe).Path
-          python -m unittest discover -s tests -v
+          python -m unittest discover -s tests -t . -v
       - if: runner.os != 'Windows'
         shell: bash
-        run: FUSION_ADAPTIVE_EXE="$PWD/native-build/fusion_adaptive" FUSION_ASTC_EXE="$PWD/native-build/fusion_astc" FUSION_TEXTURE_EXE="$PWD/native-build/fusion_texture" python -m unittest discover -s tests -v
+        run: FUSION_ADAPTIVE_EXE="$PWD/native-build/fusion_adaptive" FUSION_ASTC_EXE="$PWD/native-build/fusion_astc" FUSION_TEXTURE_EXE="$PWD/native-build/fusion_texture" python -m unittest discover -s tests -t . -v
