@@ -5,7 +5,7 @@ from fusioncore.nup_input import Nup
 from fusioncore.independent import prepare_input
 from fusioncore import managed_upstream as m
 from fusioncore.build import BuildError
-from test_nup069 import fixture,TID
+from tests.test_nup069 import fixture,TID
 
 class InputHotfix(unittest.TestCase):
     def test_no_romfs_blocks_before_download(self):

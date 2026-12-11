@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 from fusioncore import source_sync as s, managed_upstream as m
 from fusioncore.build import BuildError
-from test_nup069 import fixture, TID
+from tests.test_nup069 import fixture, TID
 
 
 def g(root,*args):

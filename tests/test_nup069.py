@@ -4,7 +4,7 @@ from fusioncore.nup_input import Nup, DIR, FILE, NONE, zstd_decode
 from fusioncore.game_compat import SUPER, TOC, PKG
 from fusioncore.independent import inspect_input, prepare_input
 from fusioncore.build import BuildError
-from test_build import module
+from tests.test_build import module
 
 TID='040091C0232EE000'
 

@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import patch, Mock
 from fusioncore import mac077 as mac
 from fusioncore.build import BuildError
-from test_nup069 import fixture,TID
+from tests.test_nup069 import fixture,TID
 from fusioncore.nup_input import Nup
 from ci import profile_catalog, private_build
 from fusioncore.history import recent_jobs

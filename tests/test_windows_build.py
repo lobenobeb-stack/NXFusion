@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 from fusioncore import windows_build as w
 from fusioncore.build import BuildError
-import test_ipa_guard
+from tests import test_ipa_guard
 
 class WindowsBuildTests(unittest.TestCase):
     def setUp(self):

@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 from fusioncore.independent import inspect_input,prepare_input
 from fusioncore.build import BuildError
-from test_build import module
+from tests.test_build import module
 import test_game_compat066
 
 class IndependentTests(unittest.TestCase):

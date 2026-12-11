@@ -4,7 +4,7 @@ from unittest.mock import patch
 from fusioncore import next_windows as n
 from fusioncore.build import BuildError
 from fusioncore.nup_input import Nup
-from test_nup069 import fixture, TID
+from tests.test_nup069 import fixture, TID
 
 class RegisteredTests(unittest.TestCase):
     def setUp(self):

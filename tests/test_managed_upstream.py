@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import patch, Mock
 from fusioncore import managed_upstream as m
 from fusioncore.build import BuildError
-from test_nup069 import fixture,TID
+from tests.test_nup069 import fixture,TID
 
 class ManagedTests(unittest.TestCase):
     def test_platforms(self):

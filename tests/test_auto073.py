@@ -4,8 +4,8 @@ from unittest.mock import patch
 from fusioncore.auto_input import detect
 from fusioncore import managed_upstream as m
 from fusioncore.build import BuildError
-from test_nup069 import fixture,TID
-from test_build import module
+from tests.test_nup069 import fixture,TID
+from tests.test_build import module
 
 class AutoBuild(unittest.TestCase):
     def setUp(self):
