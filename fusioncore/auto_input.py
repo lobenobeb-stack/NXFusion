@@ -6,7 +6,7 @@ from .game_compat import npdm_id
 from .nup_input import Nup, NONE, program_id
 
 
-def detect(source, title='', version='', *, game=True):
+def detect(source, title='', version='', *, game=True, allow_indexed_nup=False):
     source=Path(source).resolve(); title=title.strip().upper(); version=version.strip().lower()
     if title and not re.fullmatch(r'[0-9A-F]{16}',title):raise BuildError('Optional title ID must be 16 hexadecimal digits.')
     if version not in ('','auto') and not re.fullmatch(r'v(?:0|[1-9]\d*)',version):raise BuildError('Update must be Auto or v<number>.')
@@ -58,7 +58,8 @@ def detect(source, title='', version='', *, game=True):
     if not ids:raise BuildError('No readable main.npdm in any game version. Game identity cannot be inferred.')
     if len(set(ids.values()))!=1:raise BuildError('Base and updates have different program IDs.')
     actual=next(iter(ids.values()))
-    if int(actual,16)&0xfff:raise BuildError('Detected program ID is not a base game title ID.')
+    if int(actual,16)&0xfff and not (allow_indexed_nup and kind=='nup' and re.fullmatch(r'(?:0100|0400)[0-9A-F]{12}',actual)):
+        raise BuildError('Detected program ID is not a base game title ID.')
     if title and title!=actual:raise BuildError(f'Optional title ID {title} differs from detected {actual}. Clear it or select the intended game.')
     eligible=[v for v in ids if details[v].get('main_present') and (not game or details[v]['romfs_declared'])]
     eligible.sort(key=lambda v:int(v[1:]),reverse=True)

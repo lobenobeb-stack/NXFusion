@@ -42,11 +42,12 @@ jobs:
         run: |
           set -euo pipefail
           python -m fusioncore.mac077 --base "$RUNNER_TEMP/nxfusion-engine" setup
-          python -m ci.profile_catalog --engine "$RUNNER_TEMP/nxfusion-engine/upstream-runtimes/fusion077-mac-43ff3b7906a5/engine" --min-profiles 100 --out dist/registered-profiles.json
+          python -m ci.profile_catalog --engine "$RUNNER_TEMP/nxfusion-engine/upstream-runtimes/fusion077-mac-e8d2567d3dd7/engine" --min-profiles 100 --out dist/registered-profiles.json
+          python -m ci.game_expansion082 --engine "$RUNNER_TEMP/nxfusion-engine/upstream-runtimes/fusion077-mac-e8d2567d3dd7/engine" --out dist/validation/game-expansion.json
       - name: Compile and execute upstream CPU host and texture tests (no commercial game files)
         run: |
           set -euo pipefail
-          engine="$RUNNER_TEMP/nxfusion-engine/upstream-runtimes/fusion077-mac-43ff3b7906a5/engine"
+          engine="$RUNNER_TEMP/nxfusion-engine/upstream-runtimes/fusion077-mac-e8d2567d3dd7/engine"
           mkdir -p dist/validation
           export PATH="$(dirname "$engine")/venv/bin:$PATH"
           make -C "$engine/dm/host/tests" GAME=010015100B514000 -j3 run 2>&1 | tee dist/validation/host-tests.log
@@ -59,7 +60,7 @@ jobs:
       - name: Record what passed (not commercial game compatibility)
         run: |
           set -euo pipefail
-          cp "$RUNNER_TEMP/nxfusion-engine/upstream-runtimes/fusion077-mac-43ff3b7906a5/preflight-"*.json dist/validation/
+          cp "$RUNNER_TEMP/nxfusion-engine/upstream-runtimes/fusion077-mac-e8d2567d3dd7/preflight-"*.json dist/validation/
           shasum -a 256 dist/NXFusion-v079-macOS-arm64.dmg > dist/SHA256.txt
           printf '%s\n' 'Native Studio launcher, CPU tests and original iOS package passed on this runner. Commercial game builds and Metal GPU gameplay were not tested.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
@@ -81,5 +82,5 @@ jobs:
             dist/validation/
             dist/mac-smoke/*/build-report.json
             dist/mac-smoke/*/build.log
-            ${{ runner.temp }}/nxfusion-engine/upstream-runtimes/fusion077-mac-43ff3b7906a5/preflight-*.json
+            ${{ runner.temp }}/nxfusion-engine/upstream-runtimes/fusion077-mac-e8d2567d3dd7/preflight-*.json
           if-no-files-found: ignore

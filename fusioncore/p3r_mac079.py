@@ -11,7 +11,7 @@ from pathlib import Path
 TITLE = '040091C0232EE000'
 VERSION = 'v262144'
 BUILD = 'd6c415c3d1ff71490b10784f46ec5c2a'
-PIN = '43ff3b7906a5ae50da814c356bb4013a167a0115'
+PIN = 'e8d2567d3dd701c332b00a2ec93dfd542aecb2df'
 REL = 'dm/tools/patch_nso.py'
 GATE = 'dm/tools/fusion_p3r_gate.py'
 ANCHOR = "if UE_REGION is not None: print(f'{NAME}: {ue_region_why}')"

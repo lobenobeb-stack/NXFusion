@@ -4,6 +4,7 @@ from pathlib import Path
 from .build import BuildError, dump_json, validate_ipa, sha
 from .engine import git
 from .auto_input import detect
+from .mac_programs079 import select_nup_version, program_args
 from .game_compat import profile, audit
 from .next_windows import (UPSTREAM, REPO as ADAPTER_REPO, PIN as WINDOWS_PIN, package_input,
                            select_profile, check_nup_modules, verify_built_modules, verify_bundle, catalog)
@@ -11,7 +12,7 @@ from .windows_build import input_fingerprint, run_stream, env_for
 from . import mac_reliability as reliability
 from . import p3r_mac079 as p3r
 
-PIN = '43ff3b7906a5ae50da814c356bb4013a167a0115'
+PIN = 'e8d2567d3dd701c332b00a2ec93dfd542aecb2df'
 REPO = 'https://github.com/seedds/nxnative.git'
 XCODE_VERSION = '27.2'
 PACKAGES = ['lz4','capstone>=5,<6','fonttools','nsz','zbic','backports.zstd','zstandard','Pillow']
@@ -162,13 +163,13 @@ def select_input(root,source,title,version,keys=None):
         if not re.fullmatch(r'0100[0-9A-F]{12}',title) or not re.fullmatch(r'v\d+',version):raise BuildError('NSP/XCI requires explicit title ID and version.')
         if not keys or not Path(keys).is_file():raise BuildError('Choose your authorized local key file.')
         d={'source':source,'title':title,'versions':[version],'version':version}
-    else:d=detect(source,title,version)
+    else:d=detect(source,title,version,allow_indexed_nup=True)
     p=profile(root,d['title']);version=select_profile(d,p)
+    if d.get('kind')=='nup':version=select_nup_version(d['source'],d,p,version)
     if not p or version not in p['builds'] or 'main' not in p['builds'][version]['modules']:raise BuildError('Registered executable identity required.')
     if not package_input(source):
         result=audit(root,d['source'],d['title'],version)
         if result['blockers']:raise BuildError('; '.join(result['blockers']))
-        if d['source'].suffix.lower()=='.nup':check_nup_modules(d['source'],d['title'],version,p)
     return d['source'],d['title'],version,p
 
 
@@ -247,6 +248,7 @@ def build(base,source,title,version,out,target='ios',keys=None,log=print):
                     cache=reliability.begin_cache(slot/'work-cache',identity,emit);shared_cache=True
                 report['work_cache']=str(cache);emit('[Work] '+str(cache))
                 cmd=[python,'-u',root/'scripts/build_ipa_from_nsp.py',source,'--title-id',title,'--package',version,'--platform',target,'--keep-extracted','--progress','lines','--work-dir',cache,'--profile-out',cache/'profile','--bundle-id','org.nxnative.'+title.lower(),'-o',pending]
+                if source.is_file():cmd+=program_args(source,title)
                 if keys:cmd+=['-k',Path(keys).resolve()]
                 stage='compile'
                 emit('[Phase] Running native Apple Silicon game compiler')

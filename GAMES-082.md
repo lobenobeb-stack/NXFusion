@@ -1,0 +1,9 @@
+# NXFusion game expansion (0.82 source update)
+
+Mac and private Mac iOS builder pin: `e8d2567d3dd701c332b00a2ec93dfd542aecb2df` (December 11, 2026). 586 registered profile directories: 539 Switch and 47 Switch 2, 30 additions vs the old 556-profile pin. Profiles are not playable-game counts; indexed programs count separately.
+
+New game paths include Animal Crossing: New Horizons – Nintendo Switch 2 Edition, Mario Kart 8 Deluxe (0400 profile), Pokémon Scarlet – Nintendo Switch 2 Edition, The Adventures of Elliot: The Millennium Tales and The Elder Scrolls IV: Oblivion Remastered. The upstream shader lock changes translator fingerprints but retains the same Apple Metal compiler version. The Persona 3 Reload profile, rewriter hook file, relayout and host region handler are unchanged; the upstream matcher traverses additional helper calls, so the same fail-closed exact-build correction and output verification are retained on the new pin. Real game builds and device gameplay remain unverified.
+
+Mac single-program unencrypted NUP input can use indexed program IDs only with an exact registered profile. Auto version selection checks all registered module identities; an explicit version cannot silently fall back. Parsing/integrity failures are not ignored. Other callers retain the base-ID guard. Multi-program NUP containers not understood by the current input parser remain unsupported. Windows adapter unchanged. No copyrighted game files included.
+
+Run Mac validation before release. The new profile audit checks 586 directories and the 30 new main build registrations; the watcher reports new upstream profiles without adopting unreviewed code. Existing independent catalog frozen snapshot is unchanged: sync at the new pin to export current metadata. Independent AOT compiler and graphics runtime are separate and remain incomplete.
