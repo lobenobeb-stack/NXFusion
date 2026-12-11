@@ -124,3 +124,12 @@ else()
   target_compile_options(fusion_channels083_test PRIVATE -Wall -Wextra -Werror)
 endif()
 add_test(NAME direct_channels083 COMMAND fusion_channels083_test)
+
+# NXFusion 0.84 direct selector benchmark and correctness test.
+add_executable(fusion_channels084_test test_channels084.cpp)
+if(MSVC)
+  target_compile_options(fusion_channels084_test PRIVATE /W4)
+else()
+  target_compile_options(fusion_channels084_test PRIVATE -Wall -Wextra -Werror)
+endif()
+add_test(NAME direct_channels084 COMMAND fusion_channels084_test)

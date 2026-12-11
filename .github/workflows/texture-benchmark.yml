@@ -1,0 +1,35 @@
+name: NXFusion native texture performance
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'native/**'
+      - 'ci/texture_benchmark084.py'
+      - '.github/workflows/texture-benchmark.yml'
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: cmake -S native -B native-build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build native-build --config Release --target fusion_channels084_test
+      - run: ctest --test-dir native-build -C Release -R '^direct_channels084$' --output-on-failure
+      - run: python -m ci.texture_benchmark084 --build-dir native-build --out texture-benchmark.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: texture-benchmark-${{ matrix.os }}
+          path: texture-benchmark.txt
+          if-no-files-found: error
