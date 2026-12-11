@@ -32,7 +32,8 @@ inline std::vector<uint8_t> decode_mips(const std::vector<uint8_t>& data,uint32_
                 std::copy(block[j*4+i].begin(),block[j*4+i].end(),out.begin()+pos);
             }
         }
-    }return out;
+    }
+    return out;
 }
 // Raw ASTC LDR 4x4 blocks, only when every visible texel is identical.
 // No average-color approximation; return no data for mixed-color inputs.
@@ -48,6 +49,7 @@ inline std::optional<std::vector<uint8_t>> solid_astc(const std::vector<uint8_t>
         }
         auto q=out.data()+(y*l.bw+x)*16;q[0]=0xfc;q[1]=0xfd;std::fill(q+2,q+8,0xff);
         for(size_t k=0;k<4;k++)q[8+2*k]=q[9+2*k]=p[k];
-    }return out;
+    }
+    return out;
 }
 }

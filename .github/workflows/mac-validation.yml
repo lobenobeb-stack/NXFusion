@@ -36,7 +36,7 @@ jobs:
           export FUSION_ADAPTIVE_EXE="$PWD/native-build/fusion_adaptive"
           export FUSION_ASTC_EXE="$PWD/native-build/fusion_astc"
           export FUSION_TEXTURE_EXE="$PWD/native-build/fusion_texture"
-          python -m unittest discover -s tests -v
+          python -m unittest discover -s tests -t . -v
       - name: Prepare pinned NXFusion engine and run real compiler probes
         run: |
           set -euo pipefail

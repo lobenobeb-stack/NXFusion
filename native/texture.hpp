@@ -57,6 +57,7 @@ inline std::vector<uint8_t> decode(const std::vector<uint8_t>& src,uint32_t w,ui
         for(size_t j=0;j<std::min<size_t>(4,h-y*4);j++)for(size_t i=0;i<std::min<size_t>(4,w-x*4);i++){
             auto pos=((y*4+j)*w+x*4+i)*4;std::copy(b[j*4+i].begin(),b[j*4+i].end(),out.begin()+pos);
         }
-    }return out;
+    }
+    return out;
 }
 }
