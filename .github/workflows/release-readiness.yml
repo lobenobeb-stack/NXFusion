@@ -1,0 +1,29 @@
+name: NXFusion release readiness
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m ci.test_release_gate085
+      - name: Check successful jobs on this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python -m ci.release_gate085
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-readiness
+          path: release-readiness.json
+          if-no-files-found: ignore

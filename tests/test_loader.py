@@ -75,8 +75,12 @@ static void bounds(int scenario) {
 }
 int main(void){run(1,0,0);run(1,1,0);run(0,0,0);run(1,0,1);for(int i=0;i<19;i++)bounds(i);puts("23 actual loader parser scenarios passed (19 new bounds cases)");}
 '''
-for cc in ('gcc','clang'):
-    if not shutil.which(cc): raise SystemExit(f'missing compiler: {cc}')
-    with tempfile.TemporaryDirectory() as tmp:
-        c=Path(tmp)/'parser.c';c.write_text(code)
-        out=Path(tmp)/'parser';subprocess.run([cc,'-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I',str(root/'overlay/dm/host'),str(c),'-o',str(out)],check=True);subprocess.run([str(out)],check=True)
+
+import unittest
+from tests.native_harness079 import run_c_fixture
+
+class LoaderParserTests(unittest.TestCase):
+    def test_native_parser(self):
+        run_c_fixture(code, root)
+
+if __name__=="__main__":unittest.main()

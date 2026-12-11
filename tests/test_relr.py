@@ -5,7 +5,7 @@ root=Path(__file__).resolve().parents[1]
 s=(root/'overlay/dm/host/loader.c').read_text()
 code=r'''
 #include <stdint.h>
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(_WIN32)
 /* ELF64 dynamic and relocation record layouts; synthetic guest data on Darwin. */
 typedef struct { int64_t d_tag; union { uint64_t d_val; uint64_t d_ptr; } d_un; } Elf64_Dyn;
 typedef struct { uint64_t r_offset; uint64_t r_info; int64_t r_addend; } Elf64_Rela;
@@ -56,8 +56,12 @@ int main(void){
     puts("RELR: 3 valid walks, 10 invalid walks, 8 table descriptor cases passed");
 }
 '''
-for cc in ('gcc','clang'):
-    with tempfile.TemporaryDirectory() as d:
-        p=Path(d);(p/'test.c').write_text(code)
-        subprocess.run([cc,'-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I',str(root/'overlay/dm/host'),str(p/'test.c'),'-o',str(p/'test')],check=True)
-        subprocess.run([str(p/'test')],check=True)
+
+import unittest
+from tests.native_harness079 import run_c_fixture
+
+class RelrParserTests(unittest.TestCase):
+    def test_native_parser(self):
+        run_c_fixture(code, root)
+
+if __name__=="__main__":unittest.main()

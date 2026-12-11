@@ -3,7 +3,7 @@ No automatic conflict resolution, no modifications to the established backend.
 A clean Git merge is NOT a tested Windows port.
 """
 from pathlib import Path
-import shutil, tempfile
+import shutil, tempfile, os, stat, sys
 from . import engine, windows_build
 from .build import BuildError
 from .engine import git, EngineError
@@ -23,6 +23,26 @@ def verify(root, windows_pin=None, upstream_pin=None):
         raise BuildError('Merged source is missing required Windows build components.')
     return {'head':parents[0],'windows_pin':w,'upstream_pin':u,'path':str(root),'windows_verified':False}
 
+
+
+def _retry_readonly(function, path, error, *, windows):
+    # Called only by rmtree on an isolated temporary Git checkout. Never
+    # change permissions of a symlink or suppress an unrelated error.
+    if (not windows or not isinstance(error, PermissionError)
+            or function not in (os.unlink, os.remove, os.rmdir)
+            or os.path.islink(path)):
+        raise error
+    os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
+    function(path)
+
+
+def _remove_checkout(temp):
+    def onexc(function, path, error):
+        _retry_readonly(function, path, error, windows=os.name == 'nt')
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(temp, onexc=onexc)
+    else:
+        shutil.rmtree(temp, onerror=lambda f, p, exc: onexc(f, p, exc[1]))
 
 def prepare(base, log=print, *, windows_repo=None, upstream_repo=None, windows_pin=None, upstream_pin=None):
     w=windows_pin or windows_build.PIN; u=upstream_pin or engine.PIN
@@ -58,4 +78,4 @@ def prepare(base, log=print, *, windows_repo=None, upstream_repo=None, windows_p
         log('[Sync] Clean source merge created. Windows compilation and gameplay remain unverified.')
         return root
     finally:
-        if temp.exists():shutil.rmtree(temp)
+        if temp.exists():_remove_checkout(temp)

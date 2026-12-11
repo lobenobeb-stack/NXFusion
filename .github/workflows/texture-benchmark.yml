@@ -3,10 +3,6 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths:
-      - 'native/**'
-      - 'ci/texture_benchmark084.py'
-      - '.github/workflows/texture-benchmark.yml'
 permissions:
   contents: read
 jobs:
