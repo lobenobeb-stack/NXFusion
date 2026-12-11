@@ -1,0 +1,50 @@
+name: NXFusion independent game catalog
+on:
+  push:
+    branches: [main]
+    paths: ['fusioncore/independent_catalog/**', 'native/independent_catalog/**', '.github/workflows/independent-catalog.yml']
+  workflow_dispatch:
+    inputs:
+      refresh:
+        description: Fetch latest public metadata (no runtime source)
+        type: boolean
+        default: false
+      all_builds:
+        description: Also read every individual profile for executable IDs
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest fusioncore.independent_catalog.test_catalog -v
+      - run: python -m fusioncore.independent_catalog snapshot --out catalog-pinned
+      - run: cmake -S native/independent_catalog -B catalog-build -DCMAKE_BUILD_TYPE=Release -DNXF_CATALOG_IDS="$PWD/catalog-pinned/title-ids.txt"
+      - run: cmake --build catalog-build --config Release
+      - run: ctest --test-dir catalog-build --output-on-failure -C Release
+      - if: inputs.refresh == true
+        env:
+          ALL_BUILDS: ${{ inputs.all_builds }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "$ALL_BUILDS" = true ]; then args+=(--all-builds); fi
+          python -m fusioncore.independent_catalog sync --revision latest --out catalog-latest "${args[@]}"
+          catalog-build/nxf_catalog_audit catalog-latest/title-ids.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NXFusion-independent-game-catalog
+          path: |
+            catalog-pinned/
+            catalog-latest/
+          if-no-files-found: error
