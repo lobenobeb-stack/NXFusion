@@ -1,0 +1,11 @@
+# NXFusion v0.79 — Persona 3 Reload Switch 2 iOS experiment
+
+For the registered Switch 2 game `040091C0232EE000`, update `v262144`, main build ID `d6c415c3d1ff71490b10784f46ec5c2a`, and reviewed Mac upstream `43ff3b7906a5ae50da814c356bb4013a167a0115` only.
+
+The upstream notes describe a 62 GiB Unreal virtual reservation that aborts with a 4.375 GiB iOS alias layout. This update connects the existing NXFusion exact-build P3R fallback matcher to the actual Mac build route, including the private GitHub workflow. The fallback uses the documented call/return offset, checks the AllocateAddressRegion PLT target and upstream size-store matcher, and refuses a missing or ambiguous match. If the ordinary upstream matcher works, it is retained. There is no direct constant overwrite or arbitrary memory entitlement. The existing matcher is an experiment and has not been validated against the actual commercial executable here.
+
+The experiment is off by default. On a trusted Apple Silicon Mac use `NXFUSION_P3R_EXPERIMENT=1` with the existing `fusioncore.mac077` iOS build command. In the private registered game build workflow select iOS, exact title and version, Apple runner, and enable `p3r_experiment`. Keep existing authorized NUP URL/hash settings. An enabled experiment for another target, game, version or pin fails closed. The experimental source checkout and private per-build cache are separate from the regular source and shared cache. The existing engine checkout and input are not modified. The output continues through the existing module and IPA structural validation.
+
+Use a complete shader build; the upstream partial Mac-only shader path is not used for iOS. The reviewed pin contains the upstream unsupported-ray-tracing-library handling, but this patch does not independently verify shader coverage. It does not fix GPU residency, physical memory pressure, iOS jetsam, or guarantee successful boot. 62 GiB virtual address space is not 62 GiB RAM. Actual module match, full Apple toolchain build, full shader compilation, and iPhone startup/gameplay testing remain necessary. GitHub runner time and storage can be substantial.
+
+Tests: synthetic selection, source-hook and disposable Git clone isolation/cleanup. No commercial game bytes distributed or executed.

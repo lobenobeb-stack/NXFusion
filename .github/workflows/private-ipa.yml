@@ -20,6 +20,10 @@ on:
         description: 'Exact registered update or auto'
         type: string
         default: auto
+      p3r_experiment:
+        description: 'Experimental exact-build P3R iOS memory-region matcher'
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -61,12 +65,17 @@ jobs:
           JOB_ROOT="$RUNNER_TEMP/nxfusion-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           mkdir -p "$JOB_ROOT"
           python -m fusioncore.mac077 --base "$JOB_ROOT/engine-state" setup --target "$GAME_TARGET"
+      - name: Require Apple runner for Persona 3 Reload experiment
+        if: inputs.p3r_experiment && (runner.os != 'macOS' || inputs.target != 'ios')
+        run: python -c "raise SystemExit('P3R experiment requires an Apple runner and iOS target')"
       - name: Stage authorized NUP privately (hash required)
         env:
           GAME_NUP_URL: ${{ secrets.GAME_NUP_URL }}
           GAME_NUP_SHA256: ${{ secrets.GAME_NUP_SHA256 }}
         run: python -m ci.private_build stage
       - name: Compile registered game on selected runner
+        env:
+          NXFUSION_P3R_EXPERIMENT: ${{ inputs.p3r_experiment }}
         run: python -m ci.private_build build
       - name: Save only validated personal-use package privately
         uses: actions/upload-artifact@v4

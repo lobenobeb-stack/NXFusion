@@ -9,6 +9,7 @@ from .next_windows import (UPSTREAM, REPO as ADAPTER_REPO, PIN as WINDOWS_PIN, p
                            select_profile, check_nup_modules, verify_built_modules, verify_bundle, catalog)
 from .windows_build import input_fingerprint, run_stream, env_for
 from . import mac_reliability as reliability
+from . import p3r_mac079 as p3r
 
 PIN = '43ff3b7906a5ae50da814c356bb4013a167a0115'
 REPO = 'https://github.com/seedds/nxnative.git'
@@ -229,6 +230,7 @@ def build(base,source,title,version,out,target='ios',keys=None,log=print):
                 stage='input'
                 source,title,version,p=select_input(root,source,title,version,keys)
                 report.update(title_id=title,version=version)
+                p3r_active=p3r.selected(target,title,version,p,PIN)
                 emit(f'[Profile] {p["name"]} {version} · registered, not device-verified')
                 stage='toolchain'
                 tool=preflight(slot,env,emit,target);report['toolchain']=tool
@@ -239,7 +241,7 @@ def build(base,source,title,version,out,target='ios',keys=None,log=print):
                 stage='storage'
                 report['storage']={'output':reliability.storage_check(job,manifest['bytes'],emit),'work':reliability.storage_check(slot,manifest['bytes'],emit)}
                 stage='cache'
-                if keys:
+                if keys or p3r_active:
                     cache=job/'work';cache.mkdir(parents=True,exist_ok=True)
                 else:
                     cache=reliability.begin_cache(slot/'work-cache',identity,emit);shared_cache=True
@@ -247,7 +249,10 @@ def build(base,source,title,version,out,target='ios',keys=None,log=print):
                 cmd=[python,'-u',root/'scripts/build_ipa_from_nsp.py',source,'--title-id',title,'--package',version,'--platform',target,'--keep-extracted','--progress','lines','--work-dir',cache,'--profile-out',cache/'profile','--bundle-id','org.nxnative.'+title.lower(),'-o',pending]
                 if keys:cmd+=['-k',Path(keys).resolve()]
                 stage='compile'
-                emit('[Phase] Running native Apple Silicon game compiler');command(cmd,root,env,emit)
+                emit('[Phase] Running native Apple Silicon game compiler')
+                with p3r.engine(root,job,p3r_active,report,emit) as compile_root:
+                    cmd[2]=compile_root/'scripts/build_ipa_from_nsp.py'
+                    command(cmd,compile_root,env,emit)
                 stage='validation'
                 if input_fingerprint(source,progress=progress)!=manifest:raise BuildError('Input changed during compilation.')
                 report['extracted_module_checks']=verify_built_modules(root,cache,title,version,p,False)
