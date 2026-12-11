@@ -252,10 +252,12 @@ def build(base,source,title,version,out,target='ios',keys=None,log=print):
                 emit('[Phase] Running native Apple Silicon game compiler')
                 with p3r.engine(root,job,p3r_active,report,emit) as compile_root:
                     cmd[2]=compile_root/'scripts/build_ipa_from_nsp.py'
-                    command(cmd,compile_root,env,emit)
+                    cmd,build_env=p3r.configure(cmd,env,p3r_active)
+                    command(cmd,compile_root,build_env,emit)
                 stage='validation'
                 if input_fingerprint(source,progress=progress)!=manifest:raise BuildError('Input changed during compilation.')
                 report['extracted_module_checks']=verify_built_modules(root,cache,title,version,p,False)
+                if p3r_active:p3r.verify_rewrite(cache,report)
                 if target=='ios':
                     result=validate_ipa(pending);verify_bundle(result,title);report['ipa']=result;status='ipa_structurally_valid'
                 else:report['app']=validate_app(pending,title);status='app_structurally_valid'
