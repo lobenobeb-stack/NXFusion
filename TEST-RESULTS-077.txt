@@ -1,0 +1,7 @@
+Local Linux validation, NXFusion v0.77 source:
+- 317 Python tests discovered: 309 passed, 8 optional tests skipped with freshly built native tools.
+- 14 new Mac/CI integration tests passed (synthetic inputs / mocked external compilation).
+- CMake Release build and 10/10 native C/C++ CTest targets passed.
+- Workflow YAML parsed locally; GitHub Actions runs not executed here.
+- Windows installer cross-compiled; not executed on Windows. Mac launcher packaged as source, not a DMG.
+- No commercial game IPA, Mac game app, or iPhone/Mac gameplay validated here.

@@ -1,0 +1,6 @@
+Local validation: Linux, not Apple hardware.
+328 Python tests discovered; 320 passed, 8 optional skips, with native helper executables.
+Fresh native CMake Release build and 10/10 C/C++ CTest passed.
+25 focused Mac integration tests, including 11 new v0.78 tests, passed.
+Swift launcher syntax parsed with Swift compiler on Linux; AppKit typechecking/linking not performed.
+Workflow YAML parsed; no GitHub Actions run, Apple SDK build, DMG, commercial game or GPU playtest executed here.

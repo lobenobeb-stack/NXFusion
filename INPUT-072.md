@@ -1,0 +1,7 @@
+# NXFusion 0.72 — NUP input and build routing hotfix
+
+The v0.71 log shows two distinct errors: the selected base/update does not declare RomFS, and the NSO-only header survey was given an incompatible input. The hotfix moves the optional upstream IPA build action to the top of Build Studio, routes NUP header surveys to input inspection, and reports available versions, declared ExeFS and RomFS. An update without RomFS may inherit its base RomFS where the container declares one. These are declarations, not proof of file integrity or completeness. No selected version is silently changed.
+
+The independent inspection/preparation path can now inspect code-only containers with an explicit BUILD BLOCKED warning. Its output remains analysis only. The actual upstream builder refuses a selected NUP version without declared ExeFS/RomFS before downloading the runtime. Supply a complete, legitimately obtained game dump with its matching update. If the file genuinely lacks its game assets, no compiler can recreate them. Registered upstream profile and Apple toolchain checks remain required. No commercial game compilation or Windows/iPhone runtime test was performed here.
+
+254 Python tests discovered: 251 passed, 3 skipped. 21 focused tests passed (four new hotfix cases). Linux Xvfb smoke check passed for primary build action and survey routing. The installer is unsigned; Windows execution unverified.

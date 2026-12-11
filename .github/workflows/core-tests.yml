@@ -1,0 +1,28 @@
+name: NXFusion Core checks
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - run: cmake -S native -B native-build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build native-build --config Release
+      - run: ctest --test-dir native-build -C Release --output-on-failure
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:FUSION_ADAPTIVE_EXE = (Resolve-Path native-build/Release/fusion_adaptive.exe).Path
+          $env:FUSION_ASTC_EXE = (Resolve-Path native-build/Release/fusion_astc.exe).Path
+          $env:FUSION_TEXTURE_EXE = (Resolve-Path native-build/Release/fusion_texture.exe).Path
+          python -m unittest discover -s tests -v
+      - if: runner.os != 'Windows'
+        shell: bash
+        run: FUSION_ADAPTIVE_EXE="$PWD/native-build/fusion_adaptive" FUSION_ASTC_EXE="$PWD/native-build/fusion_astc" FUSION_TEXTURE_EXE="$PWD/native-build/fusion_texture" python -m unittest discover -s tests -v

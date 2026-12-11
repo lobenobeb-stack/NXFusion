@@ -1,0 +1,84 @@
+name: NXFusion macOS native validation and DMG
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v0.78*']
+permissions:
+  contents: read
+jobs:
+  apple:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Select exact Apple toolchain
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(xcodebuild -version | head -n1)" = 'Xcode 27.2'
+          xcodebuild -downloadComponent MetalToolchain
+          xcrun --sdk macosx metal --version
+          xcrun --sdk iphoneos metal --version
+      - run: python -m pip install -r requirements.txt
+      - name: Build and run original C and C++ tests
+        run: |
+          set -euo pipefail
+          cmake -S native -B native-build -DCMAKE_BUILD_TYPE=Release
+          cmake --build native-build --config Release -j 3
+          ctest --test-dir native-build -C Release --output-on-failure
+          export FUSION_ADAPTIVE_EXE="$PWD/native-build/fusion_adaptive"
+          export FUSION_ASTC_EXE="$PWD/native-build/fusion_astc"
+          export FUSION_TEXTURE_EXE="$PWD/native-build/fusion_texture"
+          python -m unittest discover -s tests -v
+      - name: Prepare pinned NXFusion engine and run real compiler probes
+        run: |
+          set -euo pipefail
+          python -m fusioncore.mac077 --base "$RUNNER_TEMP/nxfusion-engine" setup
+          python -m ci.profile_catalog --engine "$RUNNER_TEMP/nxfusion-engine/upstream-runtimes/fusion077-mac-deeec402621a/engine" --min-profiles 100 --out dist/registered-profiles.json
+      - name: Compile and execute upstream CPU host and texture tests (no commercial game files)
+        run: |
+          set -euo pipefail
+          engine="$RUNNER_TEMP/nxfusion-engine/upstream-runtimes/fusion077-mac-deeec402621a/engine"
+          mkdir -p dist/validation
+          export PATH="$(dirname "$engine")/venv/bin:$PATH"
+          make -C "$engine/dm/host/tests" GAME=010015100B514000 -j3 run 2>&1 | tee dist/validation/host-tests.log
+          make -C "$engine/dm/gfx/tex/tests" t_tex 2>&1 | tee dist/validation/texture-build.log
+          "$engine/dm/gfx/tex/tests/t_tex" 2>&1 | tee dist/validation/texture-tests.log
+      - name: Build original C++ / UIKit diagnostic IPA
+        run: python -m ci.mac_native_check --out dist/mac-smoke
+      - name: Package and verify native Studio launcher DMG
+        run: python -m ci.mac_release --out dist
+      - name: Record what passed (not commercial game compatibility)
+        run: |
+          set -euo pipefail
+          cp "$RUNNER_TEMP/nxfusion-engine/upstream-runtimes/fusion077-mac-deeec402621a/preflight-"*.json dist/validation/
+          shasum -a 256 dist/NXFusion-v078-macOS-arm64.dmg > dist/SHA256.txt
+          printf '%s\n' 'Native Studio launcher, CPU tests and original iOS package passed on this runner. Commercial game builds and Metal GPU gameplay were not tested.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NXFusion-v078-Mac-validated-build
+          path: |
+            dist/NXFusion-v078-macOS-arm64.dmg
+            dist/SHA256.txt
+            dist/registered-profiles.json
+            dist/validation/
+            dist/mac-smoke/*/FusionSmoke.ipa
+            dist/mac-smoke/*/build-report.json
+          if-no-files-found: error
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: NXFusion-v078-Mac-failure-evidence
+          path: |
+            dist/validation/
+            dist/mac-smoke/*/build-report.json
+            dist/mac-smoke/*/build.log
+            ${{ runner.temp }}/nxfusion-engine/upstream-runtimes/fusion077-mac-deeec402621a/preflight-*.json
+          if-no-files-found: ignore

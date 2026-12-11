@@ -1,45 +1,45 @@
-import io, struct, unittest, tempfile, zipfile, plistlib, sys
+import tempfile, unittest, struct, zipfile, plistlib, stat
 from pathlib import Path
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from ipa_guard import inspect_macho, check_ipa
+from fusioncore.build import validate_ipa, BuildError
 
-def macho(cpu=0x0100000c,platform=2,kind=2):
-    cmd=struct.pack('<6I',0x32,24,platform,26<<16,27<<16,0)
-    return struct.pack('<8I',0xfeedfacf,cpu,0,kind,1,len(cmd),0,0)+cmd
-
-class Tests(unittest.TestCase):
-    def test_device(self):
-        b=macho(); self.assertEqual(inspect_macho(io.BytesIO(b),len(b))['minimum_os'],'26.0.0')
-    def test_wrong_cpu(self):
-        b=macho(cpu=0x01000007)
-        with self.assertRaises(ValueError): inspect_macho(io.BytesIO(b),len(b))
-    def test_simulator(self):
-        b=macho(platform=7)
-        with self.assertRaises(ValueError): inspect_macho(io.BytesIO(b),len(b))
-    def test_macos(self):
-        b=macho(platform=1)
-        with self.assertRaises(ValueError): inspect_macho(io.BytesIO(b),len(b))
-    def test_dylib(self):
-        b=macho(kind=6)
-        with self.assertRaises(ValueError): inspect_macho(io.BytesIO(b),len(b))
-    def test_truncated(self):
-        b=macho()[:-1]
-        with self.assertRaises(ValueError): inspect_macho(io.BytesIO(b),len(b))
-    def test_bad_command(self):
-        b=bytearray(macho());struct.pack_into('<I',b,36,0)
-        with self.assertRaises(ValueError): inspect_macho(io.BytesIO(b),len(b))
-    def package(self,exe='Game',extra=None):
-        d=tempfile.TemporaryDirectory();self.addCleanup(d.cleanup);p=Path(d.name)/'test.ipa'
+class IPA(unittest.TestCase):
+    def fixture(self,p,platforms=(2,),entry=True,symlink=False):
+        commands=[struct.pack('<6I',0x32,24,n,0,0,0) for n in platforms]
+        if entry:commands.append(struct.pack('<IIQQ',0x80000028,24,0,0))
+        raw=b''.join(commands)
         with zipfile.ZipFile(p,'w') as z:
-            z.writestr('Payload/Game.app/Info.plist',plistlib.dumps({'CFBundleExecutable':exe}))
-            z.writestr('Payload/Game.app/Game',macho())
-            if extra: z.writestr(extra,b'')
-        return p
-    def test_ipa(self): self.assertEqual(check_ipa(self.package())['platform'],'iOS device')
-    def test_bad_path(self):
-        with self.assertRaises(ValueError): check_ipa(self.package(extra='../x'))
-    def test_missing(self):
-        with self.assertRaises(ValueError): check_ipa(self.package(exe='Missing'))
-    def test_invalid_exe(self):
-        with self.assertRaises(ValueError): check_ipa(self.package(exe='../Game'))
-if __name__=='__main__':unittest.main()
+            z.writestr('Payload/A.app/Info.plist',plistlib.dumps({'CFBundleExecutable':'A'}))
+            z.writestr('Payload/A.app/A',struct.pack('<8I',0xfeedfacf,0x100000c,0,2,len(commands),len(raw),0,0)+raw)
+            if symlink:
+                info=zipfile.ZipInfo('Payload/A.app/link');info.create_system=3;info.external_attr=(stat.S_IFLNK|0o777)<<16;z.writestr(info,'other')
+    def test_conflicting(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'a.ipa';self.fixture(p,(2,7))
+            with self.assertRaises(BuildError):validate_ipa(p)
+    def test_no_entry(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'a.ipa';self.fixture(p,entry=False)
+            with self.assertRaises(BuildError):validate_ipa(p)
+    def test_link(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'a.ipa';self.fixture(p,symlink=True)
+            with self.assertRaises(BuildError):validate_ipa(p)
+
+    def test_verified_report(self):
+        import json
+        from fusioncore.build import verify_build_artifact
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'a.ipa';self.fixture(p);r=Path(d)/'report.json'
+            r.write_text(json.dumps({'status':'ipa_structurally_valid','ipa':validate_ipa(p)}))
+            verified=verify_build_artifact(p,r);self.assertTrue(verified['archive_integrity_verified']);self.assertFalse(verified['playable_verified']);self.assertEqual(verified['zip_members_verified'],2)
+            with zipfile.ZipFile(p,'a') as z:z.writestr('Payload/A.app/data',b'new')
+            with self.assertRaisesRegex(BuildError,'does not match'):verify_build_artifact(p,r)
+    def test_corrupted_payload_with_current_hash_rejected(self):
+        import json
+        from fusioncore.build import verify_build_artifact
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'a.ipa';self.fixture(p)
+            with zipfile.ZipFile(p,'a') as z:z.writestr('Payload/A.app/data',b'abcde_unique_payload')
+            p.write_bytes(p.read_bytes().replace(b'abcde_unique_payload',b'zbcde_unique_payload'))
+            r=Path(d)/'report.json';r.write_text(json.dumps({'status':'ipa_structurally_valid','ipa':validate_ipa(p)}))
+            with self.assertRaisesRegex(BuildError,'CRC'):verify_build_artifact(p,r)

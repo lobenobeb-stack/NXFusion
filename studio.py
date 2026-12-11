@@ -1,443 +1,934 @@
-"""NXFusion Studio 0.36 Beta. Local build integration and optional private cloud builds; no bundled games."""
-import json, sys, threading, tempfile, os, platform
-import local_build
+"""NXFusion Visual Studio: local library, appearance and independent Core tools."""
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox, colorchooser
 from pathlib import Path
-from PySide6.QtCore import Qt, Signal, QObject, QSize, QRectF
-from PySide6.QtGui import QPixmap, QPainter, QColor, QLinearGradient, QFont, QIcon, QTextCursor, QPainterPath
-from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QLineEdit,QComboBox,QFileDialog,QListWidget,QListWidgetItem,QStackedWidget,QFrame,QFormLayout,QCheckBox,QMessageBox,QPlainTextEdit,QProgressBar,QSplitter,QInputDialog,QSizePolicy,QScrollArea,QSlider)
-from library_store import Library
-from artwork import ArtworkClient
-from desktop_core import gh, private_repo, dispatch_args, download
-from game_import import file_sha256, FORMATS
-from benchmark import compare
-from runtime_log import analyze
-from mac_build import build_mac, launch_mac, require_mac
-from appearance import THEMES, DEFAULT, normalize, stylesheet, background_path
-from appearance_qt import Backdrop, import_background
+import json, os, sys, shutil, queue, uuid, re, threading, time, platform, random
+from fusioncore.build import prepare, fork_build
+from PIL import Image, ImageTk, ImageOps, ImageDraw, ImageFont, ImageEnhance, ImageFilter
+from analysis_studio import Studio as AnalysisStudio
+from console_library import ConsoleLibrary
+from fusioncore.artwork import inspect_art,store_icon
 
-STYLE=stylesheet(DEFAULT)
+THEMES={
+ 'Midnight':('#111522','#191e2d','#252d40','#a9b8ff','#f1f3fa','#9ca8bf'),
+ 'Obsidian':('#121314','#202224','#303236','#e7d3a0','#f3f1eb','#a8a9af'),
+ 'Ocean':('#081d2b','#102f40','#184354','#65d6e8','#eafaff','#a1c2cf'),
+ 'Crimson':('#22121c','#311c2a','#472639','#ff91a9','#fff0f4','#d2a5b8'),
+ 'Forest':('#101e1a','#192e26','#294237','#b0e6a7','#f1f8ed','#a3c4ad'),
+ 'Frost':('#e8edf4','#ffffff','#d9e1ee','#375bd2','#15213b','#526480'),
+ 'Switch':('#171a20','#222730','#303846','#ff414f','#ffffff','#bac2d0'),
+ 'Switch 2':('#14171e','#21252e','#323845','#ff754d','#f7f9fd','#b2bbce'),
+ 'Re:Zero':('#121b32','#202c49','#344568','#95ccff','#f5f7ff','#bacdec'),
+ 'Anime Sakura':('#241523','#39273e','#50354c','#ffb1d8','#fff5fc','#dfbad6'),
+ 'Fusion Aurora':('#0a1326','#152438','#205066','#7ce6df','#f2f9ff','#a8c3d1'),
+ 'Anime Night':('#101126','#21223e','#32345b','#b3a1ff','#f4efff','#b6b3d7')}
+DEFAULT={'theme':'Midnight','accent':'','wallpaper':'','dim':45,'blur':8,'games':[],'favorites':[],'console_expanded':True,'library_sort':'Favorites first'}
+BASE=Path(os.environ.get('LOCALAPPDATA',str(Path.home()/'.local/share')))/'NXFusionVisualStudio'
 
-def art(item, width=260,height=146, field='cover'):
-    pix=QPixmap()
-    if item and (item.get(field) or item.get('cover') or item.get('icon')):
-        p=Path(item.get(field) or item.get('cover') or item.get('icon'))
-        if p.is_file() and p.stat().st_size <= 8*1024*1024:
-            from PySide6.QtGui import QImageReader
-            reader=QImageReader(str(p)); size=reader.size()
-            if size.isValid() and size.width()*size.height()<=40_000_000:
-                pix=QPixmap.fromImage(reader.read())
-    if not pix.isNull():
-        pix=pix.scaled(width,height,Qt.KeepAspectRatioByExpanding,Qt.SmoothTransformation)
-        return pix.copy((pix.width()-width)//2,(pix.height()-height)//2,width,height)
-    pix=QPixmap(width,height); painter=QPainter(pix); g=QLinearGradient(0,0,width,height);g.setColorAt(0,QColor('#303030'));g.setColorAt(1,QColor('#111111'));painter.fillRect(pix.rect(),g);painter.setPen(QColor('#eeeeee'));painter.setFont(QFont('Arial',max(16,height//4),QFont.Bold));painter.drawText(pix.rect(),Qt.AlignCenter,((item or {}).get('name','NX')[:2]).upper());painter.end();return pix
+def load_state(path):
+    try:
+        raw=json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(raw,dict): raise ValueError()
+    except (OSError,ValueError): raw={}
+    s={**DEFAULT,**raw}
+    if s['theme'] not in THEMES:s['theme']='Midnight'
+    if not isinstance(s['games'],list):s['games']=[]
+    if not isinstance(s['favorites'],list):s['favorites']=[]
+    s['favorites']=[v for v in s['favorites'] if isinstance(v,str)]
+    s['games']=[g for g in s['games'] if isinstance(g,dict) and all(isinstance(g.get(k),str) for k in ('id','name','title_id','version','module'))]
+    if not isinstance(s['accent'],str) or not re.fullmatch(r'#[0-9a-fA-F]{6}',s['accent']):s['accent']=''
+    if not isinstance(s['wallpaper'],str):s['wallpaper']=''
+    for k,hi in [('dim',80),('blur',30)]:
+        try:s[k]=max(0,min(hi,int(s[k])))
+        except (TypeError,ValueError):s[k]=DEFAULT[k]
+    if type(s['console_expanded']) is not bool:s['console_expanded']=True
+    if s['library_sort'] not in ('Favorites first','Name A–Z','Name Z–A','Recently imported'):s['library_sort']='Favorites first'
+    return s
 
-def label(text,name=''):
-    w=QLabel(text);w.setWordWrap(True);w.setObjectName(name);w.setTextFormat(Qt.PlainText);return w
+def save_state(path,state):
+    path.parent.mkdir(parents=True,exist_ok=True); tmp=path.with_suffix('.tmp');tmp.write_text(json.dumps(state,indent=2),encoding='utf-8');tmp.replace(path)
 
-def button(text,slot,primary=False):
-    b=QPushButton(text);b.clicked.connect(slot)
-    if primary:b.setObjectName('primary')
-    return b
+def asset_copy(src,base):
+    with Image.open(src) as im:
+        im.thumbnail((1920,1080)); im=ImageOps.exif_transpose(im).convert('RGB')
+        dest=base/'art'/f'{uuid.uuid4().hex}.jpg';dest.parent.mkdir(parents=True,exist_ok=True);im.save(dest,quality=91)
+    return str(dest)
 
-class Hero(QFrame):
-    def __init__(self):
-        super().__init__(); self.setObjectName('hero'); self.game=None; self.setMinimumHeight(280)
-        self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Expanding); self._cache_key=None; self._cache_pix=None
-    def paintEvent(self,event):
-        p=QPainter(self); w,h=self.width(),self.height()
-        if w<=0 or h<=0: p.end();return
-        p.setRenderHint(QPainter.Antialiasing);clip=QPainterPath();clip.addRoundedRect(QRectF(self.rect()),18,18);p.setClipPath(clip)
-        key=(w,h,(self.game or {}).get('name'),(self.game or {}).get('hero'),(self.game or {}).get('cover'),(self.game or {}).get('icon'))
-        if key!=self._cache_key:
-            self._cache_pix=art(self.game,w,h,'hero');self._cache_key=key
-        if self.game:
-            p.drawPixmap(0,0,self._cache_pix)
+def rgb(x):return tuple(int(x[i:i+2],16) for i in (1,3,5))
+def contrast(x):return '#111522' if sum(a*b for a,b in zip(rgb(x),(0.299,0.587,0.114)))>145 else '#ffffff'
+
+def placeholder(name,size,accent,bg):
+    w,h=size; c=rgb(accent); b=rgb(bg); im=Image.new('RGB',size); d=ImageDraw.Draw(im)
+    for y in range(h):
+        f=.08+.40*(1-y/max(1,h)); d.line((0,y,w,y),fill=tuple(int(a*(1-f)+z*f) for a,z in zip(b,c)))
+    for i in range(4):
+        q=int(w*(.28+i*.16));d.ellipse((w*.50-q,h*.38-q,w*.50+q,h*.38+q),outline=tuple(int(a*.50+z*.50) for a,z in zip(b,c)),width=2)
+    initials=''.join(x[0].upper() for x in name.split()[:3]) or 'NX'
+    try:font=ImageFont.truetype('DejaVuSans-Bold.ttf',max(7,int(w*.21)))
+    except OSError:font=ImageFont.load_default()
+    d.text((w*.5,h*.38),initials,font=font,fill='white',anchor='mm')
+    return im
+
+def art_image(path,name,size,accent,bg):
+    try:
+        with Image.open(path) as im:return ImageOps.fit(ImageOps.exif_transpose(im).convert('RGB'),size,method=Image.Resampling.LANCZOS)
+    except (OSError,TypeError,ValueError):return placeholder(name,size,accent,bg)
+
+
+def theme_art(theme,size,accent=None):
+    """Original abstract theme artwork: no third-party logos, character images or downloads."""
+    w,h=map(lambda n:max(1,int(n)),size); c=THEMES[theme]; accent=accent or c[3]
+    a,b=rgb(accent),rgb(c[0]); im=Image.new('RGB',(w,h));d=ImageDraw.Draw(im)
+    for x in range(w):
+        t=.05+.42*(x/max(1,w-1));d.line((x,0,x,h),fill=tuple(round(v*(1-t)+u*t) for v,u in zip(b,a)))
+    layer=Image.new('RGBA',(w,h));d=ImageDraw.Draw(layer); scale=max(1,h/180)
+    if theme in ('Switch','Switch 2'):
+        colors=('#18bde3','#f83b51') if theme=='Switch' else ('#81c4e9','#ff754d')
+        for j,col in enumerate(colors):
+            x=w*(.60+.23*j);y=h*.52;ww=h*.30;hh=h*.75
+            d.rounded_rectangle((x-ww/2,y-hh/2,x+ww/2,y+hh/2),radius=max(2,int(ww*.35)),fill=(*rgb(col),185))
+            d.ellipse((x-ww*.22,y-hh*.26,x+ww*.22,y-hh*.26+ww*.44),fill=(12,18,28,210))
+            for k in (-1,1):d.ellipse((x+k*ww*.14-ww*.06,y+hh*.15-ww*.06,x+k*ww*.14+ww*.06,y+hh*.15+ww*.06),fill=(245,249,255,190))
+        for i in range(5):d.line((w*.48+i*12*scale,h,w*.77+i*12*scale,0),fill=(255,255,255,32),width=max(1,int(scale*2)))
+    elif theme in ('Re:Zero','Anime Sakura','Anime Night'):
+        rng=random.Random(193+len(theme)); col=rgb(accent)
+        if theme=='Re:Zero':
+            for i in range(8):
+                x=w*(.55+i*.059);y=h*(.16+.68*(i%3)/2);r=h*(.16+.035*(i%3));d.polygon([(x,y-r),(x+r*.55,y),(x,y+r),(x-r*.55,y)],fill=(*col,34),outline=(*col,140),width=max(1,int(scale)))
+                d.line((x-r*.55,y,x+r*.55,y),fill=(*col,100),width=1)
+        elif theme=='Anime Night':
+            x,y,r=w*.78,h*.34,h*.23;d.ellipse((x-r,y-r,x+r,y+r),fill=(224,218,255,185));d.ellipse((x-r*.2,y-r*1.22,x+r*1.7,y+r*.6),fill=(*rgb(c[0]),220))
+        for i in range(55):
+            x=rng.uniform(w*.33,w);y=rng.uniform(0,h);r=rng.uniform(1,6)*scale
+            if theme=='Anime Sakura':d.ellipse((x-r*1.7,y-r*.6,x+r*1.7,y+r*.6),fill=(*col,rng.randint(60,200)))
+            else:d.line((x-r,y,x+r,y),fill=(*col,160),width=1);d.line((x,y-r,x,y+r),fill=(*col,160),width=1)
+    else:
+        for i in range(6):
+            r=h*(.2+i*.15);x=w*.78;y=h*.45;d.ellipse((x-r,y-r,x+r,y+r),outline=(*rgb(accent),55),width=max(1,int(scale*2)))
+    return Image.alpha_composite(im.convert('RGBA'),layer).convert('RGB')
+
+class Studio(AnalysisStudio):
+    def __init__(self,base=BASE):
+        tk.Tk.__init__(self);self.base=Path(base);self.path=self.base/'library.json';self.data=load_state(self.path)
+        self.title('NXFusion | Core Studio 0.78');self.geometry('1200x820');self.minsize(900,650)
+        try:
+            self.app_icon=ImageTk.PhotoImage(Image.open(Path(__file__).resolve().parent/'assets'/'NXFusion.png'));self.iconphoto(True,self.app_icon)
+        except OSError:pass
+        self.events=queue.Queue();self.running=False;self.last_output=None;self.status=tk.StringVar(value='Ready');self.stage=tk.StringVar(value='Awaiting game input')
+        self.vars={k:tk.StringVar(value=v) for k,v in [('Executable',''),('Title ID',''),('Game name',''),('Update version','Auto'),('Output directory',str(Path.home()/'Downloads'/'NXFusion-Profiles'))]}
+        self.selected=None;self.page='Home';self.photos=[];self.fav_only=False;self.fullscreen=False;self.library_view=None;self.search=tk.StringVar();self.search.trace_add('write',lambda *_:self.refresh_cards() if self.page=='Library' else None)
+        self.shell=tk.Frame(self);self.shell.pack(fill='both',expand=True)
+        self.sidebar=tk.Frame(self.shell,width=192);self.sidebar.pack(side='left',fill='y');self.sidebar.pack_propagate(False)
+        self.main=tk.Frame(self.shell);self.main.pack(side='left',fill='both',expand=True)
+        self.content=tk.Frame(self.main);self.content.pack(fill='both',expand=True)
+        # Keep the console alive while switching pages.
+        self.console=tk.Frame(self.main);self.console.pack(fill='x',side='bottom');self.console.pack_propagate(False);self.console.configure(height=180);self.content.pack_forget();self.content.pack(fill='both',expand=True)
+        bar=tk.Frame(self.console);bar.pack(fill='x',padx=14,pady=5);self.console_bar=bar
+        self.console_title=tk.Label(bar,text='LIVE CONSOLE',font=('Segoe UI',10,'bold'));self.console_title.pack(side='left');self.console_status=tk.Label(bar,textvariable=self.status);self.console_status.pack(side='right',padx=8)
+        self.console_toggle=self.button(bar,'Collapse',self.toggle_console);self.console_toggle.pack(side='right',padx=5)
+        self.button(bar,'Save',self.save_log).pack(side='right');self.button(bar,'Clear',self.clear_log).pack(side='right',padx=5)
+        self.log=tk.Text(self.console,height=6,bg='#10121a',fg='#d6deeb',font=('Consolas',10),relief='flat',wrap='word',padx=12,pady=6,state='disabled');self.log.pack(fill='both',expand=True,padx=12,pady=(0,10));self.log.tag_configure('ok',foreground='#9ae6b4');self.log.tag_configure('error',foreground='#ff9b9b');self.log.tag_configure('info',foreground='#b7c6ff')
+        self.style=ttk.Style(self);self.style.theme_use('clam');self.progress=ttk.Progressbar(bar,mode='indeterminate',length=90);self.progress.pack(side='right',padx=8)
+        self.apply_theme();self.set_console(self.data['console_expanded']);self.show('Library');self.bind('<F11>',lambda _:self.toggle_fullscreen());self.bind('<Escape>',lambda _:self.exit_fullscreen());self.write('NXFusion Core initialized. Library artwork and appearance are stored locally.','ok');self.write('For game IPAs: Studio → Build → Build IPA. Independent analysis does not produce commercial game IPAs.','info');self.after(100,self.poll);self.protocol('WM_DELETE_WINDOW',self.close);self.bind_all('<MouseWheel>',self.scroll_wheel,add='+');self.bind_all('<Button-4>',self.scroll_wheel,add='+');self.bind_all('<Button-5>',self.scroll_wheel,add='+')
+    def colors(self):return self.palette
+    def apply_theme(self):
+        self.palette=list(THEMES[self.data['theme']]);self.palette[3]=self.data['accent'] or self.palette[3]
+        bg,panel,field,accent,fg,muted=self.palette
+        for w in (self,self.shell,self.main,self.content):w.configure(bg=bg)
+        for w in (self.sidebar,self.console,self.console_bar):w.configure(bg=panel)
+        self.console_title.configure(bg=panel,fg=fg);self.console_status.configure(bg=panel,fg=muted)
+        self.style.configure('TProgressbar',background=accent,troughcolor=field)
+        for w in self.console_bar.winfo_children():
+            if isinstance(w,tk.Button):w.configure(bg=field,fg=fg,activebackground=accent,activeforeground=contrast(accent))
+        self.draw_nav()
+    def button(self,parent,label,command,primary=False):
+        bg,panel,field,accent,fg,muted=getattr(self,'palette',THEMES['Midnight']);return tk.Button(parent,text=label,command=command,bg=accent if primary else field,fg=contrast(accent) if primary else fg,activebackground=accent,activeforeground=contrast(accent),font=('Segoe UI',10,'bold'),relief='flat',borderwidth=0,highlightthickness=1,highlightbackground=panel,highlightcolor=accent,padx=12,pady=7,cursor='hand2')
+    def label(self,p,text,sz=11,muted=False,bold=False,bg=None,**kw):
+        return tk.Label(p,text=text,bg=bg or self.palette[0],fg=self.palette[5 if muted else 4],font=('Segoe UI',sz,'bold' if bold else 'normal'),**kw)
+    def draw_nav(self):
+        for w in self.sidebar.winfo_children():w.destroy()
+        bg,panel,field,accent,fg,muted=self.palette
+        self.label(self.sidebar,'NXFUSION',22,bold=True,bg=panel).pack(anchor='w',padx=18,pady=(25,0));self.label(self.sidebar,'V I S U A L  S T U D I O',8,True,bg=panel).pack(anchor='w',padx=18,pady=(2,28))
+        self.label(self.sidebar,'WORKSPACE',9,True,bg=panel).pack(anchor='w',padx=18,pady=(0,6))
+        for icon,name in [('⌂','Home'),('▦','Library'),('⌘','Build'),('▤','History'),('↔','Network'),('≡','Diagnostics'),('◈','Appearance')]:
+            b=self.button(self.sidebar,f'{icon}   {name}',lambda n=name:self.show(n),self.page==name);b.configure(anchor='w');b.pack(fill='x',padx=12,pady=4)
+        self.label(self.sidebar,'v0.78  /  CONSOLE UI\nLocal workspace',9,True,bg=panel,justify='left').pack(side='bottom',anchor='w',padx=18,pady=22)
+    def scroll_wheel(self,event):
+        w=event.widget
+        if isinstance(w,(tk.Text,tk.Entry,ttk.Combobox,tk.Scale)):return
+        while w is not None and w is not self.content:w=getattr(w,'master',None)
+        if w is None:return
+        if self.page=='Library':
+            if self.library_view and w is not None:
+                direction=-1 if getattr(event,'num',None)==4 or getattr(event,'delta',0)>0 else 1
+                return self.library_view.move(direction)
+            return
+        canvas=getattr(self,'scroll_canvas',None)
+        if canvas is None or not canvas.winfo_exists():return
+        n=getattr(event,'num',None);delta=getattr(event,'delta',0)
+        direction=-1 if n==4 or delta>0 else 1 if n==5 or delta<0 else 0
+        if direction:canvas.yview_scroll(direction*3,'units');return 'break'
+    def set_console(self,expanded):
+        self.console.configure(height=180 if expanded else 48)
+        if expanded:self.log.pack(fill='both',expand=True,padx=12,pady=(0,10))
+        else:self.log.pack_forget()
+        self.console_toggle.configure(text='Collapse' if expanded else 'Expand')
+    def toggle_console(self):
+        self.data['console_expanded']=not self.data['console_expanded'];self.set_console(self.data['console_expanded']);self.persist()
+    def persist(self):save_state(self.path,self.data)
+    def show(self,page):
+        self.page=page;self.draw_nav()
+        if self.library_view is not None:
+            if self.library_view.pending is not None and self.library_view.canvas.winfo_exists():self.library_view.canvas.after_cancel(self.library_view.pending)
+            self.library_view=None
+        if page=='Library':
+            self.sidebar.pack_forget();self.console.pack_forget()
         else:
-            p.fillRect(self.rect(),QColor(0,0,0,75))
-        g=QLinearGradient(0,0,w,0);g.setColorAt(0,QColor(0,0,0,235));g.setColorAt(.43,QColor(0,0,0,150));g.setColorAt(1,QColor(0,0,0,15));p.fillRect(self.rect(),g)
-        g=QLinearGradient(0,0,0,h);g.setColorAt(0,QColor(0,0,0,0));g.setColorAt(.65,QColor(0,0,0,5));g.setColorAt(1,QColor(0,0,0,205));p.fillRect(self.rect(),g);p.end()
-
-class Worker(QObject):
-    done=Signal(object,object)
-
-class Studio(QMainWindow):
-    def __init__(self,store=None):
-        super().__init__();self.store=store or Library();self.selected=None;self.busy=False;self.runs=[];self.runs_repo='';self.bridge=Worker();self.bridge.done.connect(self.finish);self.callback=None
-        self.setWindowTitle('NXFusion Studio · 0.36 Beta'); self.setWindowIcon(QIcon(str(Path(__file__).resolve().parent / "assets/nxfusion.png")));self.resize(1240,820);self.setMinimumSize(940,700);self.setAcceptDrops(True)
-        self.appearance=normalize(self.store.settings.get("appearance"));root=Backdrop(self.store.root);self.backdrop=root;self.setCentralWidget(root);v=QVBoxLayout(root);v.setContentsMargins(22,18,22,16);v.setSpacing(15)
-        toolbar=QFrame();toolbar.setObjectName('toolbar');top=QHBoxLayout(toolbar);top.setContentsMargins(16,9,16,9);top.setSpacing(7);top.addWidget(label('NXFusion','brand'));top.addWidget(label('0.36 BETA','muted'));top.addStretch();self.nav={};self.stack=QStackedWidget()
-        for n in ('Library','Local Build','Import','Performance','Settings'):
-            b=button(n,lambda _,n=n:self.show_page(n));b.setCheckable(True);self.nav[n]=b;top.addWidget(b)
-        top.addWidget(button('+ Import game',self.import_dialog,True));v.addWidget(toolbar);v.addWidget(self.stack,1)
-        self.pages={};self.make_library();self.make_build();self.make_mac();self.make_local();self.make_import();self.make_performance();self.make_settings();self.make_appearance()
-        foot=QHBoxLayout();self.status=label('Local library · Ready','muted');foot.addWidget(self.status,1);foot.addWidget(label('LOCAL BUILDS  /  IPA & APP','muted'));v.addLayout(foot);self.refresh_library();self.show_page('Library');self.apply_appearance()
-    def page(self,name):
-        w=QWidget();w.setObjectName('page');l=QVBoxLayout(w);l.setContentsMargins(0,0,0,0);l.setSpacing(12)
-        if name in ('Settings','Appearance','Local Build'):
-            scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setFrameShape(QFrame.NoFrame);scroll.viewport().setAutoFillBackground(False);scroll.setWidget(w);self.pages[name]=self.stack.addWidget(scroll)
-        else:self.pages[name]=self.stack.addWidget(w)
-        return l
-    def show_page(self,name):
-        self.stack.setCurrentIndex(self.pages[name]);[b.setChecked(k==name or (name=="Appearance" and k=="Settings")) for k,b in self.nav.items()]
-    def make_library(self):
-        l=self.page('Library');top=QHBoxLayout();top.addWidget(label('Your collection','heading'));top.addStretch();self.search=QLineEdit();self.search.setPlaceholderText('Search games or title ID');self.search.textChanged.connect(self.refresh_library);top.addWidget(self.search);l.addLayout(top)
-        self.hero=Hero();col=QVBoxLayout(self.hero);col.setContentsMargins(30,25,30,28);col.addStretch();self.hero_title=label('Import your first game','heroTitle');col.addWidget(self.hero_title);self.hero_meta=label('Add an owned package or a finished IPA.','heroMeta');col.addWidget(self.hero_meta);row=QHBoxLayout();self.primary_action=button('▶  Build Game',self.primary_selected,True);row.addWidget(self.primary_action);row.addWidget(button('Find artwork',self.find_art));row.addWidget(button('Change cover',self.change_art));row.addWidget(button('Locate file',self.locate));row.addWidget(button('Remove',self.remove));row.addStretch();col.addLayout(row);l.addWidget(self.hero,3)
-        bar=QHBoxLayout();bar.addWidget(label('Recently added','section'));bar.addStretch();bar.addWidget(button('Refresh artwork',self.find_art));l.addLayout(bar);self.cards=QListWidget();self.cards.setObjectName("gameCards");self.cards.setSpacing(6);self.cards.setWordWrap(True);self.cards.setViewMode(QListWidget.IconMode);self.cards.setResizeMode(QListWidget.Adjust);self.cards.setMovement(QListWidget.Static);self.cards.setIconSize(QSize(248,140));self.cards.setGridSize(QSize(270,182));self.cards.currentItemChanged.connect(self.select_card);self.cards.setMinimumHeight(204);l.addWidget(self.cards,2)
-    def make_import(self):
-        l=self.page('Import');l.addWidget(label('Add your games','heading'));l.addWidget(label('Drop a game file anywhere, or select a file. SteamGridDB retrieves artwork by game name only.','muted'));l.addWidget(button('Choose game package or IPA',self.import_dialog,True));l.addWidget(button('Import macOS .app',self.import_mac_app));l.addStretch()
-    def client(self):
-        return ArtworkClient(self.art_key.text() or os.environ.get('STEAMGRIDDB_API_KEY',''), self.store.root/'artwork')
-    def find_art(self):
-        if not self.selected:return
-        game=self.selected.copy();title,ok=QInputDialog.getText(self,'SteamGridDB','Search game title:',text=game['name'])
-        if not ok or not title.strip():return
-        try:client=self.client()
-        except ValueError as e:return self.error(e)
-        def choose(matches):
-            if not matches:return self.error('No matching games found.')
-            options=[f'{name} · #{ident}' for ident,name in matches];choice,ok=QInputDialog.getItem(self,'Select game','Choose the correct edition:',options,0,False)
-            if ok:self.fetch_art(game,client,matches[options.index(choice)][0])
-        self.task(lambda:client.search(title),choose)
-    def fetch_art(self,game,client,ident=None):
-        def work():return client.assets(ident if ident is not None else client.exact_id(game['name']))
-        def done(assets):
-            for i in self.store.items:
-                if i['path']==game['path']:
-                    if i.get('sgdb_id') and i['sgdb_id']!=assets['sgdb_id']:
-                        for key in ('hero','icon','cover'):
-                            if i.pop(key+'_source',None):i.pop(key,None)
-                    i.update(assets)
-            self.store.save();self.refresh_library()
-            if getattr(self,'source',None) and self.source['path']==game['path']:
-                self.source.update(assets);self.build_art.setPixmap(art(self.source,150,84,'icon'))
-            self.log.appendPlainText('SteamGridDB artwork cached locally.')
-        self.task(work,done)
-    def refresh_library(self,*_):
-        prev=(self.selected or {}).get('path');self.cards.clear(); chosen=None
-        for game in self.store.search(self.search.text()):
-            item=QListWidgetItem(QIcon(art(game,248,140)),game['name']);item.setData(Qt.UserRole,game);self.cards.addItem(item)
-            if game['path']==prev:chosen=item
-        if self.cards.count():self.cards.setCurrentItem(chosen or self.cards.item(0))
-        else:self.selected=None;self.render_hero()
-    def select_card(self,item,old):
-        self.selected=item.data(Qt.UserRole) if item else None;self.render_hero()
-    def render_hero(self):
-        game=self.selected;self.primary_action.setText('▶  Play on Mac' if game and game['kind']=='app' else ('Locate IPA' if game and game['kind']=='ipa' else '▶  Build Game'));self.hero.game=game;self.hero.update();self.hero_title.setText(game['name'] if game else 'Import your first game');self.hero_meta.setText('  ·  '.join([game['kind'].upper(),game.get('title_id') or 'Title ID not detected','Package verified / gameplay untested' if game.get('verified') else 'Beta · not device verified']) if game else 'Your own game files stay on this computer.')
-    def import_dialog(self):
-        p,_=QFileDialog.getOpenFileName(self,'Import game or IPA','','Game packages (*.nsp *.xci *.nsz *.xcz *.nup *.nx *.zip *.ipa);;All files (*)')
-        if p:self.add(p)
-    def add(self,p):
-        try:
-            game=self.store.add(p);self.selected=game;self.refresh_library();self.show_page('Library');self.status.setText('Imported locally · no upload performed')
-            if not self.busy and not game.get('hero') and (self.art_key.text() or os.environ.get('STEAMGRIDDB_API_KEY')):self.fetch_art(game,self.client())
-        except Exception as e:self.error(e)
-    def dragEnterEvent(self,e):
-        if e.mimeData().hasUrls():e.acceptProposedAction()
-    def dropEvent(self,e):
-        for url in e.mimeData().urls():
-            if url.isLocalFile():self.add(url.toLocalFile())
-    def change_art(self):
-        if not self.selected:return
-        p,_=QFileDialog.getOpenFileName(self,'Select local artwork','','Images (*.png *.jpg *.jpeg *.webp)')
-        if p:
-            for i in self.store.items:
-                if i['path']==self.selected['path']:i['cover']=p;i.pop('cover_source',None)
-            self.store.save();self.refresh_library()
-    def remove(self):
-        if self.selected and QMessageBox.question(self,'Remove entry','Remove from library? The original file stays on disk.')==QMessageBox.Yes:self.store.remove(self.selected['path']);self.refresh_library()
-    def locate(self):
-        if self.selected:
-            from PySide6.QtGui import QDesktopServices
-            from PySide6.QtCore import QUrl
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(self.selected['path']).parent)))
-    def use_selected(self):
-        if not self.selected:return
-        if self.selected['kind'] not in FORMATS:self.error('Import the original source package to rebuild, not a finished IPA.');return
-        self.source=self.selected.copy();self.title.setText(self.source.get('title_id',''));self.fmt.setCurrentText(self.source['kind']);self.source_name.setText(self.source['name']);self.build_art.setPixmap(art(self.source,150,84,'icon'));self.show_page('Builds')
-        if not self.busy and not self.source.get('hero') and (self.art_key.text() or os.environ.get('STEAMGRIDDB_API_KEY')):
-            try:self.fetch_art(self.source,self.client())
-            except ValueError as e:self.error(e)
-    def primary_selected(self):
-        if self.selected and self.selected['kind']=='app':
-            self.play_mac()
-        elif self.selected and self.selected['kind']=='ipa':self.locate()
+            if not self.sidebar.winfo_manager():self.sidebar.pack(side='left',fill='y',before=self.main)
+            if not self.console.winfo_manager():self.console.pack(side='bottom',fill='x',before=self.content)
+        for w in self.content.winfo_children():w.destroy()
+        self.photos=[];self.content.configure(bg=self.palette[0])
+        if page in ('Home','Build','History','Network','Diagnostics'):
+            outer=self.content;canvas=tk.Canvas(outer,bg=self.palette[0],highlightthickness=0);canvas.pack(side='left',fill='both',expand=True)
+            sb=ttk.Scrollbar(outer,orient='vertical',command=canvas.yview);sb.pack(side='right',fill='y');canvas.configure(yscrollcommand=sb.set)
+            body=tk.Frame(canvas,bg=self.palette[0]);item=canvas.create_window((0,0),window=body,anchor='nw')
+            body.bind('<Configure>',lambda e:canvas.configure(scrollregion=canvas.bbox('all')))
+            canvas.bind('<Configure>',lambda e:canvas.itemconfigure(item,width=e.width))
+            self.content=body
+            try:getattr(self,'page_'+page.lower())()
+            finally:self.content=outer
+            self.scroll_canvas=canvas
         else:
-            if self.selected and self.selected['kind'] in FORMATS:
-                self.local_source.setText(self.selected['path']);self.local_title.setText(self.selected.get('title_id',''))
-            self.show_page('Local Build')
-    def play_mac(self):
-        if not self.selected or self.selected['kind']!='app':return self.error('Select an installed macOS game app.')
-        try:
-            require_mac()
-            if QMessageBox.question(self,'Open Mac game','Open this trusted local application? macOS security checks still apply.') != QMessageBox.Yes:return
-            path=self.selected['path'];self.task(lambda:launch_mac(path),lambda _:self.log.appendPlainText('Launch requested; gameplay not verified.'))
-        except Exception as e:self.error(e)
-    def import_mac_app(self):
-        # Native Finder dialogs can treat app bundles as files; Qt directory dialog permits explicit selection.
-        p=QFileDialog.getExistingDirectory(self,'Select a macOS .app bundle',options=QFileDialog.DontUseNativeDialog|QFileDialog.ShowDirsOnly)
-        if p:
-            if Path(p).suffix.lower()!='.app':return self.error('Select the .app directory itself.')
-            self.add(p)
-    def make_mac(self):
-        l=self.page('Mac Games');l.addWidget(label('Native Mac game builder','heading'))
-        l.addWidget(label('Apple Silicon only. Uses a locally prepared pinned nxnative checkout and Python environment. No cloud upload. See MAC-SETUP.md.','muted'))
-        form=QFormLayout();self.mac_engine=QLineEdit(self.store.settings.get('mac_engine',''));self.mac_python=QLineEdit(self.store.settings.get('mac_python',''));self.mac_source=QLineEdit();self.mac_keys=QLineEdit();self.mac_title=QLineEdit();self.mac_version=QLineEdit('auto')
-        self.mac_keys.setEchoMode(QLineEdit.Password)
-        for title,field in [('Prepared engine folder',self.mac_engine),('Python executable (venv)',self.mac_python),('Owned game file or folder',self.mac_source),('Own key file (if required)',self.mac_keys),('Title ID (optional)',self.mac_title),('Game version',self.mac_version)]:form.addRow(title,field)
-        l.addLayout(form)
-        row=QHBoxLayout();row.addWidget(button('Select game file',self.choose_mac_file));row.addWidget(button('Select game folder',self.choose_mac_folder));row.addWidget(button('Import finished .app',self.import_mac_app));l.addLayout(row)
-        l.addWidget(button('Build for Mac',self.start_mac,True));l.addWidget(label('Build output and private log are saved to a new local folder. Successful packaging does not establish gameplay.','muted'))
-        l.addWidget(button('Open local build folder',self.open_mac_folder));l.addStretch()
-    def choose_mac_file(self):
-        p,_=QFileDialog.getOpenFileName(self,'Choose owned game','','Game packages (*.nsp *.xci *.nsz *.xcz *.nup *.nx *.zip)')
-        if p:self.mac_source.setText(p)
-    def choose_mac_folder(self):
-        p=QFileDialog.getExistingDirectory(self,'Choose owned game folder')
-        if p:self.mac_source.setText(p)
-    def use_mac_source(self):
-        if self.selected and self.selected['kind'] in FORMATS:
-            self.mac_source.setText(self.selected['path']);self.mac_title.setText(self.selected.get('title_id',''))
-        self.show_page('Mac Games')
-    def open_mac_folder(self):
-        from PySide6.QtGui import QDesktopServices
-        from PySide6.QtCore import QUrl
-        p=self.store.root/'mac-builds';p.mkdir(parents=True,exist_ok=True);QDesktopServices.openUrl(QUrl.fromLocalFile(str(p)))
-    def start_mac(self):
-        try:
-            require_mac()
-            if self.busy:return self.error('Another action is running.')
-            engine,python,source,keys,title,version=[f.text().strip() for f in (self.mac_engine,self.mac_python,self.mac_source,self.mac_keys,self.mac_title,self.mac_version)]
-            if not all((engine,python,source)):raise ValueError('Enter the prepared engine, Python executable and owned game source.')
-            if QMessageBox.question(self,'Local Mac build','Build with your trusted local engine? Game files and keys remain local.')!=QMessageBox.Yes:return
-            self.store.settings.update(mac_engine=engine,mac_python=python);self.store.save()
-            root=self.store.root/'mac-builds';root.mkdir(parents=True,exist_ok=True)
-            folder=Path(tempfile.mkdtemp(prefix='game-',dir=root));output=folder/'Game.app'
-            self.mac_keys.clear();self.log.appendPlainText('Local Mac build log: '+str(folder/'mac-build.log'))
-            def done(app):
-                item=self.store.add(app);self.selected=item;self.refresh_library();self.show_page('Library');self.log.appendPlainText('Mac app packaged: '+str(app));self.status.setText('Mac game packaged · playtest required')
-            self.task(lambda:build_mac(engine,python,source,output,keys or None,title,version),done)
-        except Exception as e:self.error(e)
-    def make_local(self):
-        l=self.page('Local Build');l.addWidget(label('Build a game locally','heading'))
-        l.addWidget(label('No GitHub account, repository or game upload. First-time engine downloads require internet.','muted'))
-        outer=l;panel=QFrame();panel.setObjectName('panel');l=QVBoxLayout(panel);l.setContentsMargins(18,16,18,16);l.setSpacing(8);l.addWidget(label('Game configuration','section'));outer.addWidget(panel)
-        self.local_root=self.store.root/'local-engine'
-        form=QFormLayout();self.local_source=QLineEdit();self.local_source.setReadOnly(True);self.local_keys=QLineEdit();self.local_keys.setEchoMode(QLineEdit.Password);self.local_title=QLineEdit();self.local_version=QLineEdit('auto');self.local_target=QComboBox();self.local_target.addItem('iPhone / iPad (.ipa)','ios')
-        if platform.system()=='Darwin' and platform.machine()=='arm64':self.local_target.addItem('This Mac (.app)','mac-app')
-        self.local_engine=QComboBox();self.local_engine.addItem('NXFusion managed engine','fusion')
-        if platform.system()=='Darwin' and platform.machine()=='arm64':
-            self.local_engine.addItem('Newer Mac game profiles','recent-mac')
-            self.local_engine.currentIndexChanged.connect(self.local_engine_changed)
-        form.addRow('Engine',self.local_engine)
-        for name,w in [('Game file or folder',self.local_source),('Target',self.local_target),('Own key file (if needed)',self.local_keys),('Title ID (optional)',self.local_title),('Version',self.local_version)]:form.addRow(name,w)
-        l.addLayout(form);r=QHBoxLayout();r.addWidget(button('Choose game file',lambda:self.local_choose(False)));r.addWidget(button('Choose game folder',lambda:self.local_choose(True)));r.addWidget(button('Choose key file',self.local_choose_key));l.addLayout(r)
-        r=QHBoxLayout();r.addWidget(button('Set up local engine',self.local_setup));r.addWidget(button('Check tools',self.local_check));r.addWidget(button('Setup guide',self.local_guide));l.addLayout(r)
-        if platform.system()=='Windows':
-            r=QHBoxLayout();r.addWidget(button('Select Metal tools',lambda:self.local_tool('metal_dir')));r.addWidget(button('Select iPhoneOS SDK',lambda:self.local_tool('ios_sdk')));r.addWidget(button('Test Windows shaders',self.local_check));l.addLayout(r)
-            l.addWidget(label('Windows: install the official Apple Metal tools and select your authorized iPhoneOS SDK. Check tools compiles a test shader before a game build.','muted'))
-        l.addWidget(button('Build Game',self.local_start,True));r=QHBoxLayout();r.addWidget(button('Open output folder',self.local_open));r.addWidget(button('Refresh log',self.local_refresh));l.addLayout(r)
-        l=outer;l.addWidget(label('Build activity','section'));self.local_log=QPlainTextEdit();self.local_log.setReadOnly(True);self.local_log.setMinimumHeight(140);l.addWidget(self.local_log,1);self.local_logfile=None
-        from PySide6.QtCore import QTimer
-        self.local_timer=QTimer(self);self.local_timer.timeout.connect(self.local_refresh);self.local_timer.start(1500)
-    def local_engine_changed(self,*_):
-        if self.local_engine.currentData()=='recent-mac':
-            self.local_target.setCurrentIndex(self.local_target.findData('mac-app'))
-            self.status.setText('Newer Mac engine: Elden Ring / Xenoblade 3 profiles; separate checkout')
-    def local_choose(self,folder):
-        p=QFileDialog.getExistingDirectory(self,'Choose owned game folder') if folder else QFileDialog.getOpenFileName(self,'Choose owned game','','Game packages (*.nsp *.xci *.nsz *.xcz *.nup *.nx)')[0]
-        if p:self.local_source.setText(p);self.local_title.clear()
-    def local_choose_key(self):
-        p,_=QFileDialog.getOpenFileName(self,'Choose your own local key file')
-        if p:self.local_keys.setText(p)
-    def local_guide(self):
-        from PySide6.QtGui import QDesktopServices
-        from PySide6.QtCore import QUrl
-        QDesktopServices.openUrl(QUrl('https://github.com/lobenobeb-stack/NXFusion/blob/main/LOCAL-SETUP.md'))
-    def local_refresh(self):
-        if self.local_logfile and self.local_logfile.is_file():
+            self.scroll_canvas=None;getattr(self,'page_'+page.lower())()
+    def page_home(self):
+        self.header('Welcome to NXFusion','Core Studio  •  Registered-profile engine 0.78')
+        bg,panel,field,accent,fg,muted=self.palette
+        hero=tk.Canvas(self.content,height=160,bg=panel,highlightthickness=0);hero.pack(fill='x',padx=25,pady=(0,14))
+        def paint(e):
+            im=theme_art(self.data['theme'],(max(1,e.width),max(1,e.height)),accent)
+            if self.data['theme']=='Frost':im=Image.blend(im,Image.new('RGB',im.size,(15,23,42)),.65)
+            self.home_photo=ImageTk.PhotoImage(im);hero.delete('all');hero.create_image(0,0,image=self.home_photo,anchor='nw')
+            hero.create_text(22,22,anchor='nw',text='NXFUSION   /   CORE STUDIO',fill='white',font=('Segoe UI',10,'bold'))
+            hero.create_text(22,48,anchor='nw',text='Build. Test. Create.',fill='white',font=('Segoe UI',29,'bold'))
+            hero.create_text(24,112,anchor='nw',text='Independent Core  •  Native texture tools',fill='white',font=('Segoe UI',11))
+        hero.bind('<Configure>',paint)
+        strip=tk.Frame(self.content,bg=bg);strip.pack(fill='x',padx=25,pady=(0,14))
+        for i,(value,label) in enumerate(((str(len(self.data['games'])),'Library entries'),(str(len(set(self.data['favorites']) & {g['id'] for g in self.data['games']})),'Favorites'),('Local','Build workflow'))):
+            card=tk.Frame(strip,bg=panel,padx=14,pady=13);card.grid(row=0,column=i,sticky='nsew',padx=(0,8));strip.columnconfigure(i,weight=1,uniform='metric');self.label(card,value,20,bold=True,bg=panel).pack(anchor='w');self.label(card,label,10,True,bg=panel).pack(anchor='w')
+        f=tk.Frame(self.content,bg=panel,padx=16,pady=12);f.pack(fill='x',padx=25,pady=(0,12));self.label(f,'QUICK ACTIONS',10,bold=True,bg=panel).pack(anchor='w',pady=(0,8));r=tk.Frame(f,bg=panel);r.pack(fill='x');self.button(r,'Import game',self.import_game,True).pack(side='left');self.button(r,'Build studio',lambda:self.show('Build')).pack(side='left',padx=6);self.button(r,'Build history',lambda:self.show('History')).pack(side='left')
+        self.label(self.content,'Release status: CPU texture tools tested. Game builds and GPU acceleration require device verification.',10,True,wraplength=690,justify='left').pack(anchor='w',padx=25,pady=(0,12))
+    def page_history(self):
+        from fusioncore.history import recent_jobs
+        self.header('Build history','Local build reports • package checks are not gameplay checks.')
+        bg,panel,field,accent,fg,muted=self.palette
+        bar=tk.Frame(self.content,bg=bg);bar.pack(fill='x',padx=25,pady=(0,12));self.label(bar,self.vars['Output directory'].get(),10,True,wraplength=580,justify='left').pack(side='left');self.button(bar,'Refresh',lambda:self.show('History')).pack(side='right')
+        try:jobs=recent_jobs(self.vars['Output directory'].get())
+        except OSError:jobs=[]
+        if not jobs:self.label(self.content,'No local build reports found. Choose an output folder in Build and compile a game.',12,True,wraplength=680,justify='left').pack(anchor='w',padx=25,pady=12)
+        for job in jobs:
+            f=tk.Frame(self.content,bg=panel,padx=14,pady=12);f.pack(fill='x',padx=25,pady=(0,8));r=tk.Frame(f,bg=panel);r.pack(fill='x');self.label(r,job['title_id']+'  •  '+job['version'],13,bold=True,bg=panel).pack(side='left');self.button(r,'Open folder',lambda j=job:self.open_job(j['folder'])).pack(side='right');self.label(f,{'started':'Interrupted or running','failed':'Build failed','ipa_structurally_valid':'IPA structure verified — gameplay untested','app_structurally_valid':'Mac app structure verified — gameplay untested'}[job['status']],10,True,bg=panel).pack(anchor='w');
+            if job['error']:self.label(f,job['error'],10,True,bg=panel,wraplength=670,justify='left').pack(anchor='w',pady=(4,0))
+    def open_job(self,path):
+        self.last_output=path;self.open_output()
+    def header(self,title,sub):
+        row=tk.Frame(self.content,bg=self.palette[0]);row.pack(fill='x',padx=25,pady=(20,12));self.label(row,title,24,bold=True).pack(anchor='w');self.label(row,sub,10,True).pack(anchor='w',pady=(3,0));return row
+    def page_library(self):
+        self.library_view=ConsoleLibrary(self,self.content)
+    def toggle_fullscreen(self):
+        self.fullscreen=not self.fullscreen;self.attributes('-fullscreen',self.fullscreen)
+    def exit_fullscreen(self):
+        if self.fullscreen:self.fullscreen=False;self.attributes('-fullscreen',False)
+    def refresh_cards(self):
+        if self.library_view is not None and self.library_view.canvas.winfo_exists():self.library_view.refresh()
+    def toggle_favorite(self,gid):
+        f=self.data['favorites'];self.data['favorites']=[x for x in f if x!=gid] if gid in f else f+[gid];self.persist();self.refresh_cards()
+    def page_network(self):
+        self.header('Network & multiplayer','Independent Core')
+        panel=self.palette[1];box=tk.Frame(self.content,bg=panel,padx=18,pady=16);box.pack(fill='x',padx=25,pady=6)
+        self.label(box,'Multiplayer runtime not implemented',18,bold=True,bg=panel).pack(anchor='w')
+        self.label(box,'NXFusion does not require an external checkout in this workspace. LAN and internet game networking need a complete game runtime; no fake network settings are exported.',11,True,bg=panel,wraplength=700,justify='left').pack(anchor='w',pady=10)
+    def set_selected(self,g):
+        self.selected=g['id'];self.vars['Executable'].set(g['module']);self.vars['Title ID'].set(g['title_id']);self.vars['Game name'].set(g['name']);self.vars['Update version'].set('Auto')
+    def open_artifact(self,g):
+        p=Path(g.get('artifact',''))
+        if not g.get('artifact') or not p.exists():return messagebox.showinfo('Output','No existing build is linked to this game.')
+        if sys.platform=='darwin' and p.suffix.lower()=='.app':
+            import subprocess
+            subprocess.Popen(['open',str(p)])
+        else:self.open_job(str(p.parent))
+    def select(self,g,open_build=False):
+        self.set_selected(g);self.refresh_cards()
+        if open_build:self.show('Build')
+    def import_game(self):self.edit_game(None)
+    def edit_game(self,g):
+        if self.running:messagebox.showinfo('Busy','Finish the current analysis first.');return
+        old=g or {};w=tk.Toplevel(self);w.title('Edit game' if g else 'Import game');w.transient(self);w.grab_set();w.configure(bg=self.palette[0]);w.geometry('760x580');fields={k:tk.StringVar(value=old.get(k,v)) for k,v in [('name',''),('module',''),('title_id',''),('version','Auto'),('platform','Switch / Switch 2'),('cover',''),('icon',''),('backdrop',''),('artifact','')]}
+        for k,title in [('name','Game name'),('module','Game file / ExeFS main'),('title_id','Title ID (optional)'),('version','Update (Auto or vN)'),('platform','Platform'),('cover','Cover artwork'),('icon','Game icon'),('backdrop','Wide game backdrop'),('artifact','Existing .ipa / .app')]:
+            r=tk.Frame(w,bg=self.palette[0]);r.pack(fill='x',padx=18,pady=5);self.label(r,title,10,True,width=20,anchor='w').pack(side='left');tk.Entry(r,textvariable=fields[k],bg=self.palette[2],fg=self.palette[4],insertbackground=self.palette[4],relief='flat').pack(side='left',fill='x',expand=True,ipady=5)
+            if k in ('module','cover','icon','backdrop','artifact'):
+                def pick(k=k):
+                    p=filedialog.askopenfilename(parent=w,filetypes=[('Images','*.png *.jpg *.jpeg *.webp')] if k not in ('module','artifact') else [('All files','*')]);
+                    if p:fields[k].set(p)
+                    if p and k in ('module','artifact') and not fields['name'].get():fields['name'].set(inspect_art(p)['name'] if k=='artifact' else (Path(p).stem if Path(p).name!='main' else Path(p).parent.parent.name))
+                self.button(r,'Browse',pick).pack(side='left',padx=5)
+                if k in ('module','artifact'):
+                    def folder(k=k):
+                        p=filedialog.askdirectory(parent=w);
+                        if p:fields[k].set(p);fields['name'].set(fields['name'].get() or Path(p).stem)
+                    self.button(r,'Folder',folder).pack(side='left')
+        def save():
+            d={k:v.get().strip() for k,v in fields.items()}
+            if not d['name'] and (d['module'] or d['artifact']):d['name']=inspect_art(d['artifact'] or d['module'])['name']
+            if not d['name'] or not (d['module'] or d['artifact']) or (d['module'] and not Path(d['module']).exists()) or (d['artifact'] and not (Path(d['artifact']).exists() and Path(d['artifact']).suffix.lower() in ('.ipa','.app'))) or (d['title_id'] and not re.fullmatch(r'[0-9A-Fa-f]{16}',d['title_id'])) or (d['version'].lower() not in ('','auto') and not re.fullmatch(r'v\d+',d['version'])):messagebox.showerror('Check inputs','Enter a name, an existing game source or built .ipa/.app, optional 16-digit title ID and Auto or v<number> version.',parent=w);return
             try:
-                with self.local_logfile.open('rb') as f:
-                    f.seek(max(0,self.local_logfile.stat().st_size-65536));body=f.read().decode('utf-8',errors='replace')
-                if body!=self.local_log.toPlainText():self.local_log.setPlainText(body);self.local_log.moveCursor(QTextCursor.End)
-            except OSError:pass
-    def local_setup(self):
-        if self.busy:return self.error('Another action is running.')
-        if QMessageBox.question(self,'Local engine setup','Download the pinned engine and Python dependencies? On Windows, install missing LLVM, .NET and zstd using verified upstream downloads. Apple tools and SDK must be supplied separately. No game files are uploaded.')!=QMessageBox.Yes:return
+                for k in ('cover','icon','backdrop'):
+                    if d[k] and d[k]!=old.get(k):d[k]=asset_copy(d[k],self.base)
+                if not d['icon']:
+                    for src in (d['module'],d['artifact']):
+                        if src:
+                            found=inspect_art(src);d['icon']=store_icon(found['icon'],self.base)
+                            if d['icon']:break
+                d['id']=old.get('id',uuid.uuid4().hex);d['title_id']=d['title_id'].upper()
+                self.data['games']=[x for x in self.data['games'] if x['id']!=d['id']]+[d];self.persist();w.destroy();self.show('Library');self.select(d);self.write('Library entry saved: '+d['name'],'ok')
+            except Exception as e:messagebox.showerror('Import failed',str(e),parent=w)
+        def detect():
+            try:
+                for src in (fields['module'].get(),fields['artifact'].get()):
+                    if not src:continue
+                    found=inspect_art(src)
+                    if not fields['name'].get():fields['name'].set(found['name'])
+                    if found['icon']:
+                        fields['icon'].set(store_icon(found['icon'],self.base));messagebox.showinfo('Artwork','Local game icon found.',parent=w);return
+                messagebox.showinfo('Artwork','No standalone icon found. Compiled asset catalogs and encrypted packages are not decoded by the artwork browser.',parent=w)
+            except Exception as e:messagebox.showerror('Artwork',str(e),parent=w)
+        actions=tk.Frame(w,bg=self.palette[0]);actions.pack(fill='x',padx=18,pady=12);self.button(actions,'Save game',save,True).pack(side='right');self.button(actions,'Detect local icon',detect).pack(side='right',padx=6)
+        if g:
+            def remove():
+                if messagebox.askyesno('Remove entry','Remove from library? Original game files remain untouched.',parent=w):self.data['games']=[x for x in self.data['games'] if x['id']!=g['id']];self.data['favorites']=[x for x in self.data['favorites'] if x!=g['id']];self.selected=None;self.persist();w.destroy();self.show('Library')
+            self.button(actions,'Remove',remove).pack(side='left')
+    def page_build(self):
+        self.header('Build studio','Local IPA builder · Registered games and updates' if sys.platform!='darwin' else 'Apple Silicon · Registered games and updates')
+        f=tk.Frame(self.content,bg=self.palette[1],padx=16,pady=12);f.pack(fill='x',padx=25);self.label(f,'GAME INPUT',11,bold=True,bg=self.palette[1]).pack(anchor='w',pady=(0,5))
+        def field(parent,k,label):
+            r=tk.Frame(parent,bg=self.palette[1]);r.pack(fill='x',pady=3);self.label(r,label,10,True,bg=self.palette[1],width=19,anchor='w').pack(side='left');tk.Entry(r,textvariable=self.vars[k],bg=self.palette[2],fg=self.palette[4],insertbackground=self.palette[4],relief='flat').pack(side='left',fill='x',expand=True,ipady=5)
+            if k in ('Executable','Output directory'):self.button(r,'Browse',lambda k=k:self.pick(k)).pack(side='left',padx=5)
+            if k=='Executable':self.button(r,'Folder',self.pick_source_folder).pack(side='left')
+        field(f,'Executable','Game file / folder');field(f,'Output directory','Save package to' if sys.platform=='darwin' else 'Save IPA to')
+        self.label(f,'Title ID and update are detected from your game. The registered profile decides the automatic update.',10,True,bg=self.palette[1],wraplength=680,justify='left').pack(anchor='w',pady=5)
+        advanced=tk.Frame(f,bg=self.palette[1]);field(advanced,'Title ID','Title ID (optional)');field(advanced,'Update version','Update (Auto or vN)');field(advanced,'Game name','Game name (analysis)')
+        def toggle():
+            if advanced.winfo_manager():advanced.pack_forget();adv.configure(text='Advanced options +')
+            else:advanced.pack(fill='x',before=r);adv.configure(text='Advanced options −')
+        adv=self.button(f,'Advanced options +',toggle);adv.pack(anchor='w',pady=3)
+        if self.vars['Title ID'].get() or self.vars['Update version'].get().lower() not in ('','auto'):advanced.pack(fill='x');adv.configure(text='Advanced options −')
+        r=tk.Frame(f,bg=self.palette[1]);r.pack(fill='x',pady=10)
+        self.analyze=self.button(r,'Build game' if sys.platform=='darwin' else 'Build IPA',self.start_next_windows if sys.platform=='win32' else self.start_mac077,True);self.analyze.pack(side='left');self.analyze.configure(state='disabled' if self.running else 'normal')
+        self.button(r,'Inspect input',self.start_independent_audit).pack(side='left',padx=6)
+        if sys.platform=='win32':
+            from fusioncore.next_windows import CHIPS
+            self.device_target=getattr(self,'device_target',tk.StringVar(value='auto'))
+            targetrow=tk.Frame(f,bg=self.palette[1]);targetrow.pack(fill='x',pady=4)
+            self.label(targetrow,'Target device',10,True,bg=self.palette[1]).pack(side='left',padx=(0,10))
+            ttk.Combobox(targetrow,textvariable=self.device_target,values=CHIPS,state='readonly',width=18).pack(side='left')
+            self.label(f,'A14–A16: registered Switch 1 beta. A13: not enabled. Target selection is a compatibility gate, not proof of device support.',9,bg=self.palette[1],wraplength=680,justify='left').pack(anchor='w')
+            self.label(f,'Exact registered game/update required. Newer engine is a validation candidate; an IPA must still be tested on the device.',9,bg=self.palette[1],wraplength=680,justify='left').pack(anchor='w',pady=3)
+            tools=tk.Frame(f,bg=self.palette[1]);tools.pack(fill='x',pady=4)
+            self.button(tools,'Setup all tools',self.setup_next_tools,True).pack(side='left',padx=(0,6))
+            self.button(tools,'Select SDK',lambda:self.configure_next('ios_sdk')).pack(side='left')
+            self.button(tools,'Select Metal',lambda:self.configure_next('metal_dir')).pack(side='left',padx=4)
+            imports=tk.Frame(f,bg=self.palette[1]);imports.pack(fill='x',pady=4)
+            self.button(imports,'Import Metal ZIP',lambda:self.setup_next_tools(import_zip=True)).pack(side='left')
+            self.button(imports,'Apple downloads',self.open_apple_tools).pack(side='left',padx=4)
+            self.button(imports,'Game profiles',self.next_catalog).pack(side='left',padx=4)
+            self.label(f,'First run: Setup all tools installs the supported dependencies automatically. Apple Metal and SDK must come from authorized downloads.',9,bg=self.palette[1],wraplength=680,justify='left').pack(anchor='w')
+            self.label(f,'Previous installations and engine caches remain untouched.',9,bg=self.palette[1]).pack(anchor='w',pady=4)
+        if sys.platform=='darwin':
+            self.mac_target=getattr(self,'mac_target',tk.StringVar(value='mac-app'))
+            targets=tk.Frame(f,bg=self.palette[1]);targets.pack(fill='x',pady=4)
+            self.label(targets,'Output target',10,True,bg=self.palette[1]).pack(side='left')
+            ttk.Combobox(targets,textvariable=self.mac_target,values=('ios','mac-app'),state='readonly',width=18).pack(side='left',padx=8)
+            self.button(targets,'Setup Mac tools',self.setup_mac077,True).pack(side='left',padx=4)
+            self.button(targets,'Game profiles',self.mac_catalog077).pack(side='left')
+            self.label(f,'ios = iPhone IPA · mac-app = native Mac game app. Requires Apple Silicon, Xcode and Metal; registered game versions only.',9,bg=self.palette[1],wraplength=680,justify='left').pack(anchor='w',pady=4)
+        self.button(r,'Open output',self.open_output).pack(side='right')
+        tk.Label(f,textvariable=self.stage,bg=self.palette[1],fg=self.palette[4],font=('Segoe UI',10),wraplength=690,justify='left').pack(anchor='w')
+        groups=[('01  /  Independent Core', [('Prepare game modules',self.start_prepare),('Check game input',self.start_independent_audit),('AOT compiler test IPA',self.start_smoke),('Find iOS compiler',self.start_autotools),('Toolchain probe',self.start_toolprobe)]),
+                ('02  /  Advanced tools', [('NSO header survey (analysis only)',self.start_survey),('Private Mac build guide',self.cloud_guide)]),
+                ('03  /  GPU diagnostics', [('GPU test IPA',lambda:self.start_smoke(gpu=True)),('GPU report',self.start_gpu_import)])]
+        for title,actions in groups:
+            box=tk.Frame(self.content,bg=self.palette[1],padx=16,pady=12);box.pack(fill='x',padx=25,pady=6);self.label(box,title,12,bold=True,bg=self.palette[1]).pack(anchor='w',pady=(0,8));grid=tk.Frame(box,bg=self.palette[1]);grid.pack(fill='x')
+            for i,(label,action) in enumerate(actions):
+                self.button(grid,label,action).grid(row=i//2,column=i%2,sticky='ew',padx=4,pady=4);grid.columnconfigure(i%2,weight=1,uniform='tools')
+        self.label(self.content,'Independent mode prepares verified NUP or extracted ExeFS modules and compiles bounded ARM64 regions into C++. Original diagnostic IPAs only. Full Nintendo game IPA compilation is not implemented.',10,True,wraplength=690,justify='left').pack(anchor='w',padx=25,pady=12)
+    def open_apple_tools(self):
+        import webbrowser
+        from fusioncore.tool_setup import APPLE_DOWNLOADS
+        webbrowser.open(APPLE_DOWNLOADS)
+    def setup_next_tools(self,import_zip=False):
+        if self.running:return
+        from fusioncore.tool_setup import setup
+        path=None
+        if import_zip:
+            path=filedialog.askopenfilename(title='Choose official Apple Metal Developer Tools ZIP',filetypes=[('ZIP archive','*.zip')])
+            if not path:return
+        if not messagebox.askyesno('NXFusion dependency setup','Prepare the pinned engine and install missing supported dependencies? Internet access is required on first use. Apple tools are not downloaded automatically. Only select Metal archives obtained from Apple.'):return
+        def work():
+            job=setup(self.base,metal_zip=path,log=lambda line:self.events.put(('line',line)))
+            return ('Toolchain preflight passed. Game compilation and device tests are separate.',str(job))
+        self.run('NXFusion dependency setup',work)
+    def configure_next(self,key):
+        if self.running:return
+        from fusioncore.next_windows import configure
+        folder=filedialog.askdirectory(title='Choose authorized iPhoneOS SDK' if key=='ios_sdk' else 'Choose Apple Metal tools folder')
+        if not folder:return
+        try:configure(self.base,key,folder);self.write('Updated engine tool path saved.','ok')
+        except Exception as e:messagebox.showerror('Tool configuration',str(e))
+    def next_catalog(self):
+        if self.running:return
+        from fusioncore.next_windows import inventory
+        out=filedialog.askdirectory(title='Save registered profile catalog')
+        if not out:return
+        def work():
+            path,count=inventory(self.base,out,log=lambda line:self.events.put(('line',line)))
+            return (f'{count} registered profiles; gameplay not verified.',str(path.parent))
+        self.run('Preparing v0.76 game profile inventory',work)
+    def start_next_windows(self):
+        if self.running:return
+        args=self.build_inputs(auto=True)
+        if not args:return
+        from fusioncore.next_windows import build, package_input
+        chip=self.device_target.get()
+        if chip=='a13':return messagebox.showerror('A13','iPhone 11 support is not enabled; separate Metal and CPU validation is required.')
+        keys=None
+        try: is_package=package_input(args[0])
+        except (OSError,ValueError,RuntimeError) as e:return messagebox.showerror('Game source',str(e))
+        if is_package:
+            if not args[1] or args[2].lower() in ('','auto'):return messagebox.showerror('Game profile','For NSP/XCI packages, enter the actual base title ID and exact update in Advanced options.')
+            keys=filedialog.askopenfilename(title='Select authorized local key file')
+            if not keys:return
+        if not messagebox.askyesno('NXFusion 0.76 Build IPA','Build this registered game using the newer pinned backend? First use downloads the reviewed source and dependencies. Close any older NXFusion build first. The new upstream revision is not yet a merged release. Existing games and settings remain.'):return
+        game_id=self.selected if any(g['id']==self.selected and g['module']==args[0] for g in self.data['games']) else None
+        def work():
+            job=build(self.base,*args,chip=chip,keys=keys,log=lambda line:self.events.put(('line',line)))
+            ipa=Path(job)/'game.ipa'
+            if game_id and ipa.is_file():self.events.put(('artifact',(game_id,str(ipa))))
+            return ('IPA structure verified; sign and test on your device.',str(job))
+        self.run('NXFusion v0.76 registered-profile Windows compilation',work)
+    def setup_mac077(self):
+        if self.running:return
+        if not messagebox.askyesno('NXFusion Mac setup','Prepare pinned NXFusion game builder and install Homebrew dependencies? Xcode and Metal must already be installed from Apple.'):return
+        from fusioncore.mac077 import setup
+        target=self.mac_target.get()
+        def work():
+            slot=setup(self.base,log=lambda line:self.events.put(('line',line)),target=target)
+            return (f'{target} compiler, link and Metal probes passed; gameplay not verified.',str(slot))
+        self.run('NXFusion macOS setup',work)
+    def mac_catalog077(self):
+        if self.running:return
+        from fusioncore.mac077 import inventory
+        out=filedialog.askdirectory(title='Save registered game catalog')
+        if not out:return
+        def work():
+            path,count=inventory(self.base,out,log=lambda line:self.events.put(('line',line)))
+            return (f'{count} registered profiles; not verified gameplay.',str(path.parent))
+        self.run('NXFusion macOS profile catalog',work)
+    def start_mac077(self):
+        if self.running:return
+        args=self.build_inputs(auto=True)
+        if not args:return
+        from fusioncore.mac077 import build,require_mac
+        from fusioncore.next_windows import package_input
         try:
-            mode=self.local_engine.currentData();system=local_build.host()
-            self.local_logfile=local_build.engine_log(self.local_root,system,mode,'setup.log');self.local_log.setPlainText('Setting up local engine…');self.task(lambda:local_build.setup(self.local_root,mode),lambda _:self.local_refresh())
-        except Exception as e:self.error(e)
-    def local_tool(self,key):
-        if self.busy:return self.error('Another action is running.')
-        p=QFileDialog.getExistingDirectory(self,'Select installed Metal tools' if key=='metal_dir' else 'Select iPhoneOS SDK folder')
+            require_mac();is_package=package_input(args[0])
+        except Exception as e:return messagebox.showerror('NXFusion Mac build',str(e))
+        keys=None
+        if is_package:
+            if not args[1] or args[2].lower() in ('','auto'):return messagebox.showerror('Game profile','Enter actual title ID and exact update for NSP/XCI in Advanced options.')
+            keys=filedialog.askopenfilename(title='Select authorized local key file')
+            if not keys:return
+        target=self.mac_target.get()
+        game_id=self.selected if any(g['id']==self.selected and g['module']==args[0] for g in self.data['games']) else None
+        def work():
+            job=build(self.base,*args,target=target,keys=keys,log=lambda line:self.events.put(('line',line)))
+            artifact=Path(job)/('game.ipa' if target=='ios' else 'game.app')
+            if game_id and artifact.exists():self.events.put(('artifact',(game_id,str(artifact))))
+            return ('Package structure verified; device or Mac gameplay test required.',str(job))
+        self.run('NXFusion v0.78 Apple Silicon compilation',work)
+    def start_managed_upstream(self,source_sync=False):
+        if self.running:return
+        args=self.build_inputs(auto=True)
+        if not args:return
+        from fusioncore.managed_upstream import backend,build
+        try:backend()
+        except Exception as e:return messagebox.showerror('Upstream build',str(e))
+        prompt=('Experimentally merge the November Windows fork and December 9 upstream revision in a separate checkout? Downloads full Git histories; merge conflicts stop the build. ASTC source is retained in NXFusion, but the merged renderer is unverified.' if source_sync else 'Use the attributed NXNative-derived runtime for this build? The first run downloads pinned source automatically. Your own unencrypted NUP or complete dump is required. A configured iOS/Metal toolchain is still required. This is not the independent compiler, and gameplay is unverified.')
+        if not messagebox.askyesno('Optional upstream game builder',prompt):
+            return
+        game_id=self.selected if any(g['id']==self.selected and g['module']==args[0] for g in self.data['games']) else None
+        def work():
+            job=build(self.base,*args,log=lambda line:self.events.put(('line',line)),source_sync=source_sync)
+            ipa=Path(job)/'game.ipa'
+            if game_id and ipa.is_file():self.events.put(('artifact',(game_id,str(ipa))))
+            return ('Upstream IPA structure verified; sign and test on your device.',str(job))
+        self.run('Managed upstream game compilation',work)
+    def cloud_guide(self):
+        messagebox.showinfo("Private cloud build", "Read CLOUD-BUILD.md in this release. GitHub Actions can run the pinned runtime on Apple Silicon from your Windows browser. Private repository only; no automatic upload. Cloud build not yet tested; runner quotas, disk and signing still apply.")
+    def start_engine_setup(self):
+        if self.running:return
+        from fusioncore.engine import setup
+        parent=filedialog.askdirectory(title='Choose parent directory for new NXFusion-Runtime-046 folder')
+        if not parent:return
+        source=None
+        if messagebox.askyesno('Runtime base','Reuse your existing reference checkout instead of fetching from GitHub?'):
+            source=filedialog.askdirectory(title='Select existing reference checkout')
+            if not source:return
+        dest=Path(parent)/'NXFusion-Runtime-046'
+        def work():
+            setup(dest,source,log=lambda line:self.events.put(('line',line)))
+            return ('Pinned source branch created. Full iOS compilation still requires Apple Silicon.',str(dest))
+        self.run('Setting up NXFusion runtime branch',work)
+    def start_engine_catalog(self):
+        if self.running:return
+        from fusioncore.engine import catalog
+        root=filedialog.askdirectory(title='Select local NXFusion runtime source')
+        if not root:return
+        import tempfile
+        out=Path(self.vars['Output directory'].get())
+        def work():
+            data=catalog(root);out.mkdir(parents=True,exist_ok=True)
+            job=Path(tempfile.mkdtemp(prefix='engine-catalog-',dir=out));(job/'catalog.json').write_text(json.dumps(data,indent=2),encoding='utf-8')
+            self.events.put(('line',f"[Catalog] {data['profile_count']} profiles; not device-verified compatibility"))
+            return ('Engine catalog saved.',str(job))
+        self.run('Reading actual game profiles',work)
+    def start_p3r_probe(self):
+        if self.running:return
+        from fusioncore.engine import p3r_probe
+        source=filedialog.askopenfilename(title='Select extracted Persona 3 Reload v262144 main')
+        if not source:return
+        out=Path(self.vars['Output directory'].get())/('P3R-probe-'+uuid.uuid4().hex[:8])
+        def work():
+            path=p3r_probe(source,out,log=lambda line:self.events.put(('line',line)))
+            return ('Read-only reservation diagnostic saved.',str(path.parent))
+        self.run('Inspecting P3R reservation instructions',work)
+    def start_p3r_install(self):
+        if self.running:return
+        from fusioncore.p3r_patch import install,preflight
+        if not messagebox.askyesno('Experimental source patch','First check the original Persona 3 Reload executable, then modify a clean local source branch only if the candidate matches. Still untested on device. Continue?'):return
+        root=filedialog.askdirectory(title='Choose clean NXFusion runtime source branch')
+        if not root:return
+        module=filedialog.askopenfilename(title='Select extracted Persona 3 Reload v262144 main')
+        if not module:return
+        out=self.vars['Output directory'].get().strip()
+        if not out:return messagebox.showerror('Output','Choose output directory')
+        def work():
+            job,report=preflight(root,module,out,log=lambda line:self.events.put(('line',line)))
+            if report['status']!='candidate_match_only':return ('Candidate blocked; source unchanged. Review report.',str(job))
+            install(root,log=lambda line:self.events.put(('line',line)))
+            return ('Experimental source patch installed after raw-module check; game not tested.',str(job))
+        self.run('Checking and installing exact-build experiment',work)
+    def start_autotools(self):
+        if self.running:return
+        from fusioncore.autotools import select
+        roots=[]
+        while True:
+            root=filedialog.askdirectory(title='Select trusted LLVM / compiler installation folder')
+            if not root:return
+            roots.append(root)
+            if len(roots)>=4 or not messagebox.askyesno('Additional compiler','Add another trusted LLVM folder to test?'):break
+        out=self.vars['Output directory'].get().strip()
+        if not out:return messagebox.showerror('Output','Choose output directory')
+        def work():
+            job,report=select(roots,out,log=lambda line:self.events.put(('line',line)))
+            return ('Toolchain selection: '+report['status']+'; no game compiled.',str(job))
+        self.run('Testing trusted compiler candidates',work)
+    def start_toolprobe(self):
+        if self.running:return
+        from fusioncore.toolprobe import probe
+        clang=filedialog.askopenfilename(title='Choose trusted clang executable')
+        if not clang:return
+        linker=filedialog.askopenfilename(title='Choose trusted Mach-O ld64.lld executable')
+        if not linker:return
+        out=self.vars['Output directory'].get()
+        def work():
+            job,report=probe(clang,linker,out,log=lambda line:self.events.put(('line',line)))
+            return ('Toolchain: '+report['status']+'; no game compiled.',str(job))
+        self.run('Testing actual iOS toolchain',work)
+    def start_smoke(self,gpu=False):
+        if self.running:return
+        from fusioncore.iosbuild import build_smoke
+        from fusioncore.gpu_probe import build_gpu_probe
+        if not messagebox.askyesno('Native compiler test','Compile an original test app, not a commercial game. The AOT test includes branches and checked memory. Select your installed Clang, Mach-O linker and authorized iPhoneOS SDK. Continue?'):return
+        clang=filedialog.askopenfilename(title='Select clang executable')
+        if not clang:return
+        linker=filedialog.askopenfilename(title='Select ld64.lld executable')
+        if not linker:return
+        sdk=filedialog.askdirectory(title='Select authorized iPhoneOS SDK')
+        if not sdk:return
+        out=self.vars['Output directory'].get().strip()
+        if not out:return messagebox.showerror('Output','Choose output directory')
+        def work():
+            job=(build_gpu_probe if gpu else build_smoke)(clang,linker,sdk,out,log=lambda line:self.events.put(('line',line)))
+            return ('Original smoke-test IPA produced; not a game. Signing and device test required.',str(job))
+        self.run('Independent native compiler test',work)
+    def pick(self,k):
+        if k=='Output directory':p=filedialog.askdirectory(title='Select output directory')
+        else:p=filedialog.askopenfilename(title='Select unencrypted NUP or extracted executable',filetypes=[('Game packages','*.nup *.nsp *.xci *.nsz *.xcz'),('NSO executable','*.nso'),('All files','*')])
         if p:
-            try:local_build.configure_windows_tool(self.local_root,key,p);self.status.setText('Tool path saved · run Test Windows shaders')
-            except Exception as e:self.error(e)
-    def local_check(self):
-        if self.busy:return self.error('Another action is running.')
-        try:
-            mode=self.local_engine.currentData();system=local_build.host()
-            self.local_logfile=local_build.engine_log(self.local_root,system,mode,'tools.log');self.task(lambda:local_build.check_tools(self.local_root,mode),lambda _:self.local_refresh())
-        except Exception as e:self.error(e)
-    def local_open(self):
-        from PySide6.QtGui import QDesktopServices
-        from PySide6.QtCore import QUrl
-        root=self.store.root/'local-builds';root.mkdir(parents=True,exist_ok=True);QDesktopServices.openUrl(QUrl.fromLocalFile(str(root)))
-    def local_start(self):
-        if self.busy:return self.error('Another action is running.')
-        try:
-            system=local_build.host();source=self.local_source.text().strip();keys=self.local_keys.text().strip();title=self.local_title.text().strip();version=self.local_version.text().strip();target=self.local_target.currentData()
-            if not source:raise ValueError('Choose your game first.')
-            mode=self.local_engine.currentData();local_build.validate_target(system,target,mode)
-            _,engine,python=local_build.paths(self.local_root,system,mode)
-            if not python.is_file() or not (engine/'scripts/build_ipa_from_nsp.py').is_file():raise ValueError('Click Set up local engine first. See Setup guide for required tools.')
-            root=self.store.root/'local-builds';root.mkdir(parents=True,exist_ok=True);folder=Path(tempfile.mkdtemp(prefix='game-',dir=root));output=folder/('nxfusion.ipa' if target=='ios' else 'Game.app')
-            self.local_logfile=folder/'local-build.log';self.local_log.setPlainText('Starting local build…');self.local_keys.clear()
-            def done(path):
-                self.store.add(path);self.refresh_library();self.show_page('Library');self.status.setText('Local package built · device test required')
-            self.task(lambda:local_build.build(self.local_root,source,output,target,keys,title,version,mode),done)
-        except Exception as e:self.error(e)
-    def make_build(self):
-        l=self.page('Builds');l.addWidget(label('Optional private cloud builds','heading'));self.source=None
-        split=QSplitter();left=QFrame();left.setObjectName('panel');a=QVBoxLayout(left);a.setContentsMargins(18,18,18,18);r=QHBoxLayout();self.build_art=QLabel();self.build_art.setPixmap(art(None,150,84));r.addWidget(self.build_art);self.source_name=label('Select an imported game','heading');r.addWidget(self.source_name,1);a.addLayout(r);a.addWidget(button('Choose source package',self.choose_source));form=QFormLayout();self.title=QLineEdit();self.title.setPlaceholderText('16-digit base title ID');self.chip=QComboBox();self.chip.addItems(['a20','a19','a18','a17-pro','a17-plus','a16','a15','a14']);self.fmt=QComboBox();self.fmt.addItems(list(FORMATS));self.version=QLineEdit('auto');self.runner=QComboBox();self.runner.addItems(['xcode-27','xcode-27-xlarge','nxnative-mac']);self.preflight=QCheckBox('Preflight only (no IPA)');form.addRow('Title ID',self.title);form.addRow('Target chip',self.chip);form.addRow('Input format',self.fmt);form.addRow('Game version',self.version);form.addRow('Mac runner',self.runner);a.addLayout(form);a.addWidget(self.preflight);a.addWidget(label('Output: nxfusion.ipa\nPrivate GAME_ARCHIVE_URL must point to this exact source file.','muted'));a.addWidget(button('Start build',self.start_build,True));a.addStretch();split.addWidget(left)
-        right=QFrame();right.setObjectName('panel');b=QVBoxLayout(right);b.setContentsMargins(18,18,18,18);b.addWidget(label('Build activity','heading'));row=QHBoxLayout();row.addWidget(button('Refresh runs',self.refresh_runs));row.addWidget(button('Build stages',self.run_stages));row.addWidget(button('Download IPA',self.get_ipa,True));b.addLayout(row);self.runlist=QListWidget();b.addWidget(self.runlist,1);self.log=QPlainTextEdit();self.log.setReadOnly(True);self.log.setMaximumHeight(180);b.addWidget(self.log);self.progress=QProgressBar();self.progress.setRange(0,1);self.progress.setValue(0);self.progress.setTextVisible(False);b.addWidget(self.progress);split.addWidget(right);split.setSizes([420,700]);l.addWidget(split,1)
-    def choose_source(self):
-        p,_=QFileDialog.getOpenFileName(self,'Choose owned source','','Game packages (*.nsp *.xci *.nsz *.xcz *.nup *.nx *.zip)')
-        if p:self.add(p);self.use_selected()
-    def error(self,e):self.status.setText('Action failed');QMessageBox.warning(self,'NXFusion Beta',str(e))
-    def task(self,fn,callback=None):
-        if self.busy:return self.error('Another action is running.')
-        self.busy=True;self.callback=callback;self.progress.setRange(0,0);self.status.setText('Working…')
+            self.vars[k].set(p)
+            if k=='Executable':self.vars['Title ID'].set('');self.vars['Update version'].set('Auto')
+    def pick_source_folder(self):
+        p=filedialog.askdirectory(title='Select extracted ExeFS or game folder')
+        if p:self.vars['Executable'].set(p);self.vars['Title ID'].set('');self.vars['Update version'].set('Auto')
+    def build_inputs(self,auto=False):
+        source,tid,name,ver,output=(v.get().strip() for v in self.vars.values())
+        if not source or not Path(source).exists() or not output or (tid and not re.fullmatch(r'[0-9a-fA-F]{16}',tid)) or (ver.lower() not in ('','auto') and not re.fullmatch(r'v\d+',ver)):
+            messagebox.showerror('Check inputs','Select an existing game and output folder. Title ID is optional; update defaults to Auto.');return None
+        if not auto and (not tid or ver.lower() in ('','auto')):
+            messagebox.showerror('Advanced tools','This legacy tool requires an explicit title ID and update.');return None
+        return source,tid,ver,output
+    def start_survey(self):
+        if self.running:return
+        source=Path(self.vars['Executable'].get())
+        if source.is_dir() or source.suffix.lower()=='.nup':
+            self.write('Game container or folder selected; using input inspection instead of NSO header survey.','info')
+            return self.start_independent_audit()
+        if source.is_file():
+            with source.open('rb') as f:magic=f.read(4)
+            if magic!=b'NSO0':
+                messagebox.showerror('Header survey','This is not an extracted NSO0 executable. Choose an extracted ExeFS/main file, or choose a complete NUP and Build game IPA (upstream).');return
+        return super().start_survey()
+    def start_prepare(self):
+        if self.running:return
+        args=self.build_inputs(auto=True)
+        if not args:return
         def work():
-            try:self.bridge.done.emit(fn(),None)
-            except Exception as e:self.bridge.done.emit(None,str(e))
-        threading.Thread(target=work,daemon=True).start()
-    def finish(self,result,error):
-        self.busy=False;self.progress.setRange(0,1);self.progress.setValue(0)
-        if error:self.log.appendPlainText(error);self.error(error);return
-        try:
-            if self.callback:self.callback(result)
-            elif result:self.log.appendPlainText(str(result))
-            if not self.busy:self.status.setText('Ready')
-        except Exception as e:self.error(e)
-    def start_build(self):
-        repo=self.repo.text().strip();title=self.title.text().strip();chip=self.chip.currentText();fmt=self.fmt.currentText();ver=self.version.text().strip();runner=self.runner.currentText();pre=self.preflight.isChecked();source=self.source
-        try:dispatch_args(repo,title,chip,fmt,ver,runner,pre)
-        except Exception as e:return self.error(e)
-        if not pre and (not source or source['kind']!=fmt):return self.error('Choose the exact original source package first.')
-        if not pre and QMessageBox.question(self,'Private build source','Confirm your private GAME_ARCHIVE_URL points to the exact file selected here. The build will verify its SHA-256. No local file is uploaded by this launcher.')!=QMessageBox.Yes:return
-        def run():
-            private_repo(repo);sha=file_sha256(source['path']) if not pre else '';args=dispatch_args(repo,title,chip,fmt,ver,runner,pre,sha);gh(*args);return 'Build submitted to GitHub. Refresh runs to see its actual status.'
-        self.task(run)
-    def refresh_runs(self):
-        repo=self.repo.text().strip()
-        def run():
-            private_repo(repo);return json.loads(gh('run','list','--repo',repo,'--workflow','build.yml','--limit','30','--json','databaseId,status,conclusion,displayTitle,createdAt'))
-        def done(runs):
-            self.runs_repo=repo;self.runlist.clear()
-            for run in runs:
-                item=QListWidgetItem(f"#{run['databaseId']}  |  {run['status']} {run.get('conclusion','')}  |  {run['createdAt']}");item.setData(Qt.UserRole,run);self.runlist.addItem(item)
-        self.task(run,done)
-    def run_stages(self):
-        item=self.runlist.currentItem()
-        if not item:return self.error('Select a build first.')
-        repo=self.runs_repo;run=item.data(Qt.UserRole)
+            from fusioncore.independent import prepare_input
+            from fusioncore.auto_input import detect
+            source,title,version,out=args;d=detect(source,title,version,game=False)
+            job=prepare_input(d['source'],d['title'],d['version'],out,log=lambda line:self.events.put(('line',line)))
+            report=json.loads((Path(job)/'input-audit.json').read_text(encoding='utf-8'))
+            for warning in report['warnings']:self.events.put(('line',warning))
+            return ('Modules prepared for analysis only. No native game IPA created.',str(job))
+        self.run('Preparing verified NSO modules',work)
+    def start_independent_audit(self):
+        if self.running:return
+        args=self.build_inputs(auto=True)
+        if not args:return
+        from fusioncore.independent import inspect_input
+        from fusioncore.build import dump_json
+        import tempfile
         def work():
-            private_repo(repo)
-            return json.loads(gh('run','view',str(run['databaseId']),'--repo',repo,'--json','status,conclusion,jobs'))
-        def done(result):
-            lines=[f"Run #{run['databaseId']} · {result['status']} · {result.get('conclusion','')}"]
-            for job in result.get('jobs',[]):
-                lines.append(job['name'])
-                for step in job.get('steps',[]):
-                    lines.append(f"  {step['name']} — {step['status']} {step.get('conclusion','')}")
-            self.log.setPlainText('\n'.join(lines))
-        self.task(work,done)
-    def get_ipa(self):
-        item=self.runlist.currentItem()
-        if not item:return self.error('Select a completed build.')
-        repo=self.runs_repo;run=item.data(Qt.UserRole);dest=QFileDialog.getExistingDirectory(self,'Choose output folder')
-        if dest:
-            def done(p):self.store.add(p,True,json.loads((p.parent/'build-report.json').read_text()));self.refresh_library();self.log.appendPlainText('Verified IPA: '+str(p));self.status.setText('Downloaded · device test required')
-            self.task(lambda:download(repo,run['databaseId'],dest),done)
-    def make_performance(self):
-        l=self.page('Performance');l.addWidget(label('Compare runtime logs','heading'));l.addWidget(label('Match device, title, game version, scene and settings before comparing. No automatic performance claims.','muted'));self.perf=QPlainTextEdit();self.perf.setReadOnly(True);l.addWidget(button('Select two guest logs',self.compare_logs,True));l.addWidget(self.perf,1)
-    def compare_logs(self):
-        paths,_=QFileDialog.getOpenFileNames(self,'Choose baseline and candidate logs','','Logs (*.txt *.log);;All files (*)')
-        if len(paths)!=2:return
-        self.task(lambda:compare(analyze(Path(paths[0]).read_text(encoding="utf-8",errors="replace").splitlines()),analyze(Path(paths[1]).read_text(encoding="utf-8",errors="replace").splitlines())),lambda r:self.perf.setPlainText(json.dumps(r,indent=2)))
-    def make_settings(self):
-        l=self.page('Settings');l.addWidget(label('Settings','heading'));l.addWidget(button('Appearance · themes & custom backgrounds',lambda:self.show_page('Appearance'),True));l.addWidget(label('Workspace','section'));self.repo=QLineEdit(self.store.settings.get('repo',''));self.repo.setPlaceholderText('owner/private-builder');l.addWidget(label('Optional cloud builds only — private GitHub repository','muted'));l.addWidget(self.repo);l.addWidget(label('SteamGridDB API key (session only)','muted'));self.art_key=QLineEdit();self.art_key.setEchoMode(QLineEdit.Password);self.art_key.setPlaceholderText('Use your own API key');l.addWidget(self.art_key);l.addWidget(label('Full-color heroes, covers and icons. Key stays in memory; cached images stay on this computer.','muted'));l.addWidget(button('Get SteamGridDB API key',self.open_art_site));l.addWidget(button('Save settings',self.save_settings,True));l.addWidget(button('Component notices',self.show_notices));l.addWidget(button('Check GitHub CLI login',lambda:self.task(lambda:gh('auth','status') or 'GitHub CLI authenticated')));l.addWidget(button('Open optional cloud builder',lambda:self.show_page('Builds')));l.addWidget(button('Advanced prepared Mac engine',lambda:self.show_page('Mac Games')));l.addWidget(label('GitHub is optional. Local Build never needs a repository or login.','muted'));l.addStretch()
-    def make_appearance(self):
-        l=self.page('Appearance');head=QHBoxLayout();head.addWidget(label('Appearance','heading'));head.addStretch();head.addWidget(button('Back to settings',lambda:self.show_page('Settings')));l.addLayout(head)
-        l.addWidget(label('Personalize your workspace. Changes preview instantly and stay on this computer.','muted'))
-        panel=QFrame();panel.setObjectName('panel');body=QVBoxLayout(panel);body.setContentsMargins(20,18,20,18);body.setSpacing(13)
-        body.addWidget(label('Background themes','section'));self.theme_buttons={}
-        for pair in (list(THEMES)[:3],list(THEMES)[3:]):
-            row=QHBoxLayout()
-            for name in pair:
-                base,end,panel_color,field,fg,muted,accent,ink,border=THEMES[name]
-                b=button(name,lambda _,name=name:self.choose_theme(name));b.setMinimumHeight(66);b.setCheckable(True)
-                b.setStyleSheet(f'QPushButton{{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {base},stop:1 {end});color:{fg};border:1px solid {border};border-radius:12px;}} QPushButton:checked{{border:3px solid {accent};}}')
-                row.addWidget(b,1);self.theme_buttons[name]=b
-            body.addLayout(row)
-        body.addWidget(label('Custom wallpaper','section'));self.background_toggle=QCheckBox('Use my background image');self.background_toggle.toggled.connect(self.toggle_wallpaper);body.addWidget(self.background_toggle)
-        row=QHBoxLayout();row.addWidget(button('Choose Background',self.choose_background,True));row.addWidget(button('Remove Background',self.remove_background));row.addStretch();body.addLayout(row)
-        self.wallpaper_status=label('','muted');body.addWidget(self.wallpaper_status)
-        self.appearance_sliders={};self.slider_values={}
-        for key,title,maximum in [('blur','Background blur',30),('brightness','Background brightness',100),('transparency','Panel transparency',30)]:
-            row=QHBoxLayout();row.addWidget(label(title),2);slider=QSlider(Qt.Horizontal);slider.setRange(0,maximum);row.addWidget(slider,3);value=label('','muted');value.setMinimumWidth(44);row.addWidget(value);body.addLayout(row)
-            self.appearance_sliders[key]=slider;self.slider_values[key]=value
-            slider.valueChanged.connect(lambda v,key=key:self.appearance_value(key,v))
-        l.addWidget(panel);row=QHBoxLayout();row.addWidget(button('Reset Appearance',self.reset_appearance));row.addStretch();row.addWidget(button('Done',lambda:self.show_page('Library'),True));l.addLayout(row);l.addStretch();self.sync_appearance_controls()
-    def sync_appearance_controls(self):
-        for name,b in self.theme_buttons.items():b.setChecked(name==self.appearance['theme'])
-        self.background_toggle.blockSignals(True);self.background_toggle.setChecked(self.appearance['background']);self.background_toggle.blockSignals(False)
-        self.wallpaper_status.setText('Custom image saved locally' if background_path(self.store.root).is_file() else 'No custom image selected · PNG, JPEG, WebP')
-        for key,slider in self.appearance_sliders.items():
-            slider.blockSignals(True);slider.setValue(self.appearance[key]);slider.blockSignals(False);self.slider_values[key].setText(str(self.appearance[key])+('' if key=='blur' else '%'))
-    def apply_appearance(self,reload=False,save=False):
-        self.appearance=normalize(self.appearance);QApplication.instance().setStyleSheet(stylesheet(self.appearance));self.backdrop.set_appearance(self.appearance,reload)
-        if save:
-            self.store.settings['appearance']=self.appearance.copy()
-            try:self.store.save()
-            except OSError as e:self.error(e)
-    def change_appearance(self,**changes):
-        self.appearance.update(changes);self.appearance=normalize(self.appearance);self.sync_appearance_controls();self.apply_appearance(save=True)
-    def choose_theme(self,name):self.change_appearance(theme=name,background=False)
-    def appearance_value(self,key,value):
-        self.appearance[key]=value;self.slider_values[key].setText(str(value)+('' if key=='blur' else '%'));self.apply_appearance(save=True)
-    def toggle_wallpaper(self,enabled):
-        if enabled and not background_path(self.store.root).is_file():
-            self.choose_background();self.sync_appearance_controls();return
-        self.change_appearance(background=enabled)
-    def choose_background(self):
-        p,_=QFileDialog.getOpenFileName(self,'Choose your background image','','Images (*.png *.jpg *.jpeg *.webp)')
-        if not p:return
-        try:import_background(self.store.root,p)
-        except (OSError,ValueError) as e:self.error(e);return
-        self.appearance['background']=True;self.sync_appearance_controls();self.apply_appearance(reload=True,save=True)
-    def remove_background(self):
-        try:background_path(self.store.root).unlink(missing_ok=True)
-        except OSError as e:self.error(e);return
-        self.appearance['background']=False;self.sync_appearance_controls();self.apply_appearance(reload=True,save=True)
+            source,title,version,out=args
+            from fusioncore.auto_input import detect
+            d=detect(source,title,version,game=False)
+            report,_=inspect_input(d['source'],d['title'],d['version']);out=Path(out);out.mkdir(parents=True,exist_ok=True)
+            job=Path(tempfile.mkdtemp(prefix='independent-audit-',dir=out));dump_json(job/'input-audit.json',report)
+            for warning in report['warnings']:self.events.put(('line',warning))
+            return ('Independent input inspection complete; game playback unverified.',str(job))
+        self.run('Inspecting game input without external runtime',work)
+    def choose_windows_engine(self):
+        p=self.data.get('windows_engine','')
+        if isinstance(p,str) and Path(p,'win','build_ipa_windows.py').is_file():return p
+        p=filedialog.askdirectory(title='Select NXFusion Windows runtime source')
+        if p:self.data['windows_engine']=p;save_state(self.path,self.data)
+        return p
+    def start_windows_setup(self):
+        if self.running:return
+        from fusioncore.windows_build import setup
+        parent=filedialog.askdirectory(title='Choose parent for new NXFusion-Windows-047 folder')
+        if not parent:return
+        ref=None
+        if messagebox.askyesno('Local checkout','Reuse a trusted checkout of the reviewed Windows source instead of downloading?'):
+            ref=filedialog.askdirectory(title='Select trusted Windows source checkout')
+            if not ref:return
+        dest=Path(parent)/'NXFusion-Windows-047'
+        self.data['windows_engine']=str(dest);save_state(self.path,self.data)
+        def work():
+            setup(dest,ref,log=lambda line:self.events.put(('line',line)))
+            return ('Windows runtime source ready. Run Windows tool check next.',str(dest))
+        self.run('Setting up local Windows source fork',work)
+    def start_windows_doctor(self):
+        if self.running:return
+        from fusioncore.windows_build import doctor
+        root=self.choose_windows_engine()
+        if not root:return
+        def work():
+            code=doctor(root,log=lambda line:self.events.put(('line',line)))
+            if code:raise RuntimeError('Missing Windows dependencies; review console.')
+            return ('Dependency check passed; full game still untested.',root)
+        self.run('Checking Windows dependencies',work)
+    def start_windows_preflight(self):
+        if self.running:return
+        from fusioncore.windows_preflight import preflight
+        root=self.choose_windows_engine()
+        if not root:return
+        out=Path(self.vars['Output directory'].get())
+        def work():
+            job,report=preflight(root,out,log=lambda line:self.events.put(('line',line)))
+            if report['status']!='toolchain_preflight_passed':raise RuntimeError('Toolchain preflight failed. Report: '+str(job))
+            return ('Compiler, linker and Metal probes passed; device untested.',str(job))
+        self.run('Probing configured Windows compiler',work)
+    def start_renderer_validation(self):
+        if self.running:return
+        from fusioncore.renderer_validate import validate
+        root=self.choose_windows_engine()
+        if not root:return
+        decoder=filedialog.askopenfilename(title='Choose installed Arm astcenc (Cancel for CPU-only check)')
+        out=Path(self.vars['Output directory'].get())
+        def work():
+            job,report=validate(root,out,decoder=decoder or None,log=lambda line:self.events.put(('line',line)))
+            if report['status']=='failed':raise RuntimeError('Renderer validation failed. Report: '+str(job))
+            return (report['status']+'; no gameplay claim.',str(job))
+        self.run('Comparing production CPU renderer',work)
+    def start_validated_renderer(self):
+        if self.running:return
+        from fusioncore.renderer_validate import validate_and_install
+        root=self.choose_windows_engine()
+        if not root:return
+        decoder=filedialog.askopenfilename(title='Select trusted installed Arm astcenc')
+        if not decoder:return
+        if not messagebox.askyesno('Validate and install','Compile the original and updated CPU renderer, independently decode both outputs, and install only if all checks pass? This is CPU-only validation.'):
+            return
+        out=Path(self.vars['Output directory'].get())
+        def work():
+            job,report=validate_and_install(root,out,decoder=decoder,log=lambda line:self.events.put(('line',line)))
+            return (report['status']+'; device still untested.',str(job))
+        self.run('Validating renderer before installation',work)
+    def start_renderer_patch(self):
+        if self.running:return
+        from fusioncore.runtime_patch import install
+        root=self.choose_windows_engine()
+        if not root:return
+        if not messagebox.askyesno('Experimental CPU ASTC','Modify only the exact pinned renderer file? This is an experimental CPU quality change, not a GPU or gameplay fix. Existing edits will not be overwritten.'):return
+        def work():
+            result=install(root);self.events.put(('line',str(result)))
+            return ('Experimental CPU renderer patch installed; rebuild and test on device.',root)
+        self.run('Applying reviewed renderer experiment',work)
+    def start_nvn_gpu_patch(self,remove=False):
+        if self.running:return
+        from fusioncore.nvn_gpu_patch import install
+        root=self.choose_windows_engine()
+        if not root:return
+        if not messagebox.askyesno('GPU renderer source','Restore the original renderer source?' if remove else 'Install the opt-in GPU hook into the exact reviewed source? It is disabled by default, and Apple compilation and gameplay are unverified. Rebuild is required.'):
+            return
+        def work():
+            result=install(root,remove);self.events.put(('line',str(result)))
+            return (result['status']+'; rebuild required.',root)
+        self.run('Preparing GPU renderer source',work)
+    def start_gpu_import(self):
+        if self.running:return
+        from fusioncore.gpu_probe import import_device_report
+        import json
+        device=filedialog.askopenfilename(title='Select copied iPhone gpu-report.json',filetypes=[('JSON','*.json')])
+        if not device:return
+        build=filedialog.askopenfilename(title='Select original diagnostic build-report.json',filetypes=[('JSON','*.json')])
+        if not build:return
+        ipa=filedialog.askopenfilename(title='Select original unsigned FusionGPUProbe.ipa',filetypes=[('IPA','*.ipa')])
+        if not ipa:return
+        def work():
+            report=import_device_report(build,device,ipa)
+            self.events.put(('line',json.dumps(report,indent=2)))
+            return (report['status']+'; synthetic diagnostic only, not gameplay.',str(Path(build).parent))
+        self.run('Matching GPU diagnostic report',work)
+    def start_renderer_audit(self):
+        if self.running:return
+        from fusioncore.renderer_audit import audit
+        import tempfile,json
+        root=self.choose_windows_engine()
+        if not root:return
+        out=Path(self.vars['Output directory'].get()).expanduser()
+        def work():
+            data=audit(root);out.mkdir(parents=True,exist_ok=True)
+            job=Path(tempfile.mkdtemp(prefix='renderer-audit-',dir=out))
+            (job/'renderer.json').write_text(json.dumps(data,indent=2),encoding='utf-8')
+            for f in data['files']:self.events.put(('line',f"[Renderer] {f['status']}: {f['path']}"))
+            self.events.put(('line',data['note']))
+            return (data['status']+'; hardware verification required.',str(job))
+        self.run('Auditing Windows renderer source',work)
+    def start_game_audit(self):
+        if self.running:return
+        args=self.build_inputs()
+        if not args:return
+        root=self.choose_windows_engine()
+        if not root:return
+        from fusioncore.game_compat import audit
+        from fusioncore.windows_build import status
+        import tempfile
+        def work():
+            status(root);source,title,version,out=args
+            data=audit(root,source,title,version);out=Path(out);out.mkdir(parents=True,exist_ok=True)
+            job=Path(tempfile.mkdtemp(prefix='game-compat-',dir=out))
+            (job/'game-compat.json').write_text(json.dumps(data,indent=2),encoding='utf-8')
+            self.events.put(('line','[Game compatibility] '+data['status']))
+            if data['profile']:
+                self.events.put(('line','[Profile] '+str(data['profile']['recommended'] or 'No preferred version'))) 
+            for v in data['blockers']+data['warnings']:self.events.put(('line',v))
+            return ('Game input audit complete; gameplay still requires device testing.',str(job))
+        self.run('Checking game and installed profile',work)
+    def start_windows_catalog(self):
+        if self.running:return
+        from fusioncore.windows_build import profiles
+        import tempfile
+        root=self.choose_windows_engine()
+        if not root:return
+        out=Path(self.vars['Output directory'].get())
+        def work():
+            data=profiles(root);out.mkdir(parents=True,exist_ok=True)
+            job=Path(tempfile.mkdtemp(prefix='windows-catalog-',dir=out));(job/'catalog.json').write_text(json.dumps(data,indent=2),encoding='utf-8')
+            self.events.put(('line',f"[Catalog] {data['profile_count']} source profiles; not verified playable"))
+            return ('Windows profile catalog saved.',str(job))
+        self.run('Reading Windows engine profiles',work)
+    def start_fork(self):
+        if self.running:return
+        args=self.build_inputs()
+        if not args:return
+        if sys.platform=='win32':
+            from fusioncore.windows_build import build,profile_state
+            engine=self.choose_windows_engine()
+            if not engine:return
+            try:state=profile_state(engine,args[1],args[2])
+            except Exception as e:return messagebox.showerror('Windows runtime',str(e))
+            experimental=state!='exact_version_listed'
+            if experimental and not messagebox.askyesno('Experimental profile','This game version is not explicitly listed. Try an unverified build? It may fail or not boot.'):return
+        elif sys.platform=='darwin' and platform.machine()=='arm64':
+            if not messagebox.askyesno('Local source fork','Run a trusted local NXNative-derived source checkout?'):return
+            engine=filedialog.askdirectory(title='Select trusted Mac source fork')
+            if not engine:return
+        else:return messagebox.showinfo('Native compilation','This UI supports Windows or Apple Silicon Mac source builds.')
+        keys=None
+        if messagebox.askyesno('Game input','Does your authorized input require a local key file?'):
+            keys=filedialog.askopenfilename(title='Select local key file')
+            if not keys:return
+        game_id=self.selected if any(g['id']==self.selected and g['module']==args[0] and g['title_id'].upper()==args[1].upper() and g['version']==args[2] for g in self.data['games']) else None
+        def work():
+            emit=lambda line:self.events.put(('line',line))
+            job=build(engine,*args,keys=keys,experimental=experimental,log=emit) if sys.platform=='win32' else fork_build(engine,*args,keys=keys,log=emit)
+            if game_id and (Path(job)/'game.ipa').is_file():self.events.put(('artifact',(game_id,str(Path(job)/'game.ipa'))))
+            return ('IPA structure verified; signing and hardware testing required.',str(job))
+        self.run('Running local source-fork compiler',work)
+    def page_diagnostics(self):
+        self.header('Diagnostics','Tool presence checks and real guest log analysis.');f=tk.Frame(self.content,bg=self.palette[1],padx=16,pady=12);f.pack(fill='x',padx=25);self.check_labels={}
+        for label in ('Python 3.10+','Capstone','LZ4','C++ compiler','Apple Metal SDK','NXFusion runtime'):
+            r=tk.Frame(f,bg=self.palette[1]);r.pack(fill='x',pady=4);self.label(r,label,10,bg=self.palette[1]).pack(side='left');t=self.label(r,'Not checked',10,True,bg=self.palette[1]);t.pack(side='right');self.check_labels[label]=t
+        self.button(f,'Check tools',self.check_tools).pack(side='left',pady=12);self.button(f,'Analyze guest log',self.pick_log).pack(side='left',padx=8);self.check_tools()
+    def page_appearance(self):
+        outer=self.content; canvas=tk.Canvas(outer,bg=self.palette[0],highlightthickness=0);canvas.pack(side='left',fill='both',expand=True)
+        bar=ttk.Scrollbar(outer,orient='vertical',command=canvas.yview);bar.pack(side='right',fill='y');canvas.configure(yscrollcommand=bar.set)
+        body=tk.Frame(canvas,bg=self.palette[0]);item=canvas.create_window((0,0),window=body,anchor='nw')
+        body.bind('<Configure>',lambda e:canvas.configure(scrollregion=canvas.bbox('all')))
+        canvas.bind('<Configure>',lambda e:canvas.itemconfigure(item,width=e.width))
+        self.content=body
+        try:self._appearance_body()
+        finally:self.content=outer
+    def _appearance_body(self):
+        self.header('Appearance','Make NXFusion look the way you want.');bg,panel,field,accent,fg,muted=self.palette
+        f=tk.Frame(self.content,bg=panel,padx=16,pady=12);f.pack(fill='x',padx=25);self.label(f,'COLOR THEMES',11,bold=True,bg=panel).pack(anchor='w');r=tk.Frame(f,bg=panel);r.pack(fill='x',pady=10)
+        for i,(n,c) in enumerate(THEMES.items()):
+            photo=ImageTk.PhotoImage(theme_art(n,(132,34)));self.photos.append(photo)
+            tk.Button(r,text=n,image=photo,compound='top',bg=c[1],fg=c[4],activebackground=c[3],activeforeground=contrast(c[3]),relief='flat',highlightbackground=c[3],highlightthickness=2,pady=3,command=lambda n=n:self.theme(n)).grid(row=i//4,column=i%4,sticky='ew',padx=4,pady=3);r.columnconfigure(i%4,weight=1)
+        self.button(f,'Custom accent color',self.accent,True).pack(side='left');self.button(f,'Reset accent',lambda:self.set_pref('accent','')).pack(side='left',padx=6)
+        f=tk.Frame(self.content,bg=panel,padx=16,pady=12);f.pack(fill='x',padx=25,pady=10);self.label(f,'BACKGROUND',11,bold=True,bg=panel).pack(anchor='w');self.label(f,Path(self.data['wallpaper']).name if self.data['wallpaper'] else 'Built-in '+self.data['theme']+' artwork',10,True,bg=panel).pack(anchor='w',pady=5)
+        r=tk.Frame(f,bg=panel);r.pack(fill='x');self.button(r,'Choose wallpaper',self.wallpaper).pack(side='left');self.button(r,'Remove wallpaper',lambda:self.set_pref('wallpaper','')).pack(side='left',padx=6)
+        for k,title,hi in [('dim','Background dimming',80),('blur','Background blur',30)]:
+            r=tk.Frame(f,bg=panel);r.pack(fill='x',pady=2);self.label(r,title,10,True,bg=panel,width=20,anchor='w').pack(side='left');v=tk.IntVar(value=self.data[k]);s=tk.Scale(r,from_=0,to=hi,orient='horizontal',variable=v,bg=panel,fg=fg,troughcolor=field,highlightthickness=0,length=240);s.pack(side='left');s.bind('<ButtonRelease-1>',lambda e,k=k,v=v:self.set_slider(k,v.get()))
+        self.button(self.content,'Reset appearance',self.reset_appearance).pack(anchor='w',padx=25)
+    def set_slider(self,k,v):self.data[k]=v;self.persist()
+    def page_diagnostics(self):
+        from fusioncore.diagnostics077 import snapshot
+        self.header('Diagnostics','Installed NXFusion builder · real Windows toolchain checks')
+        f=tk.Frame(self.content,bg=self.palette[1],padx=16,pady=12);f.pack(fill='x',padx=25);self.check_labels={}
+        rows,note=snapshot(self.base)
+        for label in rows:
+            r=tk.Frame(f,bg=self.palette[1]);r.pack(fill='x',pady=4);self.label(r,label,10,bg=self.palette[1]).pack(side='left');t=self.label(r,'',10,True,bg=self.palette[1]);t.pack(side='right');self.check_labels[label]=t
+        self.diagnostics_note=self.label(f,note,10,True,bg=self.palette[1],wraplength=680,justify='left');self.diagnostics_note.pack(anchor='w',pady=(12,4))
+        buttons=tk.Frame(f,bg=self.palette[1]);buttons.pack(fill='x')
+        self.diagnostics_button=self.button(buttons,'Check tools',self.check_tools,True);self.diagnostics_button.pack(side='left',pady=10)
+        self.button(buttons,'Refresh report',self.refresh_diagnostics).pack(side='left',padx=8)
+        self.button(buttons,'Analyze guest log',self.pick_log).pack(side='left')
+        self.refresh_diagnostics()
+    def refresh_diagnostics(self):
+        from fusioncore.diagnostics077 import snapshot
+        if self.page!='Diagnostics':return
+        rows,note=snapshot(self.base)
+        colors={'good':'#9ae6b4' if self.data['theme']!='Frost' else '#176437','warn':'#ffbc91' if self.data['theme']!='Frost' else '#994513','neutral':self.palette[5]}
+        for label,(value,kind) in rows.items():
+            self.check_labels[label].configure(text=value,fg=colors[kind])
+        self.diagnostics_note.configure(text=note+(' A build or job is active; live checks are disabled.' if self.running else ''))
+        self.diagnostics_button.configure(state='disabled' if self.running else 'normal')
+    def check_tools(self):
+        if self.running:return
+        from fusioncore.diagnostics077 import run_check
+        self.run('NXFusion real toolchain diagnostics',lambda:run_check(self.base,log=lambda line:self.events.put(('line',line))))
+        self.refresh_diagnostics()
+    def page_appearance(self):
+        outer=self.content; canvas=tk.Canvas(outer,bg=self.palette[0],highlightthickness=0);canvas.pack(side='left',fill='both',expand=True)
+        bar=ttk.Scrollbar(outer,orient='vertical',command=canvas.yview);bar.pack(side='right',fill='y');canvas.configure(yscrollcommand=bar.set)
+        body=tk.Frame(canvas,bg=self.palette[0]);item=canvas.create_window((0,0),window=body,anchor='nw')
+        body.bind('<Configure>',lambda e:canvas.configure(scrollregion=canvas.bbox('all')))
+        canvas.bind('<Configure>',lambda e:canvas.itemconfigure(item,width=e.width))
+        self.content=body
+        try:self._appearance_body()
+        finally:self.content=outer
+    def _appearance_body(self):
+        self.header('Appearance','Make NXFusion look the way you want.');bg,panel,field,accent,fg,muted=self.palette
+        f=tk.Frame(self.content,bg=panel,padx=16,pady=12);f.pack(fill='x',padx=25);self.label(f,'COLOR THEMES',11,bold=True,bg=panel).pack(anchor='w');r=tk.Frame(f,bg=panel);r.pack(fill='x',pady=10)
+        for i,(n,c) in enumerate(THEMES.items()):
+            photo=ImageTk.PhotoImage(theme_art(n,(132,34)));self.photos.append(photo)
+            tk.Button(r,text=n,image=photo,compound='top',bg=c[1],fg=c[4],activebackground=c[3],activeforeground=contrast(c[3]),relief='flat',highlightbackground=c[3],highlightthickness=2,pady=3,command=lambda n=n:self.theme(n)).grid(row=i//4,column=i%4,sticky='ew',padx=4,pady=3);r.columnconfigure(i%4,weight=1)
+        self.button(f,'Custom accent color',self.accent,True).pack(side='left');self.button(f,'Reset accent',lambda:self.set_pref('accent','')).pack(side='left',padx=6)
+        f=tk.Frame(self.content,bg=panel,padx=16,pady=12);f.pack(fill='x',padx=25,pady=10);self.label(f,'BACKGROUND',11,bold=True,bg=panel).pack(anchor='w');self.label(f,Path(self.data['wallpaper']).name if self.data['wallpaper'] else 'Built-in '+self.data['theme']+' artwork',10,True,bg=panel).pack(anchor='w',pady=5)
+        r=tk.Frame(f,bg=panel);r.pack(fill='x');self.button(r,'Choose wallpaper',self.wallpaper).pack(side='left');self.button(r,'Remove wallpaper',lambda:self.set_pref('wallpaper','')).pack(side='left',padx=6)
+        for k,title,hi in [('dim','Background dimming',80),('blur','Background blur',30)]:
+            r=tk.Frame(f,bg=panel);r.pack(fill='x',pady=2);self.label(r,title,10,True,bg=panel,width=20,anchor='w').pack(side='left');v=tk.IntVar(value=self.data[k]);s=tk.Scale(r,from_=0,to=hi,orient='horizontal',variable=v,bg=panel,fg=fg,troughcolor=field,highlightthickness=0,length=240);s.pack(side='left');s.bind('<ButtonRelease-1>',lambda e,k=k,v=v:self.set_slider(k,v.get()))
+        self.button(self.content,'Reset appearance',self.reset_appearance).pack(anchor='w',padx=25)
+    def set_slider(self,k,v):self.data[k]=v;self.persist()
+    def theme(self,n):self.data['theme']=n;self.data['accent']='';self.persist();self.apply_theme();self.show('Appearance')
+    def set_pref(self,k,v):self.data[k]=v;self.persist();self.apply_theme();self.show('Appearance')
+    def accent(self):
+        _,c=colorchooser.askcolor(self.palette[3],parent=self)
+        if c:self.set_pref('accent',c)
+    def wallpaper(self):
+        p=filedialog.askopenfilename(filetypes=[('Images','*.jpg *.jpeg *.png *.webp')]);
+        if p:
+            try:self.set_pref('wallpaper',asset_copy(p,self.base))
+            except Exception as e:messagebox.showerror('Wallpaper error',str(e))
     def reset_appearance(self):
-        self.appearance=DEFAULT.copy();self.sync_appearance_controls();self.apply_appearance(reload=True,save=True)
-    def open_art_site(self):
-        from PySide6.QtGui import QDesktopServices
-        from PySide6.QtCore import QUrl
-        QDesktopServices.openUrl(QUrl('https://www.steamgriddb.com/profile/preferences'))
-    def show_notices(self):
-        path=Path(__file__).resolve().parent / "THIRD-PARTY-NOTICES.md"
-        QMessageBox.information(self,"NXFusion · Component notices",path.read_text(encoding="utf-8"))
-    def save_settings(self):self.store.settings['repo']=self.repo.text().strip();self.store.save();self.status.setText('Settings saved')
-
-if __name__=='__main__':
-    app=QApplication(sys.argv);app.setStyle('Fusion');app.setStyleSheet(STYLE)
-    if '--smoke' in sys.argv:
-        from PySide6.QtCore import QTimer
-        with tempfile.TemporaryDirectory() as tmp:
-            window=Studio(Library(tmp));window.show()
-            for page in window.pages:window.show_page(page);app.processEvents()
-            QTimer.singleShot(100,app.quit);sys.exit(app.exec())
-    window=Studio();window.show();sys.exit(app.exec())
+        for k in ('theme','accent','wallpaper','dim','blur'):self.data[k]=DEFAULT[k]
+        self.persist();self.apply_theme();self.show('Appearance')
+    def run(self,label,fn):
+        if self.running:return
+        self.running=True;self.status.set('Working');self.stage.set(label)
+        if hasattr(self,'analyze') and self.analyze.winfo_exists():self.analyze.configure(state='disabled')
+        self.progress.start(15);self.write(label,'info')
+        def work():
+            try:self.events.put(('done',fn()))
+            except Exception as e:self.events.put(('error',str(e)))
+        threading.Thread(target=work,daemon=True).start()
+    def poll(self):
+        for _ in range(100):
+            try:k,v=self.events.get_nowait()
+            except queue.Empty:break
+            if k=='line':
+                self.write(v)
+                if re.match(r'^(?:\[\d{2}:\d{2}:\d{2}\]\s*)?(?:[✓✗]\s*)?\[\d+/\d+\]',v) or v.startswith(('[Phase]','[Integrity]')):self.stage.set(v[:300])
+                continue
+            if k=='artifact':
+                gid,artifact=v
+                for g in self.data['games']:
+                    if g['id']==gid:
+                        g['artifact']=artifact
+                        try:
+                            if not g.get('icon'):
+                                exported=Path(artifact).parent/'library-icon.jpg'
+                                g['icon']=asset_copy(exported,self.base) if exported.is_file() else store_icon(inspect_art(artifact)['icon'],self.base)
+                            self.persist();self.refresh_cards()
+                        except Exception as e:self.write('Artwork metadata: '+str(e),'error')
+                        break
+                continue
+            self.running=False;self.progress.stop()
+            if hasattr(self,'analyze') and self.analyze.winfo_exists():self.analyze.configure(state='normal')
+            if k=='done':
+                msg,out=v;self.last_output=out or self.last_output;self.write(msg,'ok');self.status.set('Job complete');self.stage.set('Job complete — review output')
+            else:self.write(v,'error');self.status.set('Job failed');self.stage.set('Build stopped — '+v[:180])
+        self.after(100,self.poll)
+if __name__=='__main__':Studio().mainloop()

@@ -1,0 +1,81 @@
+name: NXFusion private registered game build
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: 'Apple hosted runner or your trusted preconfigured runner'
+        type: choice
+        options: [xcode-27, xcode-27-xlarge, mac-self-hosted, windows-self-hosted]
+        default: xcode-27
+      target:
+        description: 'Build an iPhone IPA or Mac game app (Mac runner only)'
+        type: choice
+        options: [ios, mac-app]
+        default: ios
+      title_id:
+        description: 'Actual 16-digit title ID; blank = detect NUP'
+        type: string
+        default: ''
+      version:
+        description: 'Exact registered update or auto'
+        type: string
+        default: auto
+permissions:
+  contents: read
+concurrency:
+  group: nxfusion-private-build-${{ github.repository }}
+  cancel-in-progress: false
+jobs:
+  build:
+    # Do not run on public repos or unreviewed branches, especially self-hosted machines.
+    if: github.event.repository.private == true && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ${{ inputs.runner == 'windows-self-hosted' && fromJSON('["self-hosted","Windows","X64","nxfusion"]') || inputs.runner == 'mac-self-hosted' && fromJSON('["self-hosted","macOS","ARM64","nxfusion"]') || inputs.runner }}
+    timeout-minutes: 360
+    env:
+      TITLE_ID: ${{ inputs.title_id }}
+      GAME_VERSION: ${{ inputs.version }}
+      GAME_TARGET: ${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install NXFusion Python dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Select Apple Xcode and prepare toolchain
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          if [ -d /Applications/Xcode_27.2.app ]; then
+            export DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version
+          if ! xcrun --sdk macosx metal --version || { [ "$GAME_TARGET" = ios ] && ! xcrun --sdk iphoneos metal --version; }; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          JOB_ROOT="$RUNNER_TEMP/nxfusion-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir -p "$JOB_ROOT"
+          python -m fusioncore.mac077 --base "$JOB_ROOT/engine-state" setup --target "$GAME_TARGET"
+      - name: Stage authorized NUP privately (hash required)
+        env:
+          GAME_NUP_URL: ${{ secrets.GAME_NUP_URL }}
+          GAME_NUP_SHA256: ${{ secrets.GAME_NUP_SHA256 }}
+        run: python -m ci.private_build stage
+      - name: Compile registered game on selected runner
+        run: python -m ci.private_build build
+      - name: Save only validated personal-use package privately
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: NXFusion-private-game-package
+          path: ${{ runner.temp }}/nxfusion-${{ github.run_id }}-${{ github.run_attempt }}/deliverable/*
+          if-no-files-found: error
+          retention-days: 1
+      - name: Remove staged input and per-run work
+        if: always()
+        run: python -m ci.private_build cleanup

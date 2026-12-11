@@ -1,0 +1,48 @@
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include "metal_upload.hpp"
+#import "runtime_metal.h"
+#include <iostream>
+#include <simd/simd.h>
+static void require(bool b,const char* msg){if(!b)throw std::runtime_error(msg);}
+static unsigned sample_error(id<MTLDevice> dev,id<MTLCommandQueue> q,id<MTLComputePipelineState> pipe,id<MTLTexture> tex,const fusion::AdaptiveTexture& rgba){
+    auto plan=fusion::upload_plan(rgba,rgba.bytes.size());unsigned worst=0;
+    for(uint32_t level=0;level<plan.size();level++){
+        const auto& m=plan[level];id<MTLBuffer> buffer=[dev newBufferWithLength:m.bytes options:MTLResourceStorageModeShared];require(buffer!=nil,"sample buffer failed");
+        id<MTLCommandBuffer> cmd=[q commandBuffer];require(cmd!=nil,"command buffer failed");id<MTLComputeCommandEncoder> enc=[cmd computeCommandEncoder];require(enc!=nil,"compute encoder failed");
+        simd_uint2 dims={m.width,m.height};[enc setComputePipelineState:pipe];[enc setTexture:tex atIndex:0];[enc setBuffer:buffer offset:0 atIndex:0];[enc setBytes:&dims length:sizeof(dims) atIndex:1];[enc setBytes:&level length:sizeof(level) atIndex:2];
+        [enc dispatchThreads:MTLSizeMake(m.width,m.height,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];[enc endEncoding];[cmd commit];[cmd waitUntilCompleted];require(cmd.status==MTLCommandBufferStatusCompleted,"GPU sampling failed");
+        auto data=static_cast<const uint8_t*>(buffer.contents);for(size_t i=0;i<m.bytes;i++)worst=std::max(worst,unsigned(std::abs(int(data[i])-int(rgba.bytes[m.offset+i]))));
+    }return worst;
+}
+int main(int argc,char** argv){@autoreleasepool{try{
+    id<MTLDevice> dev=MTLCreateSystemDefaultDevice();require(dev!=nil,"no Metal GPU");require([dev supportsFamily:MTLGPUFamilyApple3],"Apple GPU required for this test");id<MTLCommandQueue> q=[dev newCommandQueue];require(q!=nil,"no queue");
+    NSString* source=@"#include <metal_stdlib>\nusing namespace metal;\nkernel void sample_mip(texture2d<float,access::sample> t [[texture(0)]],device uchar4* out [[buffer(0)]],constant uint2& dims [[buffer(1)]],constant uint& mip [[buffer(2)]],uint2 p [[thread_position_in_grid]]) { if(any(p>=dims))return; constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::nearest,mip_filter::nearest); float4 v=t.sample(s,(float2(p)+0.5)/float2(dims),level(float(mip)));out[p.y*dims.x+p.x]=uchar4(round(clamp(v,0.0f,1.0f)*255.0f)); }";
+    NSError* error=nil;id<MTLLibrary> lib=[dev newLibraryWithSource:source options:nil error:&error];if(!lib){std::cerr<<error.localizedDescription.UTF8String<<'\n';throw std::runtime_error("sample shader compile failed");}
+    id<MTLFunction> fn=[lib newFunctionWithName:@"sample_mip"];require(fn!=nil,"sample shader missing");id<MTLComputePipelineState> pipe=[dev newComputePipelineStateWithFunction:fn error:&error];require(pipe!=nil,"sample pipeline failed");require(pipe.maxTotalThreadsPerThreadgroup>=64,"threadgroup too small");
+    require(argc==2,"pass trusted astc_fast.metal source path");
+    NSString* fusedSource=[NSString stringWithContentsOfFile:[NSString stringWithUTF8String:argv[1]] encoding:NSUTF8StringEncoding error:&error];require(fusedSource!=nil,"fused source missing");
+    id<MTLLibrary> fusedLib=[dev newLibraryWithSource:fusedSource options:nil error:&error];require(fusedLib!=nil,"fused library compilation failed");
+    id<MTLFunction> fusedFn=[fusedLib newFunctionWithName:@"fusion_bc_astc_fast"];require(fusedFn!=nil,"fused function missing");
+    id<MTLComputePipelineState> fused=[dev newComputePipelineStateWithFunction:fusedFn error:&error];require(fused!=nil,"fused pipeline missing");
+    for(auto fmt:{fusion::BC::bc1,fusion::BC::bc2,fusion::BC::bc3}){
+        auto plan=fusion::plan_mips(5,7,fmt,3,1024);std::vector<uint8_t> src(plan.source_bytes,0);size_t step=fusion::block_bytes(fmt);
+        for(size_t i=0;i<src.size();i+=step){size_t off=i+(fmt==fusion::BC::bc1?0:8);src[off]=255;src[off+1]=255;for(size_t j=4;j<8;j++)src[off+j]=0xe4;if(fmt==fusion::BC::bc2)std::fill_n(src.data()+i,8,255);if(fmt==fusion::BC::bc3){src[i]=255;src[i+1]=255;}}
+        auto rgba=fusion::exact_rgba_texture(src,5,7,fmt,3,1024);auto rt=fusion::upload_linear_texture(dev,rgba,1024);require(sample_error(dev,q,pipe,rt,rgba)<=1,"RGBA upload sampling mismatch");
+        std::vector<fx_input_level> input;for(const auto& m:plan.levels){auto l=fusion::layout(m.width,m.height,fmt);input.push_back({m.width,m.height,m.source_offset,l.bw*fusion::block_bytes(fmt)});}
+        enum fx_format code=fmt==fusion::BC::bc1?FX_BC1:fmt==fusion::BC::bc2?FX_BC2:FX_BC3;NSError* bridgeError=nil;
+        auto bridge=fx_metal_texture(dev,src.data(),src.size(),code,input.data(),input.size(),1024,1024,NO,NO,2,&bridgeError);
+        require(bridge!=nil,"runtime bridge failed");require(sample_error(dev,q,pipe,bridge,rgba)<=2,"runtime bridge sample mismatch");
+        // Padded source pitches and gaps. A complete chain must sample correctly.
+        std::vector<uint8_t> padded;std::vector<fx_input_level> paddedLevels;
+        for(const auto& m:plan.levels){auto l=fusion::layout(m.width,m.height,fmt);size_t row=l.bw*step,offset=padded.size()+5,pitch=row+7;padded.resize(offset+pitch*l.bh,0xcd);
+            for(size_t y=0;y<l.bh;y++)std::copy_n(src.data()+m.source_offset+y*row,row,padded.data()+offset+y*pitch);
+            paddedLevels.push_back({m.width,m.height,offset,pitch});}
+        unsigned route=0;auto gpu=fx_metal_texture_gpu(dev,q,fused,padded.data(),padded.size(),code,paddedLevels.data(),paddedLevels.size(),1024,1024,NO,2,YES,&route,&bridgeError);
+        require(gpu!=nil,"GPU bridge or fallback failed");require(route==(dev.supportsBCTextureCompression?1u:2u),"expected capability-selected route not taken");require(sample_error(dev,q,pipe,gpu,rgba)<=2,"GPU bridge sampling mismatch");
+        auto fallback=fx_metal_texture_gpu(dev,q,fused,padded.data(),padded.size(),code,paddedLevels.data(),paddedLevels.size(),1024,0,NO,2,YES,&route,&bridgeError);
+        require(fallback!=nil&&route==1,"scratch budget fallback failed");require(sample_error(dev,q,pipe,fallback,rgba)<=2,"budget fallback sampling mismatch");
+        auto astc=fusion::adaptive_texture(src,5,7,fmt,3,1024,2);require(astc.storage==fusion::TextureStorage::astc4x4,"fixture did not encode ASTC");auto at=fusion::upload_linear_texture(dev,astc,1024,true);unsigned errorValue=sample_error(dev,q,pipe,at,rgba);std::cout<<"ASTC mip-chain actual GPU sample max error: "<<errorValue<<'\n';require(errorValue<=2,"ASTC sampling exceeded threshold");
+    }
+    std::cout<<"Metal upload and mip sampling passed (synthetic textures only)\n";return 0;
+}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 2;}}}

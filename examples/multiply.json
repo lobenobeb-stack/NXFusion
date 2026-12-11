@@ -1,0 +1,16 @@
+{
+  "ops": [
+    {
+      "id": "v1",
+      "op": "const",
+      "value": 2
+    },
+    {
+      "id": "v2",
+      "op": "mul",
+      "a": "input",
+      "b": "v1"
+    }
+  ],
+  "result": "v2"
+}
