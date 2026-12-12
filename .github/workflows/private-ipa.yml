@@ -43,8 +43,10 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install NXFusion Python dependencies
+        id: evidence_dependencies
         run: python -m pip install -r requirements.txt
       - name: Select Apple Xcode and prepare toolchain
+        id: evidence_setup
         if: runner.os == 'macOS'
         shell: bash
         run: |
@@ -62,12 +64,17 @@ jobs:
           mkdir -p "$JOB_ROOT"
           python -m fusioncore.mac077 --base "$JOB_ROOT/engine-state" setup --target "$GAME_TARGET"
       - name: Stage authorized NUP privately (hash required)
+        id: evidence_stage
         env:
           GAME_NUP_URL: ${{ secrets.GAME_NUP_URL }}
           GAME_NUP_SHA256: ${{ secrets.GAME_NUP_SHA256 }}
         run: python -m ci.private_build stage
       - name: Compile registered game on selected runner
+        id: evidence_build
         run: python -m ci.private_build build
+      - name: Record package integrity
+        if: success() && runner.os == 'macOS'
+        run: python -m ci.apple_build_evidence094 package
       - name: Save only validated personal-use package privately
         uses: actions/upload-artifact@v4
         if: success()
@@ -75,6 +82,22 @@ jobs:
           name: NXFusion-private-game-package
           path: ${{ runner.temp }}/nxfusion-${{ github.run_id }}-${{ github.run_attempt }}/deliverable/*
           if-no-files-found: error
+          retention-days: 1
+      - name: Capture private failure evidence
+        if: failure() && runner.os == 'macOS'
+        env:
+          OUTCOME_DEPENDENCIES: ${{ steps.evidence_dependencies.outcome }}
+          OUTCOME_SETUP: ${{ steps.evidence_setup.outcome }}
+          OUTCOME_STAGE: ${{ steps.evidence_stage.outcome }}
+          OUTCOME_BUILD: ${{ steps.evidence_build.outcome }}
+        run: python -m ci.apple_build_evidence094 failure
+      - name: Upload private failure evidence
+        if: failure() && runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: NXFusion-private-failure-evidence
+          path: ${{ runner.temp }}/nxfusion-${{ github.run_id }}-${{ github.run_attempt }}/failure-evidence.json
+          if-no-files-found: warn
           retention-days: 1
       - name: Remove staged input and per-run work
         if: always()
