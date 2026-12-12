@@ -1,0 +1,91 @@
+"""Create a branded, isolated iBuilder source checkout. No game inputs."""
+import argparse, hashlib, json, plistlib, re, subprocess
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PINS = json.loads((HERE/'pins.json').read_text())
+REPO = 'https://github.com/Absenti/iBuilder.git'
+BASE = PINS['ibuilder']
+OLD = 'dev.ibuilder.app'
+NEW = PINS['mobile_bundle_id']
+EXACT = {
+    'ios-app/project.yml':'7b44cff4b5929b1991a55a89d7f58d8096173a75',
+    'ios-app/HyperCore/Support/Info.plist':'9f551bbffc2402ad14ded34b12f4c35918539f7a',
+    'scripts/verify-ipa.sh':'19d00ac0ce0b481b17429fbe8016a29faf445e88',
+    'ios-app/HyperCore/Settings/SettingsHome.swift':'7ab657ab0a4063b97eb9808f0ca0e9881e06987c',
+}
+
+def git(root,*args):
+    return subprocess.check_output(['git','-C',str(root),*args])
+
+def blob(data):
+    return hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
+
+def once(s,old,new):
+    if s.count(old)!=1: raise ValueError('Unexpected source anchor: '+old)
+    return s.replace(old,new,1)
+
+def config_values(text):
+    return dict(line.split('=',1) for line in text.splitlines() if line and not line.startswith('#') and '=' in line)
+
+def check_pins(root):
+    chain=[s.strip() for s in (root/'scripts/rust-shader-chain.txt').read_text().splitlines() if s.strip() and not s.startswith('#')]
+    if chain!=[PINS['mobile_chain']]: raise ValueError('Rust shader chain mismatch')
+    v=config_values((root/'sidestore/engine-inputs.env').read_text())
+    if v.get('ENGINE_INPUTS_SHA256')!=PINS['engine_archive_sha256']:raise ValueError('Engine archive pin mismatch')
+
+def modifications(root,tracked,verify=True):
+    check_pins(root)
+    if verify:
+        for path,sha in EXACT.items():
+            if blob((root/path).read_bytes())!=sha:raise ValueError('Unexpected upstream bytes: '+path)
+    updates={}
+    # Keep internal module names and upstream links/notices. Change the app-specific
+    # identifier consistently (background task identifiers, URL name, verifier).
+    for name in tracked:
+        p=root/name
+        if not name.startswith(('ios-app/','scripts/','crates/','app/','contracts/')) or not p.is_file() or p.is_symlink():continue
+        if p.suffix.lower() not in ('.swift','.plist','.yml','.yaml','.sh','.rs','.c','.h','.cpp','.m','.mm','.py','.entitlements','.json','.strings','.toml'):continue
+        b=p.read_bytes()
+        if OLD.encode() in b:
+            try:s=b.decode('utf-8')
+            except UnicodeError:raise ValueError('Unexpected nontext identifier in '+name) from None
+            updates[name]=s.replace(OLD,NEW).encode()
+    def get(name):return updates.get(name,(root/name).read_bytes()).decode()
+    name='ios-app/project.yml'
+    s=once(get(name),'MARKETING_VERSION: "0.2.2"','MARKETING_VERSION: "'+PINS['mobile_version']+'"')
+    updates[name]=s.encode()
+    name='ios-app/HyperCore/Support/Info.plist'
+    d=plistlib.loads(get(name).encode());d['CFBundleDisplayName']='NXFusion Mobile';d['CFBundleName']='NXFusion Mobile';d['IBNXReportEmail']=''
+    updates[name]=plistlib.dumps(d,sort_keys=False)
+    name='scripts/verify-ipa.sh'
+    updates[name]=once(get(name),'EXPECT_NAME="iBuilderNX"','EXPECT_NAME="NXFusion Mobile"').encode()
+    name='ios-app/HyperCore/Settings/SettingsHome.swift'
+    anchor='            SectionLabel(title: "Diagnostics")'
+    updates[name]=once(get(name),anchor,'            NXFusionCompatibilityCard()\n'+anchor).encode()
+    new='ios-app/HyperCore/Settings/NXFusionCompatibilityCard.swift'
+    if (root/new).exists():raise ValueError('Compatibility source already exists')
+    updates[new]=(HERE/'NXFusionCompatibilityCard.swift').read_bytes()
+    return updates
+
+def prepare(dest):
+    dest=Path(dest).resolve()
+    if dest.exists():raise ValueError('Choose a new directory; existing workspaces are not overwritten')
+    dest.mkdir(parents=True)
+    subprocess.run(['git','-C',str(dest),'init'],check=True)
+    git(dest,'config','core.autocrlf','false')
+    git(dest,'remote','add','origin',REPO)
+    subprocess.run(['git','-C',str(dest),'fetch','--depth=1','--no-tags','origin',BASE],check=True)
+    git(dest,'checkout','--detach','FETCH_HEAD')
+    if git(dest,'rev-parse','HEAD').decode().strip()!=BASE:raise ValueError('Wrong source revision')
+    if git(dest,'status','--porcelain'):raise ValueError('Checkout is not clean')
+    tracked=git(dest,'ls-files','-z').decode().strip('\0').split('\0')
+    updates=modifications(dest,tracked)
+    for name,data in updates.items(): (dest/name).write_bytes(data)
+    print(f'Prepared {len(updates)} files in isolated mobile checkout: {dest}')
+    print('Underlying engine and third-party attribution retained. No game IPA has been built.')
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('dest');a=p.parse_args()
+    try:prepare(a.dest)
+    except (OSError,ValueError,subprocess.CalledProcessError) as e:p.exit(1,f'Preparation stopped: {e}\n')

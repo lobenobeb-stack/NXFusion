@@ -1,0 +1,81 @@
+name: NXFusion Mobile - device IPA candidate
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nxfusion-mobile-${{ github.repository }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 180
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUST_TOOLCHAIN: '1.100.0'
+      CARGO_INCREMENTAL: '0'
+      IBUILDER_ENGINE_NEXT: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate overlay and prepare pinned mobile source
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s mobile/tests -v
+          python3 mobile/prepare.py "$RUNNER_TEMP/nxfusion-mobile"
+      - name: Check Apple Silicon and Xcode 27
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          if [ -d /Applications/Xcode_27.2.app ]; then
+            echo 'DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer' >> "$GITHUB_ENV"
+            export DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer
+          fi
+          xcodebuild -version
+          xcodebuild -version | grep -E '^Xcode 27([.]|$)'
+          xcrun --sdk iphoneos --show-sdk-version
+          brew install xcodegen ldid
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target aarch64-apple-ios --no-self-update
+          rustup default "$RUST_TOOLCHAIN"
+      - name: Fetch verified mobile compiler and host dependencies
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/nxfusion-mobile"
+          scripts/fetch-deps.sh device --app-only
+          scripts/fetch-engine-inputs.sh
+          echo "IBUILDER_ENGINE_NEXT_DM=$PWD/target/engine-inputs/engine" >> "$GITHUB_ENV"
+      - name: Record engine and Persona 3 compatibility evidence
+        run: |
+          python3 mobile/audit_engine.py "$IBUILDER_ENGINE_NEXT_DM" --chain 1c374d88f11f --out "$RUNNER_TEMP/engine-audit.json"
+      - name: Build real mobile application
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/nxfusion-mobile"
+          scripts/package-ipa.sh device
+          src="$(find dist -maxdepth 1 -type f -name 'iBuilderNX-[0-9]*.ipa' | sort | tail -1)"
+          test -n "$src"
+          scripts/verify-ipa.sh "$src" device
+          mkdir -p "$RUNNER_TEMP/nxfusion-check"
+          unzip -q "$src" -d "$RUNNER_TEMP/nxfusion-check"
+          scripts/check-no-spawn.sh "$RUNNER_TEMP/nxfusion-check"/Payload/*.app
+          mkdir -p "$RUNNER_TEMP/nxfusion-release"
+          cp "$src" "$RUNNER_TEMP/nxfusion-release/NXFusion-Mobile-0.3.0.ipa"
+          cp LICENSE "$RUNNER_TEMP/nxfusion-release/iBuilder-LICENSE.txt"
+          cp NOTICE.md "$RUNNER_TEMP/nxfusion-release/iBuilder-NOTICE.md"
+          cp "$RUNNER_TEMP/engine-audit.json" "$RUNNER_TEMP/nxfusion-release/"
+          cd "$RUNNER_TEMP/nxfusion-release"
+          shasum -a 256 NXFusion-Mobile-0.3.0.ipa > NXFusion-Mobile-0.3.0.ipa.sha256
+      - name: Save app-only IPA to a new draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="mobile-0.3.0-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          cd "$RUNNER_TEMP/nxfusion-release"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title "NXFusion Mobile 0.3.0 candidate" --notes 'App-only build based on pinned iBuilder 0.2.2. No game or keys. Device gameplay unverified; review before publishing.' ./*
+          echo "Draft release: $tag" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,13 @@
+{
+  "nxfusion_base": "cf08623d6b64f7cf46879f58a43b9ea62dbe6372",
+  "ibuilder": "acb2e6e5737026c09f892f3b49e7573c482dbb88",
+  "mobile_nx2apple": "3eaf86bcc8d63cde906347724abfc11e9414153a",
+  "mobile_nxnative": "12809b7d0fa15027d4243ce8fa81b5f035e37096",
+  "mobile_chain": "1c374d88f11f",
+  "engine_archive_sha256": "f0e0b8a9f8971d7111013c432fc732e6901aa46d213a4345ed4e27cb3443fbb8",
+  "reviewed_latest_nxnative": "fdbc3d0d49537524a6e18fb760927bca8e132545",
+  "reviewed_latest_nx2apple": "1e09b00a8f1f3e5d682e341be52c19348c4b8f2b",
+  "reviewed_latest_chain": "297be8ad2fb8",
+  "mobile_bundle_id": "org.nxfusion.mobile",
+  "mobile_version": "0.3.0"
+}

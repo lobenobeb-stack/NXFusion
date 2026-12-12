@@ -1,0 +1,50 @@
+import importlib.util, json, plistlib, tempfile, unittest
+from pathlib import Path
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import prepare, audit_engine
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.root=Path(self.tmp.name)
+    def write(self,name,s):
+        p=self.root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(s if isinstance(s,bytes) else s.encode());return p
+    def fixture(self):
+        self.write('scripts/rust-shader-chain.txt','1c374d88f11f\n')
+        self.write('sidestore/engine-inputs.env','ENGINE_INPUTS_SHA256='+prepare.PINS['engine_archive_sha256']+'\n')
+        self.write('ios-app/project.yml','PRODUCT_BUNDLE_IDENTIFIER: dev.ibuilder.app\nMARKETING_VERSION: "0.2.2"\n')
+        self.write('ios-app/HyperCore/Support/Info.plist',plistlib.dumps({'CFBundleDisplayName':'iBuilderNX','IBNXReportEmail':'example@example.invalid','BGTaskSchedulerPermittedIdentifiers':['dev.ibuilder.app.build.*']}))
+        self.write('scripts/verify-ipa.sh','EXPECT_ID="dev.ibuilder.app"\nEXPECT_NAME="iBuilderNX"\n')
+        self.write('ios-app/HyperCore/Settings/SettingsHome.swift','            SectionLabel(title: "Diagnostics")\n')
+        self.write('ios-app/HyperCore/Engine/BackgroundTaskIDs.swift','let prefix = "dev.ibuilder.app"\n')
+        return [p.relative_to(self.root).as_posix() for p in self.root.rglob('*') if p.is_file()]
+    def test_branding_and_ids(self):
+        changes=prepare.modifications(self.root,self.fixture(),verify=False)
+        d=plistlib.loads(changes['ios-app/HyperCore/Support/Info.plist']);self.assertEqual(d['CFBundleDisplayName'],'NXFusion Mobile');self.assertEqual(d['IBNXReportEmail'],'');self.assertEqual(d['BGTaskSchedulerPermittedIdentifiers'],['org.nxfusion.mobile.build.*'])
+        self.assertIn(b'org.nxfusion.mobile',changes['ios-app/HyperCore/Engine/BackgroundTaskIDs.swift'])
+        self.assertIn(b'NXFusionCompatibilityCard()',changes['ios-app/HyperCore/Settings/SettingsHome.swift'])
+        self.assertIn(b'0.3.0',changes['ios-app/project.yml'])
+    def test_refuse_changed_chain(self):
+        f=self.fixture();self.write('scripts/rust-shader-chain.txt','297be8ad2fb8\n')
+        with self.assertRaises(ValueError):prepare.modifications(self.root,f,verify=False)
+    def test_refuse_changed_archive(self):
+        f=self.fixture();self.write('sidestore/engine-inputs.env','ENGINE_INPUTS_SHA256=bad\n')
+        with self.assertRaises(ValueError):prepare.modifications(self.root,f,verify=False)
+    def test_exact_source_guard(self):
+        f=self.fixture()
+        with self.assertRaises(ValueError):prepare.modifications(self.root,f)
+    def test_refuse_duplicate_anchor(self):
+        f=self.fixture();self.write('ios-app/HyperCore/Settings/SettingsHome.swift','            SectionLabel(title: "Diagnostics")\n'*2)
+        with self.assertRaises(ValueError):prepare.modifications(self.root,f,verify=False)
+    def test_refuse_existing_workspace(self):
+        with self.assertRaises(ValueError):prepare.prepare(self.root)
+    def test_no_profile_not_verified(self):
+        r=audit_engine.audit(self.root,'1c374d88f11f');self.assertFalse(r['persona3_reload']['profile_present']);self.assertFalse(r['gameplay_verified'])
+    def test_registered_profile_not_playability(self):
+        self.write('dm/games/040091C0232EE000/game.tsv','build\tv262144\tv262144\tmain=d6c415c3d1ff71490b10784f46ec5c2a\n')
+        self.write('dm/gfx/nvn/nvn_mtl.m','supportsBCTextureCompression DM_NO_BC_ASTC')
+        r=audit_engine.audit(self.root,'1c374d88f11f');self.assertTrue(r['persona3_reload']['registered_v262144_main']);self.assertFalse(r['persona3_reload']['iphone_boot_verified']);self.assertTrue(r['texture_source']['astc_marker']);self.assertFalse(r['texture_source']['hardware_verified'])
+    def test_audit_wrong_chain(self):
+        with self.assertRaises(ValueError):audit_engine.audit(self.root,'297be8ad2fb8')
+
+if __name__=='__main__':unittest.main()
