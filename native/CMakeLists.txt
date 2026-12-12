@@ -168,3 +168,7 @@ add_test(NAME texture_route_policy COMMAND fusion_metal_route_test)
 # NXFusion 0.93 reusable scratch allocation test.
 add_executable(fusion_metal_scratch093_test test_metal_scratch093.cpp)
 add_test(NAME metal_scratch093 COMMAND fusion_metal_scratch093_test)
+
+# NXFusion 0.98 route recovery regression test (runs on non-GPU CI too).
+add_executable(fusion_texture_fallback098_test test_texture_fallback098.cpp)
+add_test(NAME texture_fallback098 COMMAND fusion_texture_fallback098_test)

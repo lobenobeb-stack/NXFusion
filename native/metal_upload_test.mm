@@ -41,6 +41,13 @@ int main(int argc,char** argv){@autoreleasepool{try{
             paddedLevels.push_back({m.width,m.height,offset,pitch});}
         unsigned route=0;auto gpu=fx_metal_texture_gpu(dev,q,fused,padded.data(),padded.size(),code,paddedLevels.data(),paddedLevels.size(),1024,1024,NO,2,YES,&route,&bridgeError);
         require(gpu!=nil,"GPU bridge or fallback failed");require(route==(dev.supportsBCTextureCompression?1u:2u),"expected capability-selected route not taken");require(sample_error(dev,q,pipe,gpu,rgba)<=2,"GPU bridge sampling mismatch");
+        if(dev.supportsBCTextureCompression){
+            MTLPixelFormat expected=code==FX_BC1?MTLPixelFormatBC1_RGBA:code==FX_BC2?MTLPixelFormatBC2_RGBA:MTLPixelFormatBC3_RGBA;
+            require(gpu.pixelFormat==expected,"native BC format mismatch");
+        }else require(gpu.pixelFormat==MTLPixelFormatASTC_4x4_LDR,"automatic ASTC format mismatch");
+        auto noPipeline=fx_metal_texture_gpu_policy(dev,q,nil,padded.data(),padded.size(),code,paddedLevels.data(),paddedLevels.size(),1024,1024,NO,2,YES,NO,&route,&bridgeError);
+        require(noPipeline!=nil&&route==1&&noPipeline.pixelFormat==MTLPixelFormatRGBA8Unorm&&bridgeError==nil,"missing pipeline CPU fallback failed");
+        require(sample_error(dev,q,pipe,noPipeline,rgba)<=1,"missing pipeline sampling mismatch");
         auto fallback=fx_metal_texture_gpu(dev,q,fused,padded.data(),padded.size(),code,paddedLevels.data(),paddedLevels.size(),1024,0,NO,2,YES,&route,&bridgeError);
         require(fallback!=nil&&route==1,"scratch budget fallback failed");require(sample_error(dev,q,pipe,fallback,rgba)<=2,"budget fallback sampling mismatch");
         // Force the older-device route even on a Mac with hardware BC support.
