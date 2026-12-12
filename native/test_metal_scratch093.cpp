@@ -19,6 +19,5 @@ int main(){
     require(p.checked_total(90,40)==90);reject([&]{p.checked_total(89,40);});
     MetalScratch093 empty;reject([&]{empty.checked_total(100,100);});reject([&]{empty.include(0,1,1);});
     MetalScratch093 big;auto max=std::numeric_limits<std::size_t>::max();big.include(max,1,1);reject([&]{big.checked_total(max,max);});
-    std::cout<<n<<" reusable scratch plan scenarios plus boundary checks passed
-";
+    std::cout<<n<<" reusable scratch plan scenarios plus boundary checks passed"<<'\n';
 }
