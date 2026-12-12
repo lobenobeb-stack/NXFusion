@@ -1,0 +1,51 @@
+name: NXFusion production texture A-B validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'native/fusion_gob_row.h'
+      - 'native/test_gob_row.c'
+      - 'fusioncore/production_graphics.py'
+      - 'ci/production_graphics_check.py'
+      - 'ci/test_production_graphics.py'
+      - '.github/workflows/production-graphics.yml'
+permissions:
+  contents: read
+jobs:
+  apple:
+    runs-on: xcode-27
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate row algorithm on Apple Silicon
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          mkdir -p dist/production-graphics
+          python -m unittest ci.test_production_graphics -v
+          xcrun --sdk macosx clang -O2 -std=c11 -Wall -Wextra -Werror native/test_gob_row.c -o "$RUNNER_TEMP/gob-test"
+          "$RUNNER_TEMP/gob-test" | tee dist/production-graphics/apple-row-benchmark.txt
+      - name: Test exact original and modified game-renderer source
+        run: |
+          set -euo pipefail
+          pin=e8d2567d3dd701c332b00a2ec93dfd542aecb2df
+          root="$RUNNER_TEMP/fusion-upstream"
+          git init "$root"
+          git -C "$root" config core.autocrlf false
+          git -C "$root" fetch --depth=1 --no-tags https://github.com/seedds/nxnative.git "$pin"
+          git -C "$root" checkout --detach "$pin"
+          python -m ci.production_graphics_check --engine "$root" --out dist/production-graphics
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: production-texture-comparison
+          path: dist/production-graphics/
+          if-no-files-found: warn

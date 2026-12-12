@@ -11,6 +11,7 @@ from .next_windows import (UPSTREAM, REPO as ADAPTER_REPO, PIN as WINDOWS_PIN, p
 from .windows_build import input_fingerprint, run_stream, env_for
 from . import mac_reliability as reliability
 from . import p3r_mac079 as p3r
+from . import production_graphics as production
 
 PIN = 'e8d2567d3dd701c332b00a2ec93dfd542aecb2df'
 REPO = 'https://github.com/seedds/nxnative.git'
@@ -238,7 +239,9 @@ def build(base,source,title,version,out,target='ios',keys=None,log=print):
                 stage='input'
                 emit('[Phase] Hashing game input');manifest=input_fingerprint(source,progress=progress);report['input_manifest']=manifest
                 # Do not share keyed inputs; cache otherwise scoped to source bytes, engine, target and tools.
-                identity=hashlib.sha256(json.dumps([PIN,title,version,target,manifest,tool],sort_keys=True).encode()).hexdigest()
+                production_variant=production.variant()
+                report['production_graphics']=dict(production_variant,gameplay_verified=False)
+                identity=hashlib.sha256(json.dumps([PIN,title,version,target,manifest,tool,production_variant],sort_keys=True).encode()).hexdigest()
                 stage='storage'
                 report['storage']={'output':reliability.storage_check(job,manifest['bytes'],emit),'work':reliability.storage_check(slot,manifest['bytes'],emit)}
                 stage='cache'
@@ -252,10 +255,11 @@ def build(base,source,title,version,out,target='ios',keys=None,log=print):
                 if keys:cmd+=['-k',Path(keys).resolve()]
                 stage='compile'
                 emit('[Phase] Running native Apple Silicon game compiler')
-                with p3r.engine(root,job,p3r_active,report,emit) as compile_root:
-                    cmd[2]=compile_root/'scripts/build_ipa_from_nsp.py'
-                    cmd,build_env=p3r.configure(cmd,env,p3r_active)
-                    command(cmd,compile_root,build_env,emit)
+                with p3r.engine(root,job,p3r_active,report,emit) as prepared_root:
+                    with production.engine(prepared_root,job,production_variant,report,emit) as compile_root:
+                        cmd[2]=compile_root/'scripts/build_ipa_from_nsp.py'
+                        cmd,build_env=p3r.configure(cmd,env,p3r_active)
+                        command(cmd,compile_root,build_env,emit)
                 stage='validation'
                 if input_fingerprint(source,progress=progress)!=manifest:raise BuildError('Input changed during compilation.')
                 report['extracted_module_checks']=verify_built_modules(root,cache,title,version,p,False)

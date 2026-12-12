@@ -12,6 +12,11 @@ on:
         type: choice
         options: [ios, mac-app]
         default: ios
+      texture_engine:
+        description: 'Apple texture renderer: baseline or NXFusion candidate (A/B testing)'
+        type: choice
+        options: [baseline, fusion]
+        default: baseline
       title_id:
         description: 'Actual 16-digit title ID; blank = detect NUP'
         type: string
@@ -35,6 +40,7 @@ jobs:
       TITLE_ID: ${{ inputs.title_id }}
       GAME_VERSION: ${{ inputs.version }}
       GAME_TARGET: ${{ inputs.target }}
+      NXFUSION_TEXTURE_ENGINE: ${{ inputs.texture_engine }}
     steps:
       - uses: actions/checkout@v4
         with:
