@@ -36,8 +36,17 @@ class EvidenceTests(unittest.TestCase):
         for n in ('game.ipa','game.app.zip'):(self.root/n).write_bytes(b'x')
         with self.assertRaises(RuntimeError):package_evidence(self.root)
     def test_job_root(self):
-        e={'RUNNER_TEMP':str(self.root),'GITHUB_RUN_ID':'12','GITHUB_RUN_ATTEMPT':'2'};self.assertEqual(job_root(e),self.root/'nxfusion-12-2')
+        e={'RUNNER_TEMP':str(self.root),'GITHUB_RUN_ID':'12','GITHUB_RUN_ATTEMPT':'2'};self.assertEqual(job_root(e),self.root.resolve()/'nxfusion-12-2')
         with self.assertRaises(ValueError):job_root({**e,'GITHUB_RUN_ID':'../x'})
+    def test_symlinked_runner_base(self):
+        actual=self.root/'actual';actual.mkdir()
+        alias=self.root/'alias'
+        try:alias.symlink_to(actual,target_is_directory=True)
+        except (OSError,NotImplementedError):self.skipTest('Directory symlinks unavailable')
+        e={'RUNNER_TEMP':str(alias),'GITHUB_RUN_ID':'12','GITHUB_RUN_ATTEMPT':'2'}
+        self.assertEqual(job_root(e),actual.resolve()/'nxfusion-12-2')
+        (actual/'nxfusion-12-2').symlink_to(actual,target_is_directory=True)
+        with self.assertRaises(ValueError):job_root(e)
     def test_exclusive_write(self):
         p=self.root/'report.json';write_report(p,{'ok':True})
         with self.assertRaises(FileExistsError):write_report(p,{'ok':False})

@@ -28,16 +28,28 @@ class OverlayTest(unittest.TestCase):
             p3r=root/'dm/tools/patch_nso.py';p3r.parent.mkdir();p3r.write_text('original')
             g.git(root,'add','.');g.git(root,'-c','user.name=Test','-c','user.email=test@example.invalid','commit','-m','fixture')
             pin=g.git(root,'rev-parse','HEAD');report={}
-            with g.engine(root,job,g.variant({'NXFUSION_TEXTURE_ENGINE':'baseline'}),report,pin=pin) as eng:self.assertEqual(eng,root)
+            with g.engine(root,job,g.variant({'NXFUSION_TEXTURE_ENGINE':'baseline'}),report,pin=pin) as eng:self.assertEqual(eng,root.resolve())
             for p3r_active in (False,True):
                 if p3r_active:
                     p3r.write_text('patched');(p3r.parent/'fusion_p3r_gate.py').write_text('gate');report['p3r_compatibility']={'fixture':True}
                 with g.engine(root,job,g.variant({'NXFUSION_TEXTURE_ENGINE':'fusion'}),report,pin=pin,expected=g.blob_id(RAW)) as eng:
-                    self.assertNotEqual(eng,root);self.assertTrue((eng/g.HEADER).is_file())
+                    self.assertNotEqual(eng,root.resolve());self.assertTrue((eng/g.HEADER).is_file())
                     self.assertIn(b'fusion_gob_row(bl, lin',(eng/g.SOURCE).read_bytes())
                     self.assertEqual((eng/'dm/tools/patch_nso.py').read_text(),'patched' if p3r_active else 'original')
                     if p3r_active:self.assertEqual((eng/'dm/tools/fusion_p3r_gate.py').read_text(),'gate')
                 self.assertFalse(eng.exists());self.assertEqual(source.read_bytes(),RAW);self.assertFalse((root/g.HEADER).exists())
+    def test_baseline_symlinked_parent(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d);actual=p/'actual';actual.mkdir();alias=p/'alias'
+            try:alias.symlink_to(actual,target_is_directory=True)
+            except (OSError,NotImplementedError):self.skipTest('Directory symlinks unavailable')
+            root=actual/'engine';root.mkdir();job=actual/'job';job.mkdir()
+            g.git(root,'init','-q');g.git(root,'-c','user.name=Test','-c','user.email=test@example.invalid','commit','--allow-empty','-m','fixture')
+            pin=g.git(root,'rev-parse','HEAD');report={}
+            with g.engine(alias/'engine',alias/'job',g.variant({}),report,pin=pin) as eng:
+                self.assertEqual(eng,root.resolve())
+                self.assertEqual(report['production_graphics']['mode'],'baseline')
+            self.assertTrue(root.is_dir())
     def test_existing_header_rejected(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d);s=p/g.SOURCE;s.parent.mkdir(parents=True);s.write_bytes(RAW);(p/g.HEADER).write_text('keep')
