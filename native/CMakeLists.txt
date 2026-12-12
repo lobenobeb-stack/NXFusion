@@ -172,3 +172,7 @@ add_test(NAME metal_scratch093 COMMAND fusion_metal_scratch093_test)
 # NXFusion 0.98 route recovery regression test (runs on non-GPU CI too).
 add_executable(fusion_texture_fallback098_test test_texture_fallback098.cpp)
 add_test(NAME texture_fallback098 COMMAND fusion_texture_fallback098_test)
+
+# Bounded decoded CPU texture staging.
+add_executable(fusion_legacy_strip_test test_legacy_strip.cpp)
+add_test(NAME legacy_strip_plan COMMAND fusion_legacy_strip_test)

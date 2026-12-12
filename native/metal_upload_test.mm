@@ -74,5 +74,29 @@ int main(int argc,char** argv){@autoreleasepool{try{
         require([NSFileManager.defaultManager removeItemAtURL:cacheDir error:nullptr],"cache fixture cleanup failed");
         auto astc=fusion::adaptive_texture(src,5,7,fmt,3,1024,2);require(astc.storage==fusion::TextureStorage::astc4x4,"fixture did not encode ASTC");auto at=fusion::upload_linear_texture(dev,astc,1024,true);unsigned errorValue=sample_error(dev,q,pipe,at,rgba);std::cout<<"ASTC mip-chain actual GPU sample max error: "<<errorValue<<'\n';require(errorValue<=2,"ASTC sampling exceeded threshold");
     }
+    // Multi-strip, odd-sized and padded BC1-5 mip chains: sample the exact fallback
+    // on a real GPU, including compact R8 and RG8 and the last clipped strip.
+    for(auto fmt:{fusion::BC::bc1,fusion::BC::bc2,fusion::BC::bc3,fusion::BC::bc4,fusion::BC::bc5}){
+        constexpr uint32_t w=67,h=69,n=4;constexpr size_t budget=1024*1024;
+        auto plan=fusion::plan_mips(w,h,fmt,n,budget);
+        std::vector<uint8_t> tight(plan.source_bytes);for(size_t k=0;k<tight.size();k++)tight[k]=uint8_t((k*73+19)&255);
+        std::vector<uint8_t> padded;std::vector<fx_input_level> input;std::vector<fusion::TextureLevel> referenceLevels;
+        for(const auto& m:plan.levels){
+            auto l=fusion::layout(m.width,m.height,fmt);size_t row=l.bw*fusion::block_bytes(fmt),off=padded.size()+5,pitch=row+7;
+            padded.resize(off+pitch*l.bh,0xcd);
+            for(size_t j=0;j<l.bh;j++)std::copy_n(tight.data()+m.source_offset+j*row,row,padded.data()+off+j*pitch);
+            input.push_back({m.width,m.height,off,pitch});referenceLevels.push_back({m.width,m.height,m.decoded_offset,m.decoded_size});
+        }
+        fusion::AdaptiveTexture rgba={fusion::TextureStorage::rgba8,std::move(referenceLevels),fusion::decode_mips(tight,w,h,fmt,n,budget),0};
+        fx_format code=fmt==fusion::BC::bc1?FX_BC1:fmt==fusion::BC::bc2?FX_BC2:fmt==fusion::BC::bc3?FX_BC3:fmt==fusion::BC::bc4?FX_BC4:FX_BC5;
+        MTLPixelFormat expected=code==FX_BC4?MTLPixelFormatR8Unorm:code==FX_BC5?MTLPixelFormatRG8Unorm:MTLPixelFormatRGBA8Unorm;
+        unsigned route=0;NSError* stripError=nil;
+        auto tex=fx_metal_texture_gpu_policy(dev,q,nil,padded.data(),padded.size(),code,input.data(),input.size(),budget,0,NO,0,NO,NO,&route,&stripError);
+        require(tex!=nil&&route==1&&tex.pixelFormat==expected&&stripError==nil,"strip fallback format or upload failed");
+        require(sample_error(dev,q,pipe,tex,rgba)<=1,"multi-strip CPU fallback sample mismatch");
+        auto rejected=fx_metal_texture_gpu_policy(dev,q,nil,padded.data(),padded.size(),code,input.data(),input.size(),1,0,NO,0,NO,NO,&route,&stripError);
+        require(rejected==nil&&route==0&&stripError!=nil,"strip total budget not enforced");
+    }
+    std::cout<<"Multi-strip BC1-5 GPU sampling passed\n";
     std::cout<<"Metal upload and mip sampling passed (synthetic textures only)\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 2;}}}
