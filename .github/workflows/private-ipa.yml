@@ -80,7 +80,7 @@ jobs:
         run: python -m ci.private_build build
       - name: Record package integrity
         if: success() && runner.os == 'macOS'
-        run: python -m ci.apple_build_evidence094 package
+        run: python -m ci.game_ab_evidence record
       - name: Save only validated personal-use package privately
         uses: actions/upload-artifact@v4
         if: success()
