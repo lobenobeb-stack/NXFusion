@@ -6,6 +6,7 @@ import struct
 from pathlib import Path
 from .a64 import TranslationError
 from .aot_wide import emit_wide
+from .aot_image import image_runtime, emit_pc_relative
 
 RUNTIME = (Path(__file__).resolve().parents[1] / "native/guest_kernel.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + (Path(__file__).resolve().parents[1] / "native/guest_memory.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + (Path(__file__).resolve().parents[1] / "native/guest_vm.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + (Path(__file__).resolve().parents[1] / 'native/a64_wide.hpp').read_text(encoding='utf-8').replace('#pragma once\n', '') + r'''
 #include <stdint.h>
@@ -203,16 +204,18 @@ def decode_masks(n, imms, immr, bits, *, logical):
     top=(1<<(d+1))-1
     return (sum(element<<i for i in range(0,bits,size)),sum(top<<i for i in range(0,bits,size)))
 
-def translate_region(code, *, kernel=False, paged_memory=False):
+def translate_region(code, *, kernel=False, paged_memory=False, _image=None):
     if not code or len(code)%4 or len(code)>16384:
         raise TranslationError('Expected 1–4096 aligned A64 instructions')
+    base=0 if _image is None else _image.base
+    if _image is not None and (not paged_memory or code!=_image.text):raise TranslationError("Invalid image translation context")
     rows=[]
     def branch(pc,delta):
         t=pc+delta*4
-        if not 0<=t<len(code):raise TranslationError(f'Branch at 0x{pc:x} leaves closed code region')
+        if not base<=t<base+len(code):raise TranslationError(f'Branch at 0x{pc:x} leaves closed code region')
         return t
     for i,(w,) in enumerate(struct.iter_unpack('<I',code)):
-        pc=i*4;nxt=pc+4;bits=64 if w>>31 else 32;rd=w&31;rn=w>>5&31;rm=w>>16&31
+        pc=base+i*4;nxt=pc+4;bits=64 if w>>31 else 32;rd=w&31;rn=w>>5&31;rm=w>>16&31
         go=f'pc={nxt};break;';s=None
         write=lambda e,stack=False:f's.write({rd},{e},{bits},{str(stack).lower()});'
         if w==0xd503201f:s=''
@@ -229,6 +232,7 @@ def translate_region(code, *, kernel=False, paged_memory=False):
             if call==7:s='*out=0;return 0;';go='' # ExitProcess in the bounded fixture
             elif call in (0x11,0x12,0x16,0x18,0x45):s=f'if(!s.kernel_call({call}))return 5;'
             else:raise TranslationError(f'Unsupported SVC 0x{call:x} at 0x{pc:x}')
+        elif _image is not None and (relative := emit_pc_relative(w,pc,_image)) is not None:s=relative
         elif w&0x9f000000==0x10000000:
             # ADR, byte-relative address within the original closed region.
             target=pc+sext(((w>>5&0x7ffff)<<2)|(w>>29&3),21)
@@ -337,7 +341,7 @@ def translate_region(code, *, kernel=False, paged_memory=False):
             s=f'if(!s.single({rd},{rn},{off},{size},{mode},{opc}))return 2;'
         if s is None:raise TranslationError(f'Unsupported instruction 0x{w:08x} at byte 0x{pc:x}')
         rows.append(f'case {pc}:{{{s}{go}}}')
-    return ('#define FUSION_GUEST_BYTES 65536\n' if paged_memory else '')+RUNTIME+'\n'.join(rows)+'\ndefault:return 3;}}}\n'
+    return ('#define FUSION_GUEST_BYTES 65536\n' if paged_memory else '')+(RUNTIME if _image is None else image_runtime(RUNTIME,_image))+'\n'.join(rows)+'\ndefault:return 3;}}}\n'
 
 # Original fixture: stack frame, loop, memory round-trip, return (arg+3).
 # sub sp,sp,#16; movz x1,#3; add x0,x0,#1; subs x1,x1,#1;
