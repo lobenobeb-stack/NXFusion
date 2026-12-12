@@ -51,7 +51,7 @@ class RegionCompilerTests(unittest.TestCase):
     def test_misaligned_sp(self):
         f=self.compile(code(0xd10007ff,0xf90003e0,RET));self.assertEqual(f(0),(2,1234))
     def test_reject_unsupported(self):
-        for raw in [b'',b'x',code(0x14000001),code(0xd4000001,RET),code(0x1e202800,RET),code(0xf9800000,RET)]:
+        for raw in [b'',b'x',code(0x14000001),code(0xd4000001,RET),code(0x1e202000,RET),code(0xf9800000,RET)]:
             with self.subTest(raw=raw),self.assertRaises(TranslationError):translate_region(raw)
     def test_pair_stack_64(self):
         f=self.compile(code(0xd28000e1,0xa9bf07e0,0xa8c103e1,RET));self.assertEqual(f(123),(0,7))

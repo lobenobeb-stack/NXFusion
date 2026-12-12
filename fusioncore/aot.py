@@ -7,13 +7,15 @@ from pathlib import Path
 from .a64 import TranslationError
 from .aot_wide import emit_wide
 from .aot_image import image_runtime, emit_pc_relative
+from .aot_simd_next import emit_simd
 
-RUNTIME = (Path(__file__).resolve().parents[1] / "native/guest_kernel.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + (Path(__file__).resolve().parents[1] / "native/guest_memory.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + (Path(__file__).resolve().parents[1] / "native/guest_vm.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + (Path(__file__).resolve().parents[1] / 'native/a64_wide.hpp').read_text(encoding='utf-8').replace('#pragma once\n', '') + r'''
+RUNTIME = (Path(__file__).resolve().parents[1] / "native/guest_kernel.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + (Path(__file__).resolve().parents[1] / "native/guest_memory.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + (Path(__file__).resolve().parents[1] / "native/guest_vm.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + (Path(__file__).resolve().parents[1] / 'native/a64_wide.hpp').read_text(encoding='utf-8').replace('#pragma once\n', '') + (Path(__file__).resolve().parents[1] / 'native/a64_simd_next.hpp').read_text(encoding='utf-8').replace('#pragma once\n', '') + r'''
 #include <stdint.h>
 #ifndef FUSION_GUEST_BYTES
 #define FUSION_GUEST_BYTES 4096
 #endif
 struct State {
+    fusion_simd::File vec;
     uint64_t r[31]={}, sp=FUSION_GUEST_BYTES;
     uint8_t mem[FUSION_GUEST_BYTES]={};
     fusion_guest::GuestPages<sizeof(mem)> vm;
@@ -219,6 +221,7 @@ def translate_region(code, *, kernel=False, paged_memory=False, _image=None):
         go=f'pc={nxt};break;';s=None
         write=lambda e,stack=False:f's.write({rd},{e},{bits},{str(stack).lower()});'
         if w==0xd503201f:s=''
+        elif (simd := emit_simd(w)) is not None:s=simd
         elif w&0xfffffc1f in (0xd65f0000,0xd61f0000,0xd63f0000):
             # RET/BR/BLR register; all destinations go through checked dispatch.
             op=w&0xfffffc1f;reg=w>>5&31
