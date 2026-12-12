@@ -56,11 +56,24 @@ class Mac077Tests(unittest.TestCase):
         self.assertFalse(json.loads((slot/'preflight-ios.json').read_text())['compile_link_metal_passed'])
     def test_build_uses_real_target_and_never_publishes_on_failure(self):
         from contextlib import nullcontext
+        from functools import partial
+        import subprocess
+        # Use a genuine Git checkout; the production overlay must verify HEAD.
+        subprocess.run(['git','init','-q',str(self.engine)],check=True)
+        mac.production.git(self.engine,'add','.')
+        mac.production.git(self.engine,'-c','user.name=NXFusion Test','-c','user.email=test@example.invalid','commit','-m','synthetic engine fixture')
+        fixture_pin=mac.production.git(self.engine,'rev-parse','HEAD')
+        fixture_overlay=partial(mac.production.engine,pin=fixture_pin)
         slot=self.root/'slot';slot.mkdir();out=self.root/'out'
-        with patch.object(mac,'require_mac'),patch.object(mac,'locations',return_value=(slot,self.engine,self.root/'python')),patch.object(mac,'lock',return_value=nullcontext()),patch.object(mac,'prepare',return_value=(self.engine,self.root/'python',{})),patch.object(mac,'preflight',return_value={'test':True}),patch.object(mac,'command',side_effect=BuildError('compiler failed')) as command:
+        with patch.dict(os.environ,{'NXFUSION_TEXTURE_ENGINE':'baseline'}),patch.object(mac.production,'engine',side_effect=fixture_overlay) as overlay,patch.object(mac,'require_mac'),patch.object(mac,'locations',return_value=(slot,self.engine,self.root/'python')),patch.object(mac,'lock',return_value=nullcontext()),patch.object(mac,'prepare',return_value=(self.engine,self.root/'python',{})),patch.object(mac,'preflight',return_value={'test':True}),patch.object(mac,'command',side_effect=BuildError('compiler failed')) as command:
             with self.assertRaisesRegex(BuildError,'compiler failed'):mac.build(self.root,self.source,'','auto',out,'mac-app',log=lambda _:None)
+            overlay.assert_called_once()
             args=command.call_args.args[0];self.assertIn('mac-app',args);self.assertIn('--profile-out',args);self.assertNotIn('--provisional',args)
-        self.assertFalse(list(out.glob('*/game.app')));self.assertEqual(json.loads(next(out.glob('*/build-report.json')).read_text())['status'],'failed')
+        self.assertFalse(list(out.glob('*/game.app')))
+        report=json.loads(next(out.glob('*/build-report.json')).read_text())
+        self.assertEqual(report['status'],'failed')
+        self.assertEqual(report['failure_stage'],'compile')
+        self.assertEqual(report['production_graphics']['mode'],'baseline')
     def test_legacy_windows_unchanged(self):
         self.assertEqual(mac.WINDOWS_PIN,'8194fbd4cb09433612ca48b576b3407fcaf6502e')
 
