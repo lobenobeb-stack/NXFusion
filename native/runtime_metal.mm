@@ -37,6 +37,7 @@ extern "C" id<MTLTexture> fx_metal_texture(id<MTLDevice> dev,const uint8_t* sour
 }
 
 #include "gpu_texture_plan.hpp"
+#include "metal_scratch093.hpp"
 #include <cstring>
 static id<MTLTexture> try_gpu_astc(id<MTLDevice> dev,id<MTLCommandQueue> q,id<MTLComputePipelineState> pipe,const uint8_t* src,size_t size,fx_format fmt,const fx_input_level* levels,size_t count,size_t output_budget,size_t scratch_budget,unsigned max_error){
     if(!src||!q||!pipe||q.device!=dev||pipe.device!=dev||pipe.maxTotalThreadsPerThreadgroup<1||max_error>255)return nil;
@@ -45,14 +46,17 @@ static id<MTLTexture> try_gpu_astc(id<MTLDevice> dev,id<MTLCommandQueue> q,id<MT
         MTLTextureDescriptor* desc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatASTC_4x4_LDR width:p.levels[0].w height:p.levels[0].h mipmapped:count>1];
         desc.mipmapLevelCount=count;desc.storageMode=MTLStorageModeShared;desc.usage=MTLTextureUsageShaderRead;
         id<MTLTexture> tex=[dev newTextureWithDescriptor:desc];if(!tex)return nil;
+        // Reuse one validated scratch set after each synchronous GPU completion.
+        fusion::MetalScratch093 scratch;
+        for(const auto& m:p.levels)scratch.include(m.input_bytes,m.astc_bytes,m.error_bytes);
+        scratch.checked_total(scratch_budget,dev.maxBufferLength);
+        id<MTLBuffer> input=[dev newBufferWithLength:scratch.input options:MTLResourceStorageModeShared];
+        id<MTLBuffer> output=[dev newBufferWithLength:scratch.output options:MTLResourceStorageModeShared];
+        id<MTLBuffer> errors=[dev newBufferWithLength:scratch.errors options:MTLResourceStorageModeShared];
+        if(!input||!output||!errors)return nil;
         // Do not expose the texture until every level has passed the error limit.
         for(size_t i=0;i<count;i++){@autoreleasepool{
             const auto& m=p.levels[i];
-            if(m.input_bytes>dev.maxBufferLength||m.astc_bytes>dev.maxBufferLength||m.error_bytes>dev.maxBufferLength)return nil;
-            id<MTLBuffer> input=[dev newBufferWithLength:m.input_bytes options:MTLResourceStorageModeShared];
-            id<MTLBuffer> output=[dev newBufferWithLength:m.astc_bytes options:MTLResourceStorageModeShared];
-            id<MTLBuffer> errors=[dev newBufferWithLength:m.error_bytes options:MTLResourceStorageModeShared];
-            if(!input||!output||!errors)return nil;
             auto* dst=static_cast<uint8_t*>(input.contents);
             if(!dst||!output.contents||!errors.contents)return nil;
             for(size_t y=0;y<m.rows;y++)std::memcpy(dst+y*m.source_row,src+m.source_offset+y*m.source_pitch,m.source_row);

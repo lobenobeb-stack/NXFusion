@@ -164,3 +164,7 @@ add_test(NAME guest_scheduler COMMAND fusion_guest_scheduler_test)
 # NXFusion 0.90 portable Metal capability policy test.
 add_executable(fusion_metal_route_test test_metal_route090.cpp)
 add_test(NAME texture_route_policy COMMAND fusion_metal_route_test)
+
+# NXFusion 0.93 reusable scratch allocation test.
+add_executable(fusion_metal_scratch093_test test_metal_scratch093.cpp)
+add_test(NAME metal_scratch093 COMMAND fusion_metal_scratch093_test)
