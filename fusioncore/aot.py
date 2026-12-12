@@ -5,8 +5,9 @@ Guest memory uses bounded little-endian offsets; optional 64 KiB guarded arena.
 import struct
 from pathlib import Path
 from .a64 import TranslationError
+from .aot_wide import emit_wide
 
-RUNTIME = (Path(__file__).resolve().parents[1] / "native/guest_kernel.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + (Path(__file__).resolve().parents[1] / "native/guest_memory.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + (Path(__file__).resolve().parents[1] / "native/guest_vm.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + r'''
+RUNTIME = (Path(__file__).resolve().parents[1] / "native/guest_kernel.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + (Path(__file__).resolve().parents[1] / "native/guest_memory.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + (Path(__file__).resolve().parents[1] / "native/guest_vm.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + (Path(__file__).resolve().parents[1] / 'native/a64_wide.hpp').read_text(encoding='utf-8').replace('#pragma once\n', '') + r'''
 #include <stdint.h>
 #ifndef FUSION_GUEST_BYTES
 #define FUSION_GUEST_BYTES 4096
@@ -296,6 +297,7 @@ def translate_region(code, *, kernel=False, paged_memory=False):
             if opc==3:
                 s=f'uint64_t v=(s.read({rn})&({y}))&State::mask({bits});s.n=(v>>({bits}-1))!=0;s.z=v==0;s.c=s.v=false;'+write('v')
             else:s=write(f's.read({rn}){["&","|","^"][opc]}({y})')
+        elif (wide := emit_wide(w)) is not None:s=wide
         elif w&0x7fe00000==0x1b000000:
             ra=w>>10&31;op='-' if w&(1<<15) else '+';s=write(f's.read({ra}){op}(s.read({rn})*s.read({rm}))')
         elif w&0x7fe0fc00==0x1ac00800:
