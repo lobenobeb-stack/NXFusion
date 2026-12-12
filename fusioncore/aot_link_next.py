@@ -14,6 +14,7 @@ class Module:
     relocations: bytes = b''
     exports: dict | None = None  # symbol name -> module-relative address
     imports: dict | None = None  # ELF symbol index -> explicit name (may be local)
+    dynamic_metadata: bool = False
 
 @dataclass(frozen=True)
 class Linked:
@@ -41,7 +42,7 @@ def link(modules):
     for index,m in enumerate(modules):
         need(isinstance(m, Module) and symbol_name(m.name) and m.name not in names, 'Invalid or duplicate module name')
         names.add(m.name)
-        image=parse_nso(m.raw)
+        image=parse_nso(m.raw,_allow_dynamic=m.dynamic_metadata)
         shift=cursor-image.base
         placed=Image(tuple(replace(s,at=s.at+shift) for s in image.segments))
         end=max(s.at+s.mapped for s in placed.segments)
@@ -88,23 +89,27 @@ def link(modules):
     return Linked(tuple(results),tuple(sorted((name,address) for name,(_,address) in exports.items())))
 
 
-def translate_linked(modules, *, kernel=False):
+def translate_linked(modules, *, kernel=False, code_ranges=None):
     """Compile each closed text segment and combine checked dispatch cases.
     Direct branches remain intra-module; relocated indirect calls share State.
     Entry is the first instruction of the first module. Reject emitter drift.
     """
     from .aot import RUNTIME, translate_region
+    from .aot_code_ranges import check_dynamic_ranges
     linked=link(modules);blocks=[];prefix=None
+    need(code_ranges is None or (isinstance(code_ranges,(tuple,list)) and len(code_ranges)==len(modules)),"Expected ranges for each module")
     footer='\ndefault:return 3;}}}\n'
     for i in range(len(linked.images)):
         view=linked.view(i)
         expected='#define FUSION_GUEST_BYTES 65536\n'+image_runtime(RUNTIME,view)
-        source=translate_region(view.text,kernel=kernel,paged_memory=True,_image=view)
+        ranges=None if code_ranges is None else code_ranges[i]
+        offsets=check_dynamic_ranges(modules[i],view,ranges)
+        source=translate_region(view.text,kernel=kernel,paged_memory=True,_image=view,code_ranges=ranges)
         need(source.startswith(expected) and source.endswith(footer),'Unexpected AOT emitter layout')
         rows=source[len(expected):-len(footer)]
         # The compiler generates exactly one case per 4-byte instruction.
         pcs=[int(n) for n in re.findall(r'^case ([0-9]+):\{',rows,re.M)]
-        need(pcs==list(range(view.base,view.base+len(view.text),4)),'Unexpected translated dispatch addresses')
+        need(pcs==[view.base+offset for offset in offsets],'Unexpected translated dispatch addresses')
         if prefix is None:prefix=expected
         blocks.append(rows)
     return prefix+'\n'.join(blocks)+footer

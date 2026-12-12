@@ -8,6 +8,7 @@ from .a64 import TranslationError
 from .aot_wide import emit_wide
 from .aot_image import image_runtime, emit_pc_relative
 from .aot_simd_next import emit_simd
+from .aot_code_ranges import code_offsets
 
 RUNTIME = (Path(__file__).resolve().parents[1] / "native/guest_kernel.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + (Path(__file__).resolve().parents[1] / "native/guest_memory.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + (Path(__file__).resolve().parents[1] / "native/guest_vm.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + (Path(__file__).resolve().parents[1] / 'native/a64_wide.hpp').read_text(encoding='utf-8').replace('#pragma once\n', '') + (Path(__file__).resolve().parents[1] / 'native/a64_simd_next.hpp').read_text(encoding='utf-8').replace('#pragma once\n', '') + r'''
 #include <stdint.h>
@@ -206,17 +207,19 @@ def decode_masks(n, imms, immr, bits, *, logical):
     top=(1<<(d+1))-1
     return (sum(element<<i for i in range(0,bits,size)),sum(top<<i for i in range(0,bits,size)))
 
-def translate_region(code, *, kernel=False, paged_memory=False, _image=None):
+def translate_region(code, *, kernel=False, paged_memory=False, _image=None, code_ranges=None):
     if not code or len(code)%4 or len(code)>16384:
         raise TranslationError('Expected 1–4096 aligned A64 instructions')
     base=0 if _image is None else _image.base
     if _image is not None and (not paged_memory or code!=_image.text):raise TranslationError("Invalid image translation context")
+    selected=set(code_offsets(len(code),code_ranges))
     rows=[]
     def branch(pc,delta):
         t=pc+delta*4
-        if not base<=t<base+len(code):raise TranslationError(f'Branch at 0x{pc:x} leaves closed code region')
+        if t-base not in selected:raise TranslationError(f'Branch at 0x{pc:x} leaves closed code region')
         return t
     for i,(w,) in enumerate(struct.iter_unpack('<I',code)):
+        if i*4 not in selected:continue
         pc=base+i*4;nxt=pc+4;bits=64 if w>>31 else 32;rd=w&31;rn=w>>5&31;rm=w>>16&31
         go=f'pc={nxt};break;';s=None
         write=lambda e,stack=False:f's.write({rd},{e},{bits},{str(stack).lower()});'

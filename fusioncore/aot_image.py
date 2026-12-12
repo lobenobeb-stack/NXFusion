@@ -66,13 +66,13 @@ class Image:
         return any(s.at <= address and size <= s.size-(address-s.at) for s in self.segments)
 
 
-def parse_nso(raw):
+def parse_nso(raw, *, _allow_dynamic=False):
     need(isinstance(raw, bytes) and 256 <= len(raw) <= MAX_FILE, 'Invalid NSO input size')
     need(raw[:4] == b'NSO0', 'Expected NSO0 module')
     version,reserved,flags = struct.unpack_from('<III',raw,4)
     need(version == reserved == 0 and flags & ~63 == 0, 'Unsupported NSO version or flags')
     # Dynamic symbol/string tables are outside this closed-module translator.
-    need(not any(raw[0x90:0xa0]), 'Dynamic linking is not supported')
+    need(_allow_dynamic or not any(raw[0x90:0xa0]), 'Dynamic linking is not supported')
     stored = struct.unpack_from('<III',raw,0x60)
     bss = struct.unpack_from('<I',raw,0x3c)[0]
     segments=[]; file_spans=[]

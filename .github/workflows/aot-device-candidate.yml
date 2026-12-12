@@ -1,0 +1,28 @@
+name: NXFusion independent linker device test
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apple:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - name: Test loader, linker, metadata and code ranges
+        run: python -m unittest tests.test_aot_image_next tests.test_aot_reloc_next tests.test_aot_link_next tests.test_aot_dynamic_next tests.test_aot_code_ranges -v
+      - name: Execute original two-module program and build iPhone test IPA
+        run: python -m ci.aot_device_candidate --out dist/aot-device
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NXFusion-independent-linker-IPA
+          path: dist/aot-device/
+          if-no-files-found: error
