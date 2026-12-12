@@ -1,0 +1,7 @@
+# NXFusion 0.91: original compute pipeline archive
+
+Additive, opt-in Objective-C++ compute pipeline cache using Metal binary archives. It keys archives by shader source, entry point, device name and operating system version, checks archive hits with the strict Metal option, and falls back to ordinary compilation on cache failure. It publishes completed archives using an atomic rename. Individual archives are limited to 32 MiB; the calling app is responsible for overall cache quota and eviction, and should use a private directory. Only trusted, unspecialized compute source is supported; it still constructs a Metal library from source even on a pipeline cache hit. This does not cache render pipelines, translate NVN/NVN2, integrate the upstream game renderer, or certify FPS or older iPhone support.
+
+The new workflow compiles and links the library for Apple Silicon macOS and physical iOS targets. Optional GPU fixtures require the configured GPU-enabled larger runner and may cost money. They verify dispatch results, a strict archive hit across fresh processes, recovery from a corrupt archive, and invalidation on shader source changes. No commercial game inputs are used. Runner labels and Xcode version are inherited from the project's previous Apple workflow; if unavailable, adjust them only after confirming engine compatibility. No Windows toolchain required. Apple SDK and hardware tests are not executed in the Linux authoring environment.
+
+Reference: https://developer.apple.com/documentation/metal/metal-binary-archives

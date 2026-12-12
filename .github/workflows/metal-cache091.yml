@@ -1,0 +1,71 @@
+name: NXFusion Metal pipeline cache validation
+on:
+  push:
+    branches: [main]
+    paths: ['native/metal_cache091*', '.github/workflows/metal-cache091.yml']
+  workflow_dispatch:
+    inputs:
+      gpu_tests:
+        description: Run physical GPU fixtures on larger runner (may incur charges)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  sdk:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile and link cache with real Apple SDKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(xcodebuild -version | head -n1)" = 'Xcode 27.2'
+          mkdir -p dist/cache091
+          for sdk in macosx iphoneos; do
+            if [ "$sdk" = macosx ]; then triple=arm64-apple-macos26.6; else triple=arm64-apple-ios26.0; fi
+            xcrun --sdk "$sdk" clang++ -target "$triple" -isysroot "$(xcrun --sdk "$sdk" --show-sdk-path)" -std=c++17 -fobjc-arc -O2 -dynamiclib native/metal_cache091.mm -framework Foundation -framework Metal -o "dist/cache091/$sdk.dylib"
+          done
+          xcrun --sdk macosx clang++ -std=c++17 -fobjc-arc -O2 native/metal_cache091.mm native/metal_cache091_test.mm -framework Foundation -framework Metal -o dist/cache091/cache-test
+          shasum -a 256 dist/cache091/*.dylib > dist/cache091/SHA256.txt
+          echo 'SDK compile/link only; not GPU or gameplay evidence.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NXFusion-Metal-cache-SDK
+          path: dist/cache091/
+  gpu:
+    if: github.event_name == 'workflow_dispatch' && inputs.gpu_tests == true
+    needs: sdk
+    runs-on: xcode-27-xlarge
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify cold, warm, corrupted and changed shader cache across processes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(xcodebuild -version | head -n1)" = 'Xcode 27.2'
+          mkdir -p dist/cache091
+          xcrun --sdk macosx clang++ -std=c++17 -fobjc-arc -O2 native/metal_cache091.mm native/metal_cache091_test.mm -framework Foundation -framework Metal -o "$RUNNER_TEMP/cache091-test"
+          cache="$(mktemp -d)"
+          trap 'rm -rf "$cache"' EXIT
+          for mode in cold warm corrupt warm changed; do
+            "$RUNNER_TEMP/cache091-test" "$cache" "$mode" 2>&1 | tee -a dist/cache091/gpu.log
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NXFusion-Metal-cache-GPU
+          path: dist/cache091/gpu.log
+          if-no-files-found: warn

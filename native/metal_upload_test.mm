@@ -2,6 +2,7 @@
 #import <Metal/Metal.h>
 #include "metal_upload.hpp"
 #import "runtime_metal.h"
+#import "metal_cached_texture092.h"
 #include <iostream>
 #include <simd/simd.h>
 static void require(bool b,const char* msg){if(!b)throw std::runtime_error(msg);}
@@ -52,6 +53,18 @@ int main(int argc,char** argv){@autoreleasepool{try{
         auto disabled=fx_metal_texture_gpu_policy(dev,q,fused,padded.data(),padded.size(),code,paddedLevels.data(),paddedLevels.size(),1024,1024,NO,2,NO,NO,&route,&bridgeError);
         require(disabled!=nil&&route==1&&disabled.pixelFormat==MTLPixelFormatRGBA8Unorm,"disabled GPU fallback failed");
         require(sample_error(dev,q,pipe,disabled,rgba)<=1,"disabled GPU sample mismatch");
+        // A fresh private directory per format makes cold/warm assertions repeatable.
+        NSURL* cacheDir=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString] isDirectory:YES];
+        unsigned cacheRoute=0;
+        for(unsigned expected:{1u,2u}){
+            auto cached=fx_cached_texture092(dev,q,fusedSource,cacheDir,padded.data(),padded.size(),code,paddedLevels.data(),paddedLevels.size(),1024,1024,NO,2,YES,NO,&route,&cacheRoute,&bridgeError);
+            require(cached!=nil&&route==2&&cacheRoute==expected,"cached ASTC route or archive hit failed");
+            require(sample_error(dev,q,pipe,cached,rgba)<=2,"cached ASTC sampling mismatch");
+        }
+        auto invalid=fx_cached_texture092(dev,q,@"not valid Metal source",cacheDir,padded.data(),padded.size(),code,paddedLevels.data(),paddedLevels.size(),1024,1024,NO,2,YES,NO,&route,&cacheRoute,&bridgeError);
+        require(invalid!=nil&&route==1&&cacheRoute==0&&bridgeError==nil&&invalid.pixelFormat==MTLPixelFormatRGBA8Unorm,"invalid shader must fall back to CPU");
+        require(sample_error(dev,q,pipe,invalid,rgba)<=1,"cached bridge CPU fallback mismatch");
+        require([NSFileManager.defaultManager removeItemAtURL:cacheDir error:nullptr],"cache fixture cleanup failed");
         auto astc=fusion::adaptive_texture(src,5,7,fmt,3,1024,2);require(astc.storage==fusion::TextureStorage::astc4x4,"fixture did not encode ASTC");auto at=fusion::upload_linear_texture(dev,astc,1024,true);unsigned errorValue=sample_error(dev,q,pipe,at,rgba);std::cout<<"ASTC mip-chain actual GPU sample max error: "<<errorValue<<'\n';require(errorValue<=2,"ASTC sampling exceeded threshold");
     }
     std::cout<<"Metal upload and mip sampling passed (synthetic textures only)\n";return 0;

@@ -70,6 +70,7 @@ def validate(out):
             run('xcrun', '--sdk', sdk, 'clang++', '-target', triple, '-isysroot', sysroot,
                 '-std=c++17', '-O2', '-fobjc-arc', '-dynamiclib',
                 ROOT / 'native/runtime_metal.mm', ROOT / 'native/runtime_texture.cpp',
+                ROOT / 'native/metal_cache091.mm', ROOT / 'native/metal_cached_texture092.mm',
                 '-framework', 'Foundation', '-framework', 'Metal',
                 '-Wl,-undefined,error', '-o', lib)
             require_magic(lib, bytes.fromhex('cffaedfe0c000001'))
