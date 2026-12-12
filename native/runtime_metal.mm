@@ -1,10 +1,11 @@
 #import "runtime_metal.h"
+#include "metal_route090.hpp"
 #include <memory>
 static id<MTLTexture> failure(NSError** error,NSString* reason){if(error)*error=[NSError errorWithDomain:@"NXFusion.Texture" code:1 userInfo:@{NSLocalizedDescriptionKey:reason}];return nil;}
-extern "C" id<MTLTexture> fx_metal_texture(id<MTLDevice> dev,const uint8_t* source,size_t source_size,enum fx_format format,const fx_input_level* levels,size_t count,size_t output_budget,size_t staging_budget,BOOL srgb,BOOL allow_experimental_astc,unsigned max_error,NSError** error){
+static id<MTLTexture> fx_metal_texture_policy(id<MTLDevice> dev,const uint8_t* source,size_t source_size,enum fx_format format,const fx_input_level* levels,size_t count,size_t output_budget,size_t staging_budget,BOOL srgb,BOOL allow_experimental_astc,unsigned max_error,BOOL allow_native_bc,NSError** error){
     if(error)*error=nil;
     if(!dev||![dev supportsFamily:MTLGPUFamilyApple3])return failure(error,@"Apple GPU family 3 or later required");
-    fx_policy p={output_budget,staging_budget,dev.supportsBCTextureCompression?1u:0u,allow_experimental_astc?1u:0u,srgb?1u:0u,max_error};
+    fx_policy p={output_budget,staging_budget,fusion::metal_native_bc(dev.supportsBCTextureCompression,allow_native_bc)?1u:0u,allow_experimental_astc?1u:0u,srgb?1u:0u,max_error};
     fx_texture* raw=nullptr;char detail[256]={};
     int rc=fx_texture_prepare(source,source_size,format,levels,count,&p,&raw,detail,sizeof detail);
     if(rc!=FX_OK)return failure(error,[NSString stringWithUTF8String:detail]?:@"Texture preparation failed");
@@ -29,6 +30,10 @@ extern "C" id<MTLTexture> fx_metal_texture(id<MTLDevice> dev,const uint8_t* sour
     id<MTLTexture> tex=[dev newTextureWithDescriptor:desc];if(!tex)return failure(error,@"Metal allocation failed");
     for(size_t i=0;i<n;i++)[tex replaceRegion:MTLRegionMake2D(0,0,m[i].width,m[i].height) mipmapLevel:i withBytes:data+m[i].offset bytesPerRow:m[i].row_pitch];
     return tex;
+}
+
+extern "C" id<MTLTexture> fx_metal_texture(id<MTLDevice> dev,const uint8_t* source,size_t source_size,enum fx_format format,const fx_input_level* levels,size_t count,size_t output_budget,size_t staging_budget,BOOL srgb,BOOL allow_experimental_astc,unsigned max_error,NSError** error){
+    return fx_metal_texture_policy(dev,source,source_size,format,levels,count,output_budget,staging_budget,srgb,allow_experimental_astc,max_error,YES,error);
 }
 
 #include "gpu_texture_plan.hpp"
@@ -67,12 +72,16 @@ static id<MTLTexture> try_gpu_astc(id<MTLDevice> dev,id<MTLCommandQueue> q,id<MT
         return tex;
     }catch(const std::exception&){return nil;}
 }
-extern "C" id<MTLTexture> fx_metal_texture_gpu(id<MTLDevice> dev,id<MTLCommandQueue> q,id<MTLComputePipelineState> pipe,const uint8_t* src,size_t size,fx_format fmt,const fx_input_level* levels,size_t count,size_t output_budget,size_t scratch_budget,BOOL srgb,unsigned max_error,BOOL enable_gpu,unsigned* route,NSError** error){
+extern "C" id<MTLTexture> fx_metal_texture_gpu_policy(id<MTLDevice> dev,id<MTLCommandQueue> q,id<MTLComputePipelineState> pipe,const uint8_t* src,size_t size,fx_format fmt,const fx_input_level* levels,size_t count,size_t output_budget,size_t scratch_budget,BOOL srgb,unsigned max_error,BOOL enable_gpu,BOOL allow_native_bc,unsigned* route,NSError** error){
     if(route)*route=0;if(error)*error=nil;
-    if(enable_gpu&&dev&&[dev supportsFamily:MTLGPUFamilyApple3]&&!dev.supportsBCTextureCompression&&!srgb&&fmt>=FX_BC1&&fmt<=FX_BC3){
+    if(dev&&[dev supportsFamily:MTLGPUFamilyApple3]&&fusion::metal_try_astc(enable_gpu,fusion::metal_native_bc(dev.supportsBCTextureCompression,allow_native_bc),srgb,fmt>=FX_BC1&&fmt<=FX_BC3)){
         id<MTLTexture> t=try_gpu_astc(dev,q,pipe,src,size,fmt,levels,count,output_budget,scratch_budget,max_error);
         if(t){if(route)*route=2;return t;}
     }
-    id<MTLTexture> t=fx_metal_texture(dev,src,size,fmt,levels,count,output_budget,scratch_budget,srgb,NO,max_error,error);
+    id<MTLTexture> t=fx_metal_texture_policy(dev,src,size,fmt,levels,count,output_budget,scratch_budget,srgb,NO,max_error,allow_native_bc,error);
     if(t&&route)*route=1;return t;
+}
+
+extern "C" id<MTLTexture> fx_metal_texture_gpu(id<MTLDevice> dev,id<MTLCommandQueue> q,id<MTLComputePipelineState> pipe,const uint8_t* src,size_t size,fx_format fmt,const fx_input_level* levels,size_t count,size_t output_budget,size_t scratch_budget,BOOL srgb,unsigned max_error,BOOL enable_gpu,unsigned* route,NSError** error){
+    return fx_metal_texture_gpu_policy(dev,q,pipe,src,size,fmt,levels,count,output_budget,scratch_budget,srgb,max_error,enable_gpu,YES,route,error);
 }

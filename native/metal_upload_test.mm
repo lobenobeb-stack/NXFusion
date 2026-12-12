@@ -42,6 +42,16 @@ int main(int argc,char** argv){@autoreleasepool{try{
         require(gpu!=nil,"GPU bridge or fallback failed");require(route==(dev.supportsBCTextureCompression?1u:2u),"expected capability-selected route not taken");require(sample_error(dev,q,pipe,gpu,rgba)<=2,"GPU bridge sampling mismatch");
         auto fallback=fx_metal_texture_gpu(dev,q,fused,padded.data(),padded.size(),code,paddedLevels.data(),paddedLevels.size(),1024,0,NO,2,YES,&route,&bridgeError);
         require(fallback!=nil&&route==1,"scratch budget fallback failed");require(sample_error(dev,q,pipe,fallback,rgba)<=2,"budget fallback sampling mismatch");
+        // Force the older-device route even on a Mac with hardware BC support.
+        auto forced=fx_metal_texture_gpu_policy(dev,q,fused,padded.data(),padded.size(),code,paddedLevels.data(),paddedLevels.size(),1024,1024,NO,2,YES,NO,&route,&bridgeError);
+        require(forced!=nil&&route==2&&forced.pixelFormat==MTLPixelFormatASTC_4x4_LDR,"forced ASTC route failed");
+        require(sample_error(dev,q,pipe,forced,rgba)<=2,"forced ASTC sample mismatch");
+        auto exact=fx_metal_texture_gpu_policy(dev,q,fused,padded.data(),padded.size(),code,paddedLevels.data(),paddedLevels.size(),1024,0,NO,2,YES,NO,&route,&bridgeError);
+        require(exact!=nil&&route==1&&exact.pixelFormat==MTLPixelFormatRGBA8Unorm,"forced CPU budget fallback failed");
+        require(sample_error(dev,q,pipe,exact,rgba)<=1,"forced CPU sample mismatch");
+        auto disabled=fx_metal_texture_gpu_policy(dev,q,fused,padded.data(),padded.size(),code,paddedLevels.data(),paddedLevels.size(),1024,1024,NO,2,NO,NO,&route,&bridgeError);
+        require(disabled!=nil&&route==1&&disabled.pixelFormat==MTLPixelFormatRGBA8Unorm,"disabled GPU fallback failed");
+        require(sample_error(dev,q,pipe,disabled,rgba)<=1,"disabled GPU sample mismatch");
         auto astc=fusion::adaptive_texture(src,5,7,fmt,3,1024,2);require(astc.storage==fusion::TextureStorage::astc4x4,"fixture did not encode ASTC");auto at=fusion::upload_linear_texture(dev,astc,1024,true);unsigned errorValue=sample_error(dev,q,pipe,at,rgba);std::cout<<"ASTC mip-chain actual GPU sample max error: "<<errorValue<<'\n';require(errorValue<=2,"ASTC sampling exceeded threshold");
     }
     std::cout<<"Metal upload and mip sampling passed (synthetic textures only)\n";return 0;

@@ -1,0 +1,80 @@
+name: NXFusion Apple graphics validation
+on:
+  workflow_dispatch:
+    inputs:
+      gpu_tests:
+        description: 'Run GPU fixtures on a larger GPU-enabled runner (may incur charges)'
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - 'native/**'
+      - 'ci/apple_graphics089.py'
+      - '.github/workflows/apple-graphics.yml'
+permissions:
+  contents: read
+jobs:
+  sdk:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate pinned Apple toolchain
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(xcodebuild -version | head -n1)" = 'Xcode 27.2'
+          if ! xcrun --sdk macosx metal --version || ! xcrun --sdk iphoneos metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+      - name: Compile and link real graphics bridge for Mac and iPhone
+        run: python -m ci.apple_graphics089 --out dist/apple-graphics089
+      - name: Build all native tests including Objective-C++ Metal harnesses
+        run: |
+          set -euo pipefail
+          cmake -S native -B apple-native -DCMAKE_BUILD_TYPE=Release -DFUSION_APPLE_METAL_TESTS=ON
+          cmake --build apple-native --config Release -j 3
+          ctest --test-dir apple-native -C Release --output-on-failure -E '^metal_'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NXFusion-Apple-SDK-validation
+          path: dist/apple-graphics089/
+          if-no-files-found: warn
+  gpu:
+    if: github.event_name == 'workflow_dispatch' && inputs.gpu_tests == true
+    needs: sdk
+    runs-on: xcode-27-xlarge
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and execute native GPU fixtures
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(xcodebuild -version | head -n1)" = 'Xcode 27.2'
+          if ! xcrun --sdk macosx metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          cmake -S native -B apple-gpu -DCMAKE_BUILD_TYPE=Release -DFUSION_APPLE_METAL_TESTS=ON
+          cmake --build apple-gpu --config Release -j 3
+          mkdir -p dist/apple-gpu089
+          ctest --test-dir apple-gpu -C Release --output-on-failure -R '^metal_' --no-tests=error 2>&1 | tee dist/apple-gpu089/gpu-tests.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NXFusion-Apple-GPU-fixtures
+          path: dist/apple-gpu089/
+          if-no-files-found: warn
