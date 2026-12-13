@@ -25,7 +25,7 @@ def run(args):subprocess.run([str(x) for x in args],check=True)
 
 def build(root,out,installer=None,clang='clang++',linker='lld-link'):
     root=Path(root).resolve();out=Path(out).resolve();out.parent.mkdir(parents=True,exist_ok=True)
-    libs={'kernel32':['GetModuleFileNameW','GetSystemDirectoryW','GetFileAttributesW','ExitProcess','FindResourceW','LoadResource','SizeofResource','LockResource','GetTempPathW','GetTempFileNameW','CreateFileW','WriteFile','CloseHandle','DeleteFileW','SetEnvironmentVariableW','CreateProcessW','WaitForSingleObject','GetExitCodeProcess'],'shell32':['ShellExecuteW'],'user32':['MessageBoxW']}
+    libs={'kernel32':['GetModuleFileNameW','GetEnvironmentVariableW','GetSystemDirectoryW','GetFileAttributesW','ExitProcess','FindResourceW','LoadResource','SizeofResource','LockResource','GetTempPathW','GetTempFileNameW','CreateFileW','WriteFile','CloseHandle','DeleteFileW','SetEnvironmentVariableW','CreateProcessW','WaitForSingleObject','GetExitCodeProcess'],'shell32':['ShellExecuteW'],'user32':['MessageBoxW']}
     with tempfile.TemporaryDirectory() as t:
         d=Path(t);libpaths=[]
         for dll,exports in libs.items():

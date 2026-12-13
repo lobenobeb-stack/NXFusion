@@ -22,7 +22,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Expand-Archive dist/NXFusion-v077-Full-Studio-Source.zip "$env:RUNNER_TEMP\Studio"
           Set-Location "$env:RUNNER_TEMP\Studio"
-          python -m unittest tests.test_studio_network.StudioNetwork tests.test_queue_recovery -v
+          python -m unittest tests.test_studio_network.StudioNetwork tests.test_queue_recovery tests.test_desktop_library -v
       - run: python -m ci.candidate_evidence windows
       - uses: actions/upload-artifact@v4
         with:
@@ -47,7 +47,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m unittest discover -s mobile/tests -v
-          python -m unittest tests.test_studio_network -v
+          python -m unittest tests.test_studio_network tests.test_desktop_library -v
           xcrun --sdk iphoneos swiftc -swift-version 5 -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -typecheck mobile/NXFusionCompatibilityCard.swift mobile/NXFusionOnline.swift
       - run: python -m ci.mac_release --out dist
       - run: python -m ci.aot_device_candidate --out dist/aot-device

@@ -34,7 +34,7 @@ final class Launcher: NSObject, NSApplicationDelegate {
             logURL = url; logFile = handle
             let process = Process()
             process.executableURL = URL(fileURLWithPath: python)
-            process.arguments = [root.appendingPathComponent("bootstrap.py").path]
+            process.arguments = [root.appendingPathComponent("bootstrap.py").path, "--window"]
             process.currentDirectoryURL = root
             process.standardOutput = handle; process.standardError = handle
             var env = ProcessInfo.processInfo.environment

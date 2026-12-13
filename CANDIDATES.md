@@ -45,3 +45,28 @@ interpreting timings. These measurements do not predict game FPS.
 Registered builds still rely on the pinned upstream engine and local tools.
 The independent translator covers a subset of guest instructions and services.
 This candidate does not certify any title, device stability or full gameplay.
+
+## Desktop library
+
+Studio opens in the new Library on Windows and macOS. The first launch still
+uses the existing dependency checks. Windows can ask to install Python or Git
+in a console. Subsequent launches use the graphical setup window on standard
+Python 3.12 installations. For repair, run `Start-NXFusion.cmd` or check
+`%LOCALAPPDATA%\NXFusionVisualStudio\studio-launch.log`.
+
+- Choose **Add game** to register a local file, folder or existing IPA or Mac
+  app. Expand **Artwork and game settings** for local artwork and overrides.
+- Use **Ctrl+F** or **Command+F** to search, arrow keys to move, **F** to
+  favorite a selected game, and **Enter** to open the corresponding action.
+  **Ctrl+O** or **Command+O** opens the import dialog.
+- **Builds** uses the registered-profile backend. Windows creates an iPhone
+  IPA. Apple Silicon macOS offers a Mac application or iPhone IPA. Use
+  **Advanced tools** for manual options, SDK setup and independent diagnostics.
+- **Tools → Network & mobile** opens the existing pairing screen. The new
+  library does not publish your games, art or build history.
+- **Tools → Use classic Studio** restores the sidebar. Use **New layout**
+  to switch back. Both views share the same library and queue.
+
+The [library screenshot](docs/nxfusion-library.png) shows test entries and
+generated fallback artwork in a Linux Tk session. The sample titles and
+output files are fixtures and provide no evidence of gameplay.

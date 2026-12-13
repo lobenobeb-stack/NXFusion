@@ -6,6 +6,7 @@ struct PROCESS_INFORMATION {HANDLE process,thread; DWORD processId,threadId;};
 extern "C" {
 __declspec(dllimport) DWORD __stdcall GetModuleFileNameW(HMODULE,wchar_t*,DWORD);
 __declspec(dllimport) DWORD __stdcall GetSystemDirectoryW(wchar_t*,DWORD);
+__declspec(dllimport) DWORD __stdcall GetEnvironmentVariableW(const wchar_t*,wchar_t*,DWORD);
 __declspec(dllimport) DWORD __stdcall GetFileAttributesW(const wchar_t*);
 __declspec(dllimport) void __stdcall ExitProcess(unsigned);
 __declspec(dllimport) LONG_PTR __stdcall ShellExecuteW(HWND,const wchar_t*,const wchar_t*,const wchar_t*,const wchar_t*,int);
