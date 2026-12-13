@@ -269,7 +269,7 @@ def build(base,source,title,version,out,target='ios',keys=None,log=print):
                     result=validate_ipa(pending);verify_bundle(result,title);report['ipa']=result;status='ipa_structurally_valid'
                 else:report['app']=validate_app(pending,title);status='app_structurally_valid'
                 stage='publish'
-                if shared_cache:reliability.finish_cache(cache,identity)
+                if shared_cache:report['cache_manifest']=reliability.finish_cache(cache,identity,emit)
                 os.replace(pending,final);report['status']=status;report['elapsed_seconds']=round(time.monotonic()-started,2);emit('[Output] '+str(final)+' — structure verified, gameplay untested.')
         except Exception as e:
             if shared_cache:

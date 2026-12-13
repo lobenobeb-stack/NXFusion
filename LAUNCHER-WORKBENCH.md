@@ -34,9 +34,10 @@ selection is accepted only when its folder contains one package; otherwise
 select the dedicated game folder to include updates and DLC. Setup still
 requires authorized Apple tools and local game files. Windows Guided setup
 combines existing SDK and optional Metal archive selection with real probes.
-Windows non-keyed shared cache reuse is restricted to validated work; suspect
-incomplete work is preserved, not blindly resumed. Keyed builds remain
-isolated. Export to iPhone verifies the completed report and IPA, copies
+Windows and Mac hash paths and contents of completed shared work files.
+Before reuse Studio checks them against the prior successful build. Changed,
+unreadable, legacy and unfinished caches stay in separate directories. This
+requires extra disk reads on large builds. Keyed builds stay isolated. Export to iPhone verifies the completed report and IPA, copies
 it privately with a checksum manifest, and does not sign/install it.
 A shared-shell framework export/import route is not implemented; a standalone
 IPA cannot be loaded as an in-app game framework. No hardware/gameplay

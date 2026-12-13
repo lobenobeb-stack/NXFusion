@@ -141,8 +141,8 @@ def package_input(source):
     source=Path(source)
     if source.is_file(): return source.suffix.lower() in PACKAGE_SUFFIXES
     if not source.is_dir(): return False
-    entries=[p for p in source.iterdir() if p.is_file() and p.suffix.lower() in PACKAGE_SUFFIXES]
-    if entries and ((source/'base').exists() or any(p.is_file() and p.suffix.lower()=='.nup' for p in source.iterdir())):
+    entries=any(package_identity.input_files(source, PACKAGE_SUFFIXES))
+    if entries and ((source/'base').exists() or any(package_identity.input_files(source, {'.nup'}))):
         raise BuildError('Select one package source, not a folder mixing NUP/dump and NSP/XCI formats.')
     return bool(entries)
 
@@ -403,7 +403,7 @@ def build(base, source, title, version, out, chip='auto', log=print, *, keys=Non
                 report['extracted_module_checks']=verify_built_modules(root,cache,title,version,p,experimental)
                 result=validate_ipa(ipa)
                 verify_bundle(result,title)
-                if shared_cache:reliability.finish_cache(cache,cache_identity)
+                if shared_cache:report['cache_manifest']=reliability.finish_cache(cache,cache_identity,emit)
                 os.replace(ipa,final_ipa)
                 report['ipa']=result;report['status']='ipa_structurally_valid'
                 emit('[Output] '+str(final_ipa)+' — IPA structure verified; signing and gameplay untested.')

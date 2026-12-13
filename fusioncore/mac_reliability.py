@@ -68,29 +68,46 @@ def _atomic_json(path, data):
             os.unlink(temp)
 
 
+def _linked(path):
+    return path.is_symlink() or (hasattr(path, 'is_junction') and path.is_junction())
+
+
+def _snapshot(path, identity, emit):
+    from .windows_build import input_fingerprint
+    def progress(size, count, seconds):
+        emit(f'[Integrity] Cache · {size/GIB:.2f} GiB, {count} files, {seconds:.0f}s')
+    return dict(schema=2, identity=identity, validated=True,
+                files=input_fingerprint(path, progress=progress))
+
+
 def begin_cache(parent, identity, emit=print):
     """Reuse only a cache marked after a validated build; preserve suspect data."""
     if not re.fullmatch(r'[0-9a-f]{64}', identity):
         raise ValueError('Invalid cache identity')
     parent = Path(parent)
-    if parent.is_symlink():
+    if _linked(parent):
         raise ValueError('Refusing symlinked cache directory')
     parent.mkdir(parents=True, exist_ok=True)
     path = parent / identity
     marker = path / MARKER
-    if path.is_symlink():
+    if _linked(path):
         raise ValueError('Refusing symlinked work cache')
     if path.exists():
         if not path.is_dir():
             raise ValueError('Work cache is not a directory')
-        try:
-            valid = not marker.is_symlink() and marker.is_file() and marker.stat().st_size < 4096 and json.loads(marker.read_text(encoding='utf-8')) == {'identity': identity, 'validated': True}
-        except (OSError, ValueError):
-            valid = False
+        valid = False
+        if not marker.is_symlink() and marker.is_file() and marker.stat().st_size < 4096:
+            try:
+                record = json.loads(marker.read_text(encoding='utf-8'))
+                # Consume the marker before scanning or changing any work file.
+                # If this process dies midway the next run starts clean.
+                marker.unlink()
+                valid = (isinstance(record, dict) and record.get('schema') == 2
+                         and record.get('identity') == identity
+                         and record == _snapshot(path, identity, emit))
+            except (OSError, ValueError, RuntimeError, RecursionError):
+                valid = False
         if valid:
-            # Remove the success marker before modifying cached state. An interrupted
-            # build cannot be mistaken for a validated cache on the next attempt.
-            marker.unlink()
             emit('[Cache] Reusing previously validated work directory')
         else:
             old = parent / (identity + '.incomplete-' + uuid.uuid4().hex)
@@ -100,11 +117,22 @@ def begin_cache(parent, identity, emit=print):
     return path
 
 
-def finish_cache(path, identity):
+def finish_cache(path, identity, emit=print):
     path = Path(path)
-    if path.is_symlink() or path.name != identity or not re.fullmatch(r'[0-9a-f]{64}', identity):
+    if _linked(path) or path.name != identity or not re.fullmatch(r'[0-9a-f]{64}', identity):
         raise ValueError('Invalid cache location')
-    _atomic_json(path / MARKER, {'identity': identity, 'validated': True})
+    marker = path / MARKER
+    if marker.is_symlink() or marker.exists():
+        raise ValueError('Unexpected work cache marker')
+    try:
+        record = _snapshot(path, identity, emit)
+        _atomic_json(marker, record)
+    except (OSError, ValueError, RuntimeError):
+        # Broken links, changed files or disk pressure must disable reuse
+        # without discarding a separately validated game package.
+        emit('[Warning] Work files could not be fingerprinted. Cache reuse disabled.')
+        return None
+    return record['files']
 
 
 def failure_report(report, exc, stage, started, keys=None):
