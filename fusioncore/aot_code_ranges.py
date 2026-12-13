@@ -35,3 +35,78 @@ def check_dynamic_ranges(module, image, ranges):
         if any(modoff <= i < modoff + 28 for i in offsets):
             raise TranslationError('Selected code overlaps MOD0 header')
     return offsets
+
+
+def reachable_ranges(code, *, forbidden=(), kernel=False):
+    """Discover a conservative direct-control-flow closure from byte offset 0.
+
+    Only the supported direct branch families are traversed. Indirect calls
+    and jumps need explicit ranges; do not guess their destinations. The AOT
+    emitter subsequently validates every discovered instruction. A reachable
+    ordinary word is not independently proven to be code by this analysis.
+    """
+    import struct
+    if not isinstance(code,bytes):
+        raise TranslationError('Expected immutable A64 text bytes')
+    code_offsets(len(code))
+    blocked=set()
+    for a,b in forbidden:
+        if type(a) is not int or type(b) is not int or a<0 or b<=a or a%4 or b%4:
+            raise TranslationError('Invalid excluded range')
+        blocked.update(range(a,min(b,len(code)),4))
+    visited=set()
+    todo=[0]
+
+    def signed(x,n):
+        return (x^(1<<(n-1)))-(1<<(n-1))
+
+    while todo:
+        at=todo.pop()
+        if at in visited:continue
+        if at<0 or at+4>len(code) or at%4:
+            raise TranslationError('Reachable control flow leaves the text region')
+        if at in blocked:
+            raise TranslationError('Reachable control flow enters excluded metadata')
+        visited.add(at)
+        w=struct.unpack_from('<I',code,at)[0]
+        branch=w&0xfffffc1f
+        if branch==0xd65f0000:
+            if (w>>5)&31==31:raise TranslationError('Invalid return register')
+            continue
+        if branch in (0xd61f0000,0xd63f0000):
+            raise TranslationError('Indirect jump/call requires explicit code ranges')
+        if kernel and w&0xffe0001f==0xd4000001 and (w>>5)&0xffff==7:
+            continue
+        if w&0x7c000000==0x14000000:
+            todo.append(at+4*signed(w&0x3ffffff,26))
+            if w>>31:todo.append(at+4) # BL: return continuation
+            continue
+        if w&0xff000010==0x54000000 or w&0x7e000000==0x34000000:
+            todo.append(at+4*signed((w>>5)&0x7ffff,19))
+        elif w&0x7e000000==0x36000000:
+            todo.append(at+4*signed((w>>5)&0x3fff,14))
+        todo.append(at+4)
+
+    runs=[]
+    for at in sorted(visited):
+        if runs and runs[-1][1]==at:
+            runs[-1]=(runs[-1][0],at+4)
+        else:runs.append((at,at+4))
+    return tuple(runs)
+
+
+def dynamic_reachable_ranges(module,image,*,kernel=False):
+    """Exclude the known MOD0 pointer and header before exploring code."""
+    import struct
+    if not module.dynamic_metadata:
+        return reachable_ranges(image.text,kernel=kernel)
+    if len(image.text)<8:raise TranslationError('Missing MOD0 pointer')
+    modoff=struct.unpack_from('<I',image.text,4)[0]
+    # A MOD0 in rodata is outside text. Only exclude its overlap with text,
+    # rounding outward to instruction alignment.
+    forbidden=[(4,8)]
+    if modoff<len(image.text):
+        forbidden.append((modoff&~3,(modoff+28+3)&~3))
+    ranges=reachable_ranges(image.text,forbidden=forbidden,kernel=kernel)
+    check_dynamic_ranges(module,image,ranges)
+    return ranges

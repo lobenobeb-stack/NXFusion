@@ -82,6 +82,9 @@ def main():
     f.add_argument('--title-id', required=True); f.add_argument('--version', required=True); f.add_argument('--out', type=Path, required=True); f.add_argument('--keys', type=Path)
     aot = sub.add_parser('aot-source', help='Compile a small closed raw ARM64 instruction region to independent C++ source')
     aot.add_argument('source',type=Path);aot.add_argument('--out',type=Path,required=True);aot.add_argument('--kernel-events',action='store_true',help='Enable bounded single-threaded event SVC subset')
+    aot.add_argument('--reachable',action='store_true',help='Discover a closed direct-branch code region automatically; indirect branches require explicit ranges')
+    da=sub.add_parser('aot-dynamic-reachable',help='Translate one bounded dynamic NSO with automatic direct-flow code selection')
+    da.add_argument('source',type=Path);da.add_argument('--out',type=Path,required=True);da.add_argument('--kernel-events',action='store_true')
     sm = sub.add_parser('smoke-ipa', help='Compile original ARM64 test into an iOS IPA; not a game')
     for opt in ('clang','linker','sdk','out'):sm.add_argument('--'+opt,type=Path,required=True)
     gpu = sub.add_parser('gpu-probe-ipa',help='Build original iPhone GPU diagnostic app; not a game')
@@ -130,9 +133,21 @@ def main():
         if a.command=='aot-source':
             from .aot import translate_region
             if a.source.stat().st_size>16384:raise ValueError('Region exceeds 16 KiB AOT budget')
-            generated=translate_region(a.source.read_bytes(),kernel=a.kernel_events)
+            code=a.source.read_bytes()
+            ranges=None
+            if a.reachable:
+                from .aot_code_ranges import reachable_ranges
+                ranges=reachable_ranges(code,kernel=a.kernel_events)
+            generated=translate_region(code,kernel=a.kernel_events,code_ranges=ranges)
             with a.out.open('x',encoding='utf-8') as f:f.write(generated)
             print(f'Generated independent C++ region: {a.out}. Not a complete game.')
+        elif a.command=='aot-dynamic-reachable':
+            from .aot_image import MAX_FILE
+            from .aot_dynamic_next import translate_dynamic_reachable
+            with a.source.open('rb') as f:raw=f.read(MAX_FILE+1)
+            generated=translate_dynamic_reachable('main',raw,kernel=a.kernel_events)
+            with a.out.open('x',encoding='utf-8') as f:f.write(generated)
+            print(f'Generated bounded dynamic NSO C++ region: {a.out}. Not a complete game.')
         elif a.command=='import-gpu-report':
             from .gpu_probe import import_device_report
             report=import_device_report(a.build_report,a.device_report,a.ipa)
