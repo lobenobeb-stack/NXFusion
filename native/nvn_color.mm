@@ -27,6 +27,8 @@ bool supported(MTLPixelFormat format) {
 @implementation FXNvnColorPass {
     id<MTLRenderPipelineState> _pipeline;
     id<MTLRenderPipelineState> _indexed;
+    id<MTLRenderPipelineState> _indexedStraight;
+    id<MTLRenderPipelineState> _indexedPremultiplied;
     id<MTLRenderPipelineState> _straight;
     id<MTLRenderPipelineState> _premultiplied;
     id<MTLSamplerState> _sampler;
@@ -60,8 +62,14 @@ bool supported(MTLPixelFormat format) {
     descriptor.vertexFunction = [library newFunctionWithName:@"fusion_nvn_indexed_vertex"];
     descriptor.fragmentFunction = [library newFunctionWithName:@"fusion_nvn_indexed_color"];
     color.blendingEnabled = NO;
-    if (descriptor.vertexFunction && descriptor.fragmentFunction)
+    if (descriptor.vertexFunction && descriptor.fragmentFunction) {
         _indexed = [library.device newRenderPipelineStateWithDescriptor:descriptor error:nullptr];
+        color.blendingEnabled = YES;
+        color.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+        _indexedStraight = [library.device newRenderPipelineStateWithDescriptor:descriptor error:nullptr];
+        color.sourceRGBBlendFactor = MTLBlendFactorOne;
+        _indexedPremultiplied = [library.device newRenderPipelineStateWithDescriptor:descriptor error:nullptr];
+    }
     MTLSamplerDescriptor* sampler = [MTLSamplerDescriptor new];
     sampler.minFilter = sampler.magFilter = MTLSamplerMinMagFilterNearest;
     sampler.mipFilter = MTLSamplerMipFilterNearest;
@@ -97,6 +105,7 @@ bool supported(MTLPixelFormat format) {
         src.device != command.device || dst.device != command.device)
         return reject(error, @"Invalid command buffer or mismatched device");
     if (src == dst || src.parentTexture || dst.parentTexture || src.buffer || dst.buffer ||
+        src.heap || dst.heap ||
         src.hazardTrackingMode == MTLHazardTrackingModeUntracked ||
         dst.hazardTrackingMode == MTLHazardTrackingModeUntracked ||
         src.textureType != MTLTextureType2D || dst.textureType != MTLTextureType2D ||
@@ -136,10 +145,28 @@ bool supported(MTLPixelFormat format) {
         indices:(const uint16_t*)indices indexCount:(NSUInteger)indexCount
         level:(uint32_t)mip scissor:(MTLScissorRect)scissor
         channels:(const uint8_t*)rgba error:(NSError**)error {
+    return [self drawIndexed:command source:src destination:dst vertices:vertices vertexCount:vertexCount
+                 indices:indices indexCount:indexCount level:mip scissor:scissor channels:rgba
+                   blend:FXNvnBlendReplace error:error];
+}
+
+- (BOOL)drawIndexed:(id<MTLCommandBuffer>)command
+        source:(id<MTLTexture>)src destination:(id<MTLTexture>)dst
+        vertices:(const FXNvnVertex*)vertices vertexCount:(NSUInteger)vertexCount
+        indices:(const uint16_t*)indices indexCount:(NSUInteger)indexCount
+        level:(uint32_t)mip scissor:(MTLScissorRect)scissor
+        channels:(const uint8_t*)rgba blend:(FXNvnBlendMode)blend error:(NSError**)error {
     if (error) *error = nil;
-    if (!_indexed) return reject(error, @"Indexed color pipeline unavailable");
+    id<MTLRenderPipelineState> pipeline = nil;
+    switch (blend) {
+        case FXNvnBlendReplace: pipeline = _indexed; break;
+        case FXNvnBlendStraightAlpha: pipeline = _indexedStraight; break;
+        case FXNvnBlendPremultipliedAlpha: pipeline = _indexedPremultiplied; break;
+        default: return reject(error, @"Unsupported indexed blend mode");
+    }
+    if (!pipeline) return reject(error, @"Requested indexed blend pipeline unavailable");
     if (!command || command.status != MTLCommandBufferStatusNotEnqueued ||
-        command.device != _indexed.device || !src || !dst ||
+        command.device != pipeline.device || !src || !dst ||
         src.device != command.device || dst.device != command.device)
         return reject(error, @"Invalid command buffer or mismatched device");
     if (src == dst || src.parentTexture || dst.parentTexture || src.buffer || dst.buffer ||
@@ -184,7 +211,7 @@ bool supported(MTLPixelFormat format) {
     pass.colorAttachments[0].storeAction=MTLStoreActionStore;
     id<MTLRenderCommandEncoder> encoder=[command renderCommandEncoderWithDescriptor:pass];
     if (!encoder) return reject(error, @"Unable to create indexed render encoder");
-    [encoder setRenderPipelineState:_indexed];
+    [encoder setRenderPipelineState:pipeline];
     [encoder setCullMode:MTLCullModeNone];
     [encoder setScissorRect:scissor];
     [encoder setVertexBytes:expanded.data() length:indexCount*sizeof(FXNvnVertex) atIndex:0];

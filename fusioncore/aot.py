@@ -207,11 +207,12 @@ def decode_masks(n, imms, immr, bits, *, logical):
     top=(1<<(d+1))-1
     return (sum(element<<i for i in range(0,bits,size)),sum(top<<i for i in range(0,bits,size)))
 
-def translate_region(code, *, kernel=False, paged_memory=False, _image=None, code_ranges=None):
+def translate_region(code, *, kernel=False, paged_memory=False, _image=None, code_ranges=None, fast_dispatch=False):
     if not code or len(code)%4 or len(code)>16384:
         raise TranslationError('Expected 1–4096 aligned A64 instructions')
     base=0 if _image is None else _image.base
     if _image is not None and (not paged_memory or code!=_image.text):raise TranslationError("Invalid image translation context")
+    if fast_dispatch and _image is not None:raise TranslationError('Fast dispatch currently supports raw regions only')
     selected=set(code_offsets(len(code),code_ranges))
     rows=[]
     def branch(pc,delta):
@@ -346,8 +347,23 @@ def translate_region(code, *, kernel=False, paged_memory=False, _image=None, cod
                     raise TranslationError('Unsupported overlapping writeback register')
             s=f'if(!s.single({rd},{rn},{off},{size},{mode},{opc}))return 2;'
         if s is None:raise TranslationError(f'Unsupported instruction 0x{w:08x} at byte 0x{pc:x}')
-        rows.append(f'case {pc}:{{{s}{go}}}')
-    return ('#define FUSION_GUEST_BYTES 65536\n' if paged_memory else '')+(RUNTIME if _image is None else image_runtime(RUNTIME,_image))+'\n'.join(rows)+'\ndefault:return 3;}}}\n'
+        if fast_dispatch:
+            # Keep every legal entry address and charge every instruction.
+            # Consecutive ordinary instructions can execute without redispatch.
+            if go==f'pc={nxt};break;' and nxt-base in selected:
+                go=f'pc={nxt};[[fallthrough]];'
+            rows.append(f'case {pc}:{{if(!budget--)return 1;{s}{go}}}')
+        else:
+            rows.append(f'case {pc}:{{{s}{go}}}')
+    runtime=RUNTIME if _image is None else image_runtime(RUNTIME,_image)
+    footer='\ndefault:return 3;}}}\n'
+    if fast_dispatch:
+        anchor='for(;;){if(!budget--)return 1;switch(pc){'
+        if runtime.count(anchor)!=1:raise TranslationError('Unexpected dispatch runtime layout')
+        runtime=runtime.replace(anchor,'for(;;){switch(pc){',1)
+        # The old loop checks the budget before rejecting an invalid PC.
+        footer='\ndefault:return budget?3:1;}}}\n'
+    return ('#define FUSION_GUEST_BYTES 65536\n' if paged_memory else '')+runtime+'\n'.join(rows)+footer
 
 # Original fixture: stack frame, loop, memory round-trip, return (arg+3).
 # sub sp,sp,#16; movz x1,#3; add x0,x0,#1; subs x1,x1,#1;
