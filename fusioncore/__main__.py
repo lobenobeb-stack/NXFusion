@@ -107,7 +107,7 @@ def main():
     av=sub.add_parser('astc-verify',help='Verify decoded ASTC against source BC using an installed Arm astcenc')
     av.add_argument('source',type=Path);av.add_argument('astc',type=Path);av.add_argument('--format',choices=['bc1','bc2','bc3'],required=True);av.add_argument('--width',type=int,required=True);av.add_argument('--height',type=int,required=True);av_dec=av.add_mutually_exclusive_group(required=True);av_dec.add_argument('--decoder',type=Path);av_dec.add_argument('--mesa',action='store_true');av.add_argument('--max-error',type=int,default=24)
     ws=sub.add_parser('windows-setup',help='Create a pinned local Windows source fork')
-    ws.add_argument('--dest',type=Path,required=True);ws.add_argument('--from-checkout',type=Path)
+    ws.add_argument('--dest',type=Path,required=True);ws.add_argument('--from-checkout',type=Path);ws.add_argument('--gpu-astc',action='store_true',help='Prepare the reviewed optional GPU texture hook')
     wd=sub.add_parser('windows-doctor',help='Run native Windows dependency checks');wd.add_argument('engine',type=Path)
     wc=sub.add_parser('windows-catalog',help='Index actual Windows source profiles');wc.add_argument('engine',type=Path);wc.add_argument('--out',type=Path,required=True)
     ra=sub.add_parser('renderer-audit',help='Read-only audit of reviewed Windows NVN texture source')
@@ -120,7 +120,7 @@ def main():
     ri.add_argument('engine',type=Path);ri.add_argument('--out',type=Path,required=True);ri.add_argument('--compiler',type=Path);ri_dec=ri.add_mutually_exclusive_group(required=True);ri_dec.add_argument('--decoder',type=Path);ri_dec.add_argument('--mesa',action='store_true')
     gc=sub.add_parser('windows-game-check',help='Check actual dump title, update, and executable build IDs against the installed profile');gc.add_argument('source',type=Path);gc.add_argument('--engine',type=Path,required=True);gc.add_argument('--title-id',required=True);gc.add_argument('--version',required=True)
     wb=sub.add_parser('windows-build',help='Compile locally via the pinned Windows runtime source fork')
-    wb.add_argument('source',type=Path);wb.add_argument('--engine',type=Path,required=True);wb.add_argument('--title-id',required=True);wb.add_argument('--version',required=True);wb.add_argument('--out',type=Path,required=True);wb.add_argument('--keys',type=Path);wb.add_argument('--workers',type=int,default=1);wb.add_argument('--experimental',action='store_true')
+    wb.add_argument('source',type=Path);wb.add_argument('--engine',type=Path,required=True);wb.add_argument('--title-id',required=True);wb.add_argument('--version',required=True);wb.add_argument('--out',type=Path,required=True);wb.add_argument('--keys',type=Path);wb.add_argument('--workers',type=int,default=1);wb.add_argument('--experimental',action='store_true');wb.add_argument('--gpu-astc',action=argparse.BooleanOptionalAction,default=None,help='Enable or disable GPU texture conversion on a reviewed hooked engine')
     gd=sub.add_parser('import-gpu-report',help='Match an iPhone synthetic diagnostic report to its original IPA')
     gd.add_argument('device_report',type=Path);gd.add_argument('--build-report',type=Path,required=True);gd.add_argument('--ipa',type=Path,required=True)
     va=sub.add_parser('verify-build',help='Check an IPA against its build report and read every ZIP member')
@@ -167,7 +167,7 @@ def main():
             if report['status'] not in ('reviewed_source_present','reviewed_experimental_patch_present'):p.exit(2,'Renderer source not verified. No changes applied.\n')
         elif a.command.startswith('windows-'):
             from . import windows_build as w
-            if a.command=='windows-setup':print(json.dumps(w.setup(a.dest,a.from_checkout),indent=2))
+            if a.command=='windows-setup':print(json.dumps(w.setup(a.dest,a.from_checkout,gpu_astc=a.gpu_astc),indent=2))
             elif a.command=='windows-doctor':p.exit(w.doctor(a.engine))
             elif a.command=='windows-game-check':
                 from .game_compat import audit
@@ -176,7 +176,7 @@ def main():
                 data=w.profiles(a.engine)
                 with a.out.open('x',encoding='utf-8') as f:json.dump(data,f,indent=2)
                 print(f"{data['profile_count']} source profiles, not verified playable")
-            else:print('Job report:',w.build(a.engine,a.source,a.title_id,a.version,a.out,a.keys,a.workers,a.experimental))
+            else:print('Job report:',w.build(a.engine,a.source,a.title_id,a.version,a.out,a.keys,a.workers,a.experimental,gpu_astc=a.gpu_astc))
         elif a.command in ('p3r-install-experiment','p3r-check-experiment'):
             from .p3r_patch import install,preflight
             job,report=preflight(a.engine,a.module,a.out)

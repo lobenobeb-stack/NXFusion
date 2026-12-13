@@ -104,7 +104,8 @@ int main(int argc,const char** argv){@autoreleasepool{try{
         const float values[] = {-4.0f, -0.25f, 0.25f, 4.0f};
         const float factors[] = {1.0f, 1.0f, 0.5f, 1.0f};
         // Last two threads are inside count but beyond the bound texture.
-        const float expected[] = {0.125f, 0.5f, 0.5f, 1.0f};
+        // Exercise both outcomes of the generated comparison/select.
+        const float expected[] = {-0.125f, -0.5f, 0.5f, 1.0f};
         const float red[] = {0.125f,0.25f};
         auto descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Float
                                                                             width:1 height:2 mipmapped:NO];

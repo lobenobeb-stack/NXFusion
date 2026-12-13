@@ -3,13 +3,13 @@ from pathlib import Path
 from fusioncore.build import validate_ipa, BuildError
 
 class IPA(unittest.TestCase):
-    def fixture(self,p,platforms=(2,),entry=True,symlink=False):
+    def fixture(self,p,platforms=(2,),entry=True,symlink=False,extra_executable=b''):
         commands=[struct.pack('<6I',0x32,24,n,0,0,0) for n in platforms]
         if entry:commands.append(struct.pack('<IIQQ',0x80000028,24,0,0))
         raw=b''.join(commands)
         with zipfile.ZipFile(p,'w') as z:
             z.writestr('Payload/A.app/Info.plist',plistlib.dumps({'CFBundleExecutable':'A'}))
-            z.writestr('Payload/A.app/A',struct.pack('<8I',0xfeedfacf,0x100000c,0,2,len(commands),len(raw),0,0)+raw)
+            z.writestr('Payload/A.app/A',struct.pack('<8I',0xfeedfacf,0x100000c,0,2,len(commands),len(raw),0,0)+raw+extra_executable)
             if symlink:
                 info=zipfile.ZipInfo('Payload/A.app/link');info.create_system=3;info.external_attr=(stat.S_IFLNK|0o777)<<16;z.writestr(info,'other')
     def test_conflicting(self):

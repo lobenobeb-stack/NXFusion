@@ -48,7 +48,12 @@ def generate_sources(dest):
         {'id': 'v4', 'op': 'fma', 'a': 'v3', 'b': 'v1', 'c': 'input'},
         {'id': 'v5', 'op': 'saturate', 'a': 'v4'},
         {'id': 'v6', 'op': 'texel', 'slot': 0, 'channel': 0},
-        {'id': 'v7', 'op': 'add', 'a': 'v5', 'b': 'v6'}], 'result': 'v7'}), encoding='utf-8')
+        {'id': 'v7', 'op': 'add', 'a': 'v5', 'b': 'v6'},
+        {'id': 'v8', 'op': 'const', 'value': 0},
+        {'id': 'v9', 'op': 'lt', 'a': 'input', 'b': 'v8'},
+        {'id': 'v10', 'op': 'sub', 'a': 'v8', 'b': 'v7'},
+        {'id': 'v11', 'op': 'select', 'condition': 'v9', 'a': 'v10', 'b': 'v7'}],
+        'result': 'v11'}), encoding='utf-8')
     # Compile the inserted Objective-C code with the upstream C ABI. This
     # checks the hook independently of the game's profile and Metal 4 host.
     hook = dest / 'nvn-hook.m'

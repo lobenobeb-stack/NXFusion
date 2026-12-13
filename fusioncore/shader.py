@@ -10,6 +10,8 @@ def emit_msl(ir):
     The caller must bind at least count elements at every live array binding.
     A texel reads one channel from a 2D float-compatible texture at mip 0.
     Thread IDs address texels in row-major order. Out-of-range reads return zero.
+    Comparisons produce float 0 or 1; select chooses a for nonzero condition,
+    b otherwise. Arithmetic follows Metal float semantics, not guest FP flags.
     """
     if (not isinstance(ir, dict) or set(ir) != {'ops', 'result'} or
             not isinstance(ir['ops'], list) or len(ir['ops']) > 512):
@@ -17,7 +19,9 @@ def emit_msl(ir):
     seen = {'input'}
     definitions = []
     infix = {'add': '+', 'sub': '-', 'mul': '*', 'div': '/'}
-    unary = {'abs': 'fabs', 'sqrt': 'sqrt', 'rsqrt': 'rsqrt', 'saturate': 'saturate'}
+    unary = {'abs': 'fabs', 'sqrt': 'sqrt', 'rsqrt': 'rsqrt', 'saturate': 'saturate',
+             'floor': 'floor', 'ceil': 'ceil', 'trunc': 'trunc'}
+    comparisons = {'lt': '<', 'le': '<=', 'eq': '==', 'ne': '!=', 'ge': '>=', 'gt': '>'}
 
     for op in ir['ops']:
         if not isinstance(op, dict) or not isinstance(op.get('id'), str):
@@ -50,10 +54,12 @@ def emit_msl(ir):
         else:
             if kind in unary:
                 keys = ('a',)
-            elif kind in infix or kind in ('min', 'max'):
+            elif kind in infix or kind in comparisons or kind in ('min', 'max'):
                 keys = ('a', 'b')
-            elif kind == 'fma':
+            elif kind in ('fma', 'mix'):
                 keys = ('a', 'b', 'c')
+            elif kind == 'select':
+                keys = ('condition', 'a', 'b')
             else:
                 raise ValueError('Unsupported shader operation')
             if fields != set(keys):
@@ -63,6 +69,10 @@ def emit_msl(ir):
                 raise ValueError('Undefined shader operand')
             if kind in infix:
                 expr = f'{refs[0]} {infix[kind]} {refs[1]}'
+            elif kind in comparisons:
+                expr = f'({refs[0]} {comparisons[kind]} {refs[1]}) ? 1.0f : 0.0f'
+            elif kind == 'select':
+                expr = f'({refs[0]} != 0.0f) ? {refs[1]} : {refs[2]}'
             else:
                 expr = f'{unary.get(kind, kind)}({", ".join(refs)})'
         seen.add(dst)

@@ -644,10 +644,11 @@ class Studio(AnalysisStudio):
         if messagebox.askyesno('Local checkout','Reuse a trusted checkout of the reviewed Windows source instead of downloading?'):
             ref=filedialog.askdirectory(title='Select trusted Windows source checkout')
             if not ref:return
+        gpu_astc=messagebox.askyesno('GPU texture conversion','Prepare the optional reviewed GPU texture hook? CPU fallback remains available; device gameplay is not yet certified.')
         dest=Path(parent)/'NXFusion-Windows-047'
         self.data['windows_engine']=str(dest);save_state(self.path,self.data)
         def work():
-            setup(dest,ref,log=lambda line:self.events.put(('line',line)))
+            setup(dest,ref,log=lambda line:self.events.put(('line',line)),gpu_astc=gpu_astc)
             return ('Windows runtime source ready. Run Windows tool check next.',str(dest))
         self.run('Setting up local Windows source fork',work)
     def start_windows_doctor(self):
@@ -712,7 +713,7 @@ class Studio(AnalysisStudio):
         from fusioncore.nvn_gpu_patch import install
         root=self.choose_windows_engine()
         if not root:return
-        if not messagebox.askyesno('GPU renderer source','Restore the original renderer source?' if remove else 'Install the opt-in GPU hook into the exact reviewed source? It is disabled by default, and Apple compilation and gameplay are unverified. Rebuild is required.'):
+        if not messagebox.askyesno('GPU renderer source','Restore the original renderer source?' if remove else 'Install the reviewed GPU hook into this source checkout? Subsequent local Windows builds automatically request GPU conversion; CPU fallback remains available. Rebuild and device testing are required.'):
             return
         def work():
             result=install(root,remove);self.events.put(('line',str(result)))

@@ -25,9 +25,9 @@ On eligible devices without native BC support the hook handles linear-color BC1�
 
 ## Metal pipeline and render pass
 
-`fx_cached_compute091` checks an eight-entry in-memory cache before compiling. Its key includes the actual device, source and entry digest, OS and private directory. Concurrent callers reuse an in-progress build for the same key. Failed builds are removed. A resident hit reports route 3, distinct from the verified binary archive hit at route 2. Call `fx_clear_compute_cache()` on memory pressure. Existing callers retain their pipelines.
+`fx_cached_compute091` checks an eight-entry in-memory cache before compiling. Its key includes the actual device, source and entry digest, OS and private directory. Concurrent callers reuse an in-progress build for the same key. Failed builds are removed. A resident hit reports route 3, distinct from the verified binary archive hit at route 2. Call `fx_clear_compute_cache()` on memory pressure. Existing callers retain their pipelines. The texture upload test requires correct GPU output, ASTC routing and resident reuse, including when disk storage is unavailable. It reports unverified archive hits separately from pixel correctness; the dedicated binary archive validation remains strict.
 
-For a cropped color copy, create one `FXNvnColorPass` from a library compiled from `native/nvn_color.metal`. Supply a shader-readable 2D source such as the output of `metal_nvn_texture`, a separate linear RGBA8 render target, mip, top-left source origin and four selector bytes (R, G, B, A, zero and one use 0–5 respectively). The destination dimensions define the crop. The pass binds its texture, sampler and constants, then ends its encoder. The caller supplies a command buffer before enqueue, outside any active encoder, and owns submission, resource lifetime and completion. Use distinct tracked resources without aliased storage. This is a copy pass for the independent bridge. It does not implement arbitrary NVN draws, blending, depth or multisampling.
+For a cropped color copy, create one `FXNvnColorPass` from a library compiled from `native/nvn_color.metal`. Supply a shader-readable 2D source such as the output of `metal_nvn_texture`, a separate linear RGBA8 render target, mip, top-left source origin and four selector bytes (R, G, B, A, zero and one use 0–5 respectively). The destination dimensions define the crop. The pass binds its texture, sampler and constants, then ends its encoder. The caller supplies a command buffer before enqueue, outside any active encoder, and owns submission, resource lifetime and completion. Use distinct tracked resources without aliased storage. This pass also accepts an explicit `FXNvnBlendMode`: replace, straight-source-alpha over a premultiplied destination, or premultiplied-source-alpha over a premultiplied destination. Alpha blending loads previously initialized RGBA8 destination contents and accumulates alpha with source-over factors. The old copy method still overwrites. Optional pipelines are cached per pass, and unavailable/unknown blend modes fail before encoding. GPU readback regression tests cover both modes and invalid mode rejection. This does not implement arbitrary NVN draws, guest blend-state decoding, depth or multisampling.
 
 ## Translation coverage
 
@@ -35,7 +35,7 @@ The independent static recompiler now accepts NEON integer `MUL/MLA/MLS`, signed
 
 The independent ARM64 translator handles scalar single and double precision `FSQRT`, `FCMP` and `FCSEL`. Square root and comparison support normal finite inputs and signed zeros. Unsupported arithmetic inputs return status 6. Selection copies the chosen register bits. The translator does not emulate all FPCR modes or floating-point exceptions.
 
-`fusioncore.shader.emit_msl` translates the project's scalar SSA operations to Metal compute source. Guest shader binary decoding is outside this interface. Bind input and output float arrays at indices 0 and 1, a 32-bit element count at 2 and live read-only float arrays at indices 3–30. Each array must contain at least the requested element count. For a `texel` operation, bind a float-compatible 2D texture at the specified texture slot (0–15) and choose a channel (0–3). The thread index traverses mip zero in row-major order. Reads past its last row return zero. Live reads from one slot share a single fetch.
+`fusioncore.shader.emit_msl` translates the project's scalar SSA operations to Metal compute source. Guest shader binary decoding is outside this interface. Bind input and output float arrays at indices 0 and 1, a 32-bit element count at 2 and live read-only float arrays at indices 3–30. Each array must contain at least the requested element count. For a `texel` operation, bind a float-compatible 2D texture at the specified texture slot (0–15) and choose a channel (0–3). The thread index traverses mip zero in row-major order. Reads past its last row return zero. Live reads from one slot share a single fetch. Explicit SSA comparisons (lt/le/eq/ne/ge/gt) return 0 or 1, and select chooses between two defined operands based on a nonzero condition. Floor, ceil, trunc and mix are also supported. The generated GPU fixture covers both outcomes of a signed comparison/select. These are explicit IR operations, not decoded guest shader instructions.
 
 ## Reproduce the CPU comparison
 
@@ -81,3 +81,59 @@ ctest --test-dir metal-build -C Release --output-on-failure -R '^metal_' --no-te
 ```
 
 The SDK job compiles the patched renderer, shaders and bridge. It probes the runner for an Apple family 3+ GPU and explicitly reports a skip if absent. The GPU tests check sampling, overlapping strips, BC7 output, compute bindings and the color pass. Device stability, frame rates and game compatibility require separate measurements.
+
+## NX18 X2.0.2 integration
+
+The reusable root `build.yml` template uses the already pinned NX18 revision
+[`672d855e`](https://github.com/kencalx/NX18/tree/672d855e36cf182402a01ad20d00730eec1712a0).
+Based on its [front-end contract](https://github.com/kencalx/NX18/blob/672d855e36cf182402a01ad20d00730eec1712a0/docs/frontends.md),
+the pinned release route now invokes the read-only identification mode before
+packing. NXFusion rejects inconsistent title/version metadata, reports the
+selected build/profile without retaining private paths or names in its JSON
+summary, and never treats compressed input with an unknown build ID as verified.
+The standalone legacy and default engine routes are unchanged. This integrates
+the public interface, not a wholesale copy of NX18's runtime. The upstream
+iPhone target requires A20-class hardware; it is not a solution for A13–A16.
+The template is separate from the installed private-IPA workflow.
+
+### Independent guest thread lifecycle
+
+The portable C++ cooperative scheduler supports explicit deferred creation
+(`create(context, false)`), `start(id)` and `close_unstarted(id)`. A dormant
+thread never executes until started; closing it releases its slot without
+executing the guest entry point. A scheduler with only dormant threads reports
+no runnable progress and can be resumed after an external start or close.
+Existing immediately-ready creation remains the default. Regression tests
+exercise 10,000 create/close cycles, stale IDs, deferred starts and finite
+timers alongside dormant threads.
+
+This is an original implementation inspired by the documented close-before-start
+lifecycle issue in [NX18 thread notes](https://github.com/kencalx/NX18/blob/672d855e36cf182402a01ad20d00730eec1712a0/docs/reference/threads.md).
+It is not an import of NX18's host pthread scheduler, does not implement
+multi-reference thread handles, and does not change the registered-game runtime.
+
+### Indexed textured geometry
+
+The independent color bridge also exposes `drawIndexed` with explicit XY/UV
+vertices, 16-bit indices, source mip, channel mapping and a destination
+scissor. It expands at most 192 validated indices to a bounded inline vertex
+buffer, rejects invalid indices/nonfinite coordinates and encodes a triangle
+list with tracked, separate textures. It loads the initialized render target,
+preserving pixels outside the scissor and geometry. The Metal readback fixture
+checks a clipped quad and rejects malformed geometry before encoding.
+This fixed-shader overwrite path is an independent primitive, not a guest
+command-stream decoder or general vertex/fragment shader translator.
+
+### Windows build integration
+
+The existing Studio Windows source setup offers an optional GPU texture hook
+for a new pinned checkout. The equivalent CLI setup option is `--gpu-astc`.
+Local builds automatically request the GPU conversion only when the source
+audit recognizes the reviewed hook. The CLI build option `--no-gpu-astc`
+retains the stock runtime setting. Explicitly requesting the GPU route on an
+unrecognized checkout fails closed. GPU-enabled builds use isolated work
+directories and pass the setting through the pinned Windows driver's
+`--env-file` interface. NXFusion verifies that the produced IPA actually
+contains the requested setting and both linked renderer string markers before marking it structurally valid. A second source audit rejects changes to the reviewed files during compilation. Marker presence is limited linkage evidence, not a GPU execution test. This
+does not prove that the shader ran on the phone; runtime capability checks
+and the original CPU fallback remain in place.

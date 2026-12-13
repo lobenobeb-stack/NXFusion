@@ -10,7 +10,7 @@ namespace fusion_guest {
 class GuestScheduler {
 public:
     static constexpr unsigned capacity=8, max_wait=64;
-    enum class Status { free, ready, running, sleeping, waiting, exited, faulted };
+    enum class Status { free, ready, running, sleeping, waiting, exited, faulted, created };
     enum class Action { next, yield, sleep, wait, exit, fault };
     enum class Outcome { complete, budget, deadlock, fault };
     struct Context {
@@ -67,12 +67,32 @@ public:
         return nullptr;
     }
     // Context setup/stack address validation belongs to the caller's VM.
-    uint64_t create(const Context& c) {
+    // Preserve existing immediately-ready creation; callers modeling a guest
+    // CreateThread/StartThread pair explicitly request deferred creation.
+    uint64_t create(const Context& c, bool start_immediately=true) {
         if(next_id_==UINT64_MAX)return 0;
         for(auto& t:threads_)if(t.status==Status::free) {
-            t=Thread{};t.id=next_id_++;t.ctx=c;t.status=Status::ready;return t.id;
+            t=Thread{};t.id=next_id_++;t.ctx=c;
+            t.status=start_immediately?Status::ready:Status::created;
+            return t.id;
         }
         return 0;
+    }
+    bool start(uint64_t id) {
+        if(!id)return false;
+        for(auto& t:threads_)if(t.id==id && t.status==Status::created) {
+            t.status=Status::ready;return true;
+        }
+        return false;
+    }
+    // Closing the last reference before StartThread releases the slot without
+    // invoking guest code. This subset does not model multiple handle refs.
+    bool close_unstarted(uint64_t id) {
+        if(!id)return false;
+        for(auto& t:threads_)if(t.id==id && t.status==Status::created) {
+            t=Thread{};return true;
+        }
+        return false;
     }
     bool reap(uint64_t id) {
         for(auto& t:threads_)if(t.id==id && (t.status==Status::exited||t.status==Status::faulted)) {
@@ -94,7 +114,7 @@ public:
                 const auto& t=threads_[i];
                 if(t.status==Status::faulted)return Outcome::fault;
                 if(t.status==Status::ready && selected==capacity)selected=i;
-                if(t.status==Status::ready||t.status==Status::waiting||t.status==Status::sleeping)live=true;
+                if(t.status==Status::ready||t.status==Status::waiting||t.status==Status::sleeping||t.status==Status::created)live=true;
                 if(t.status==Status::sleeping || (t.status==Status::waiting&&!t.forever)) {
                     finite=true;if(t.deadline<earliest)earliest=t.deadline;
                 }
@@ -102,6 +122,8 @@ public:
             if(!live)return Outcome::complete;
             if(!budget)return Outcome::budget;
             if(selected==capacity) {
+                // A created thread is not runnable. An external start/close
+                // can make progress possible on a subsequent run.
                 if(!finite)return Outcome::deadlock;
                 // No runnable threads: jump virtual time, never sleep the host.
                 tick_=earliest;continue;
