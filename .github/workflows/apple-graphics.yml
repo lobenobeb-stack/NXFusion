@@ -6,10 +6,17 @@ on:
         description: 'Run GPU fixtures on a larger GPU-enabled runner (may incur charges)'
         type: boolean
         default: false
+  pull_request:
+    paths:
+      - 'native/**'
+      - 'fusioncore/shader.py'
+      - 'ci/apple_graphics089.py'
+      - '.github/workflows/apple-graphics.yml'
   push:
     branches: [main]
     paths:
       - 'native/**'
+      - 'fusioncore/shader.py'
       - 'ci/apple_graphics089.py'
       - '.github/workflows/apple-graphics.yml'
 permissions:

@@ -8,7 +8,7 @@
 int main(int argc, char** argv) {
     @autoreleasepool {
         NSError* error = nil;
-        CHECK(argc == 2);
+        CHECK(argc == 2 || argc == 3);
         id<MTLDevice> device = MTLCreateSystemDefaultDevice();
         CHECK(device && [device supportsFamily:MTLGPUFamilyApple3]);
         NSString* code = [NSString stringWithContentsOfFile:[NSString stringWithUTF8String:argv[1]]
@@ -227,6 +227,29 @@ int main(int argc, char** argv) {
         for (unsigned y=0;y<4;++y) for (unsigned x=0;x<4;++x) {
             const uint8_t* expected=(x>=1&&x<=2&&y>=1&&y<=2)?fg:bg;
             CHECK(std::memcmp(canvas+4*(y*4+x),expected,4)==0);
+        }
+        if (argc==3) {
+            NSString* fragmentCode=[NSString stringWithContentsOfFile:[NSString stringWithUTF8String:argv[2]]
+                                                encoding:NSUTF8StringEncoding error:&error];
+            CHECK(fragmentCode);
+            auto fragmentLibrary=[device newLibraryWithSource:fragmentCode options:nil error:&error];
+            CHECK(fragmentLibrary);
+            CHECK(![[FXNvnColorPass alloc] initWithLibrary:library fragmentLibrary:library error:&error] && error);
+            auto program=[[FXNvnColorPass alloc] initWithLibrary:library fragmentLibrary:fragmentLibrary error:&error];
+            CHECK(program && !error);
+            for (unsigned i=0;i<16;++i) std::memcpy(canvas+4*i,bg,4);
+            [target replaceRegion:MTLRegionMake2D(0,0,4,4) mipmapLevel:0 withBytes:canvas bytesPerRow:16];
+            auto command=[queue commandBuffer];
+            CHECK([program drawIndexed:command source:green destination:target vertices:quad vertexCount:4
+                 indices:ix indexCount:6 level:0 scissor:clip channels:identity error:&error] && !error);
+            [command commit];[command waitUntilCompleted];
+            CHECK(command.status==MTLCommandBufferStatusCompleted);
+            [target getBytes:canvas bytesPerRow:16 fromRegion:MTLRegionMake2D(0,0,4,4) mipmapLevel:0];
+            const uint8_t magenta[]={255,0,255,255};
+            for (unsigned y=0;y<4;++y) for (unsigned x=0;x<4;++x) {
+                const uint8_t* expected=(x>=1&&x<=2&&y>=1&&y<=2)?magenta:bg;
+                CHECK(std::memcmp(canvas+4*(y*4+x),expected,4)==0);
+            }
         }
     }
     return 0;
