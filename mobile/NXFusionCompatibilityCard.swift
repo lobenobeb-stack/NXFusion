@@ -7,7 +7,8 @@ struct NXFusionCompatibilityCard: View {
     private var gpuText: String {
         guard let device else { return "No Metal device available" }
         if #available(iOS 26.0, *) {
-            if !device.supportsFamily(.metal4) { return "Metal 4 unavailable — game runtime unsupported" }
+            guard let family = MTLGPUFamily(rawValue: 5002), device.supportsFamily(family)
+            else { return "Metal 4 unavailable — game runtime unsupported" }
             return device.supportsBCTextureCompression
                 ? "Native BC textures available — preferred route"
                 : "Native BC unavailable — bundled engine fallback required"
