@@ -2,7 +2,7 @@
 import hashlib
 import os
 from pathlib import Path
-import shutil
+import tempfile
 import subprocess
 import sys
 
@@ -26,16 +26,44 @@ def prepare(base, run=subprocess.run):
     python = interpreter(base)
     env = environment()
     base.mkdir(parents=True, exist_ok=True)
-    if not python.is_file():
-        run([sys.executable, '-m', 'venv', str(python.parent.parent)], check=True, env=env)
+    created = not python.is_file()
     stamp = base / 'studio-requirements.sha256'
     req = ROOT / 'requirements.txt'
     digest = hashlib.sha256(req.read_bytes()).hexdigest()
-    check = [str(python), '-c', 'import tkinter, PIL, lz4, capstone, zstandard']
-    if not stamp.is_file() or stamp.read_text().strip() != digest or run(check, env=env).returncode:
-        run([str(python), '-m', 'pip', 'install', '--only-binary=:all:', '-r', str(req)], check=True, env=env)
-        run(check, check=True, env=env)
-        tmp = stamp.with_suffix('.tmp'); tmp.write_text(digest+'\n'); tmp.replace(stamp)
+    check = [str(python), '-I', '-c',
+             'import tkinter, PIL.Image, lz4.block, capstone, zstandard; '
+             'from cryptography.hazmat.primitives.asymmetric import ec; '
+             'from cryptography import x509; '
+             'import sys; sys.exit(0 if sys.version_info[:2] == (3,12) and capstone.cs_version()[0] == 5 else 1)']
+    try:
+        matches = stamp.read_text(encoding='ascii').strip() == digest
+    except (OSError, UnicodeError):
+        matches = False
+    repair = False
+    if not created and matches:
+        try:
+            if run(check, env=env, timeout=45).returncode == 0:
+                return python, env
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        repair = True
+    stamp.unlink(missing_ok=True)
+    if created or repair:
+        run([sys.executable, '-m', 'venv', str(python.parent.parent)], check=True, env=env)
+    install = [str(python), '-m', 'pip', 'install', '--only-binary=:all:']
+    if repair:
+        install.append('--force-reinstall')
+    run([*install, '-r', str(req)], check=True, env=env)
+    run(check, check=True, env=env, timeout=45)
+    fd, tmp = tempfile.mkstemp(dir=base, prefix='.studio-requirements-')
+    try:
+        with os.fdopen(fd, 'w', encoding='ascii') as stream:
+            stream.write(digest+'\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, stamp)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
     return python, env
 
 

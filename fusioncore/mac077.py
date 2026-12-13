@@ -85,14 +85,8 @@ def fetch(base,log=print):
 
 def prepare(base,log=print,*,install_brew=False):
     require_mac();slot,root,python=locations(base);root=fetch(base,log);env=environment(python)
-    recreated=not python.is_file()
-    if recreated:command([sys.executable,'-m','venv',python.parent.parent],slot,env,log)
-    stamp=slot/'dependencies.json'; expected={'pin':PIN,'packages':PACKAGES}
-    try:current=json.loads(stamp.read_text())
-    except (OSError,ValueError):current=None
-    if recreated or current!=expected:
-        stamp.unlink(missing_ok=True)
-        command([python,'-m','pip','install',*PACKAGES],slot,env,log);dump_json(stamp,expected)
+    from .dependencies import ensure
+    ensure(python, slot/'dependencies.json', {'pin': PIN, 'packages': PACKAGES}, env, command, log)
     if install_brew:
         brew=shutil.which('brew',path=env['PATH'])
         if not brew:raise BuildError('Install Homebrew from brew.sh and Xcode 27.2 from Apple before setup.')

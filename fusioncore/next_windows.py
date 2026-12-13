@@ -180,16 +180,8 @@ def prepare(base, log=print):
             if temp.exists():shutil.rmtree(temp)
     if git(checkout,'rev-parse','HEAD')!=PIN or git(checkout,'status','--porcelain','--untracked-files=no'):
         raise BuildError('Updated adapter contains unexpected tracked changes')
-    recreated=not python.is_file()
-    if recreated:checked([sys.executable,'-m','venv',python.parent.parent],slot,env,log)
-    stamp=slot/'dependencies-v1.json'
-    expected={'adapter':PIN,'packages':PACKAGES}
-    try:current=json.loads(stamp.read_text(encoding='utf-8'))
-    except (OSError,ValueError):current=None
-    if recreated or current!=expected:
-        stamp.unlink(missing_ok=True)
-        checked([python,'-m','pip','install',*PACKAGES],slot,env,log)
-        dump_json(stamp,expected)
+    from .dependencies import ensure
+    ensure(python, slot/'dependencies-v1.json', {'adapter': PIN, 'packages': PACKAGES}, env, checked, log)
     checked([python,checkout/'tools/engine.py','sync'],checkout,env,log)
     root=verify(checkout)
     return slot,checkout,python,root,env
