@@ -4,6 +4,15 @@ import Metal
 /// Reports this device's actual Metal capabilities, not a guessed chip name.
 struct NXFusionCompatibilityCard: View {
     private let device = MTLCreateSystemDefaultDevice()
+    private var engine: [String: String] {
+        Bundle.main.object(forInfoDictionaryKey: "NXFusionEngineInfo") as? [String: String] ?? [:]
+    }
+    private var catalogCount: Int? {
+        guard let root = Bundle.main.resourceURL,
+              let entries = try? FileManager.default.contentsOfDirectory(
+                at: root.appendingPathComponent("dm/games"), includingPropertiesForKeys: nil) else { return nil }
+        return entries.filter { FileManager.default.fileExists(atPath: $0.appendingPathComponent("game.tsv").path) }.count
+    }
     private var gpuText: String {
         guard let device else { return "No Metal device available" }
         if #available(iOS 26.0, *) {
@@ -21,9 +30,17 @@ struct NXFusionCompatibilityCard: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("NXFusion Mobile").font(.headline)
+            Text("NXFusion Mobile " + (engine["mobile_version"] ?? "")).font(.headline)
             Text(gpuText).font(.subheadline)
-            Text("Shader chain: 1c374d88f11f").font(.caption.monospaced())
+            Text("Installed shader chain: " + (engine["mobile_chain"] ?? "unknown")).font(.caption.monospaced())
+            Text("Reviewed upstream chain: " + (engine["reviewed_latest_chain"] ?? "unknown")).font(.caption.monospaced())
+            if let installed = engine["mobile_chain"], let reviewed = engine["reviewed_latest_chain"], installed != reviewed {
+                Text("A matched host and translator update is required before upgrading the engine.").font(.caption)
+            }
+            if let count = catalogCount {
+                Text("\(count) bundled game profiles · not a playable-game count").font(.caption)
+            }
+            Text("Game profile updates below are opt-in. They do not replace the runtime.").font(.caption)
             Text(hasP3RProfile ? "Persona 3 Reload: profile detected; iPhone boot unverified." : "Persona 3 Reload: no profile at the bundled game-table path.")
                 .font(.caption)
             Text("Known upstream blocker: Unreal's 62 GiB virtual reservation exceeds the documented iPhone alias layout. ASTC alone cannot fix this.")

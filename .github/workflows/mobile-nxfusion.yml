@@ -1,5 +1,9 @@
 name: NXFusion Mobile - device IPA candidate
 on:
+  pull_request:
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/mobile-nxfusion.yml'
   workflow_dispatch:
     inputs:
       draft:
@@ -21,7 +25,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 180
     permissions:
-      contents: write
+      contents: read
     defaults:
       run:
         shell: bash
@@ -77,10 +81,12 @@ jobs:
         run: cargo test --locked -p ibuilder-pipeline --lib lan_play_row_maps_to_the_engine_network_switch_both_ways
       - name: Record engine and Persona 3 compatibility evidence
         run: |
-          python3 mobile/audit_engine.py "$IBUILDER_ENGINE_NEXT_DM" --chain 1c374d88f11f --out "$RUNNER_TEMP/engine-audit.json"
+          chain="$(python3 -c 'import json; print(json.load(open("mobile/pins.json"))["mobile_chain"])')"
+          python3 mobile/audit_engine.py "$IBUILDER_ENGINE_NEXT_DM" --chain "$chain" --out "$RUNNER_TEMP/engine-audit.json"
       - name: Build real mobile application
         run: |
           set -euo pipefail
+          version="$(python3 -c 'import json; print(json.load(open("mobile/pins.json"))["mobile_version"])')"
           cd "$RUNNER_TEMP/nxfusion-mobile"
           scripts/package-ipa.sh device
           src="$(find dist -maxdepth 1 -type f -name 'iBuilderNX-[0-9]*.ipa' | sort | tail -1)"
@@ -90,24 +96,38 @@ jobs:
           unzip -q "$src" -d "$RUNNER_TEMP/nxfusion-check"
           scripts/check-no-spawn.sh "$RUNNER_TEMP/nxfusion-check"/Payload/*.app
           mkdir -p "$RUNNER_TEMP/nxfusion-release"
-          cp "$src" "$RUNNER_TEMP/nxfusion-release/NXFusion-Mobile-0.3.0.ipa"
+          cp "$src" "$RUNNER_TEMP/nxfusion-release/NXFusion-Mobile-$version.ipa"
           cp LICENSE "$RUNNER_TEMP/nxfusion-release/iBuilder-LICENSE.txt"
           cp NOTICE.md "$RUNNER_TEMP/nxfusion-release/iBuilder-NOTICE.md"
           cp "$RUNNER_TEMP/engine-audit.json" "$RUNNER_TEMP/nxfusion-release/"
           cd "$RUNNER_TEMP/nxfusion-release"
-          shasum -a 256 NXFusion-Mobile-0.3.0.ipa > NXFusion-Mobile-0.3.0.ipa.sha256
+          shasum -a 256 "NXFusion-Mobile-$version.ipa" > "NXFusion-Mobile-$version.ipa.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: NXFusion-Mobile-device
           path: ${{ runner.temp }}/nxfusion-release/
           if-no-files-found: error
-      - name: Save app-only IPA to a new draft release
-        if: inputs.draft
+  draft:
+    if: github.event_name == 'workflow_dispatch' && inputs.draft
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: NXFusion-Mobile-device
+          path: mobile-release
+      - name: Save app-only IPA to a draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="mobile-0.3.0-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          cd "$RUNNER_TEMP/nxfusion-release"
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title "NXFusion Mobile 0.3.0 candidate" --notes 'App-only build based on pinned iBuilder 0.2.2. No game or keys. Device gameplay unverified; review before publishing.' ./*
-          echo "Draft release: $tag" >> "$GITHUB_STEP_SUMMARY"
+          version="$(python3 -c 'import json; print(json.load(open("mobile/pins.json"))["mobile_version"])')"
+          tag="mobile-$version-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          cd mobile-release
+          sha256sum -c "NXFusion-Mobile-$version.ipa.sha256"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title "NXFusion Mobile $version candidate" --notes 'App-only IPA, pinned iBuilder base, no game or keys. Device gameplay unverified.' ./*

@@ -44,3 +44,23 @@ The Swift fixtures exercise additional small and large screen dimensions,
 round-trip fit, invalid inputs and orientation-specific undo. CI also parses
 the actual modified SwiftUI editor; this is not full iOS app type checking
 or physical-device input validation.
+
+## Mobile 0.4.0 candidate
+
+The existing attributed on-device Rust/Swift build pipeline remains intact.
+Profile refresh is now exposed in main Settings, with opt-in network access
+and existing validation/cache behavior. The compatibility card reports the
+installed and reviewed shader chains and bundled game-profile count.
+
+December 13 review: nxnative 3886f9fb13ee4eefca904d7d52aa7b17dc6380bf
+reports Luigi's Mansion 2 HD ARM32 gameplay on M4 Pro. Its shader chain is
+7cf731e5827a. NX2Apple ee669d76d012880d39549927ffc80b41fd2d5406 pins
+fdbc3d0d49537524a6e18fb760927bca8e132545. iBuilder main remains the pinned
+0.2.2 revision. These are reviewed references, not installed new binaries.
+Do not replace the 1c374d88f11f host or translator separately.
+
+The new weekly/on-demand review records upstream revisions and shader chains
+without installing engine code. Mobile PRs now build an app-only IPA candidate
+with read-only repository permissions; a manual draft is a separate job
+after artifact checksum verification. IPA filenames follow the version pin.
+Hardware compatibility and commercial gameplay remain unverified.

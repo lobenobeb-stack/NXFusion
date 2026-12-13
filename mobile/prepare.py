@@ -82,12 +82,15 @@ def modifications(root,tracked,verify=True):
     name='ios-app/HyperCore/Support/Info.plist'
     d=plistlib.loads(get(name).encode());d['CFBundleDisplayName']='NXFusion Mobile';d['CFBundleName']='NXFusion Mobile';d['IBNXReportEmail']=''
     d['NSLocalNetworkUsageDescription']='NXFusion Mobile uses the local network for multiplayer, paired Studio build status and game servers you select.'
+    d['NXFusionEngineInfo']={k:PINS[k] for k in (
+        'mobile_version','mobile_chain','mobile_nxnative','mobile_nx2apple',
+        'reviewed_latest_chain','reviewed_latest_nxnative','reviewed_latest_nx2apple')}
     updates[name]=plistlib.dumps(d,sort_keys=False)
     name='scripts/verify-ipa.sh'
     updates[name]=once(get(name),'EXPECT_NAME="iBuilderNX"','EXPECT_NAME="NXFusion Mobile"').encode()
     name='ios-app/HyperCore/Settings/SettingsHome.swift'
     anchor='            SectionLabel(title: "Diagnostics")'
-    updates[name]=once(get(name),anchor,'            NXFusionCompatibilityCard()\n'+anchor).encode()
+    updates[name]=once(get(name),anchor,'            NXFusionCompatibilityCard()\n            SectionLabel(title: "Game profile updates")\n            UpstreamProfilesCard()\n'+anchor).encode()
     new='ios-app/HyperCore/Settings/NXFusionCompatibilityCard.swift'
     if (root/new).exists():raise ValueError('Compatibility source already exists')
     updates[new]=(HERE/'NXFusionCompatibilityCard.swift').read_bytes()
