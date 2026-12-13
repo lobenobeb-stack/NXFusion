@@ -36,9 +36,16 @@ class LocalIndirect(unittest.TestCase):
         self.assertEqual(reachable_ranges(CALL,local_indirect=True),((0,28),))
         src=translate_region(JUMP,code_ranges=reachable_ranges(JUMP,local_indirect=True),local_indirect=True)
         self.assertIn('if(pc!=12)return 3;',src)
+    def test_valid_indirect_self_loop(self):
+        raw=words(0x10000021,0xd61f0020,RET) # ADR x1,+4; BR x1
+        ranges=reachable_ranges(raw,local_indirect=True)
+        self.assertEqual(ranges,((0,8),))
+        for fast in (False,True):
+            source=translate_region(raw,code_ranges=ranges,local_indirect=True,fast_dispatch=fast)
+            self.assertIn('if(pc!=4)return 3;',source)
     def test_invalid(self):
         for code in (words(0xd61f0020),words(0x10000060,0xd61f0020,RET),
-                     words(0x10000021,0xd61f0020,RET),
+                     words(0x30000001,0xd61f0020,RET), # ADR x1,+1 is unaligned
                      words(0x10000101,0xd61f0020,RET),
                      words(0x14000002,0x10000041,0xd61f0020,RET)):
             with self.subTest(code=code),self.assertRaises(TranslationError):
