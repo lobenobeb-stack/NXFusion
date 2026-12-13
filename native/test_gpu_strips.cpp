@@ -47,6 +47,8 @@ static void strips() {
     assert(plan.chain.texture_bytes == 16*mib && plan.chain.peak_scratch == 36*mib);
     assert(plan.scratch.checked_total(4*mib, 2*mib) == 113 * 1024 * 36);
     assert(plan.strips[0].rows_per_strip == 113);
+    auto split = plan.strips[0];
+    assert(fusion_bc_windows(&split) == 2 && split.rows_per_strip == 56);
     fx_input_level chain[] = {{5, 7, 3, 24}, {2, 3, 51, 8}, {1, 1, 61, 8}};
     auto odd = fusion::gpu_strip_plan(69, FX_BC1, chain, 3, 96, 56, 32);
     assert(odd.strips[0].rows_per_strip == 1 && odd.scratch.checked_total(56, 32) == 56);
@@ -73,6 +75,13 @@ static void strips() {
         assert(bool(fusion_bc_plan(&p, w, h, b, sp, src, dp, dst, limit, buffer)) == bool(expected));
         if (!expected) continue;
         assert(p.rows_per_strip == expected && p.input_row == x*b && p.output_row == x*16);
+        const auto slots = fusion_bc_windows(&p);
+        assert(p.rows_per_strip && p.rows_per_strip * slots <= expected);
+        if (slots == 2) {
+            assert((p.rows_per_strip * x * sizeof(uint32_t)) % 256 == 0);
+            assert((p.rows_per_strip * p.input_row) % 256 == 0);
+            assert((p.rows_per_strip * p.output_row) % 256 == 0);
+        }
         size_t first = 0;
         while (first < y) {
             const size_t rows = fusion_bc_rows(p, first);

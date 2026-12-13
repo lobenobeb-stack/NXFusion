@@ -63,6 +63,40 @@ jobs:
           cmake --build checked --parallel 3
           UBSAN_OPTIONS=halt_on_error=1 ctest --test-dir checked --output-on-failure
 
+  nvn-comparison:
+    name: Pinned NXNative texture comparison (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify both production variants and compare synthetic frames
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/nxnative"
+          git init -q "$root"
+          git -C "$root" fetch --no-tags --depth=1 https://github.com/seedds/nxnative.git e8d2567d3dd701c332b00a2ec93dfd542aecb2df
+          git -C "$root" checkout --detach FETCH_HEAD
+          python -m unittest ci.test_production_graphics ci.test_nvn_benchmark
+          python -m ci.production_graphics_check --engine "$root" --out comparison
+          python -m ci.nvn_benchmark --engine "$root" --out comparison/cpu-frames.json
+      - name: Run actual NXNative host socket, LAN, DNS, TLS and local wireless tests
+        if: runner.os == 'macOS'
+        run: python -m ci.network_check "$RUNNER_TEMP/nxnative"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nvn-comparison-${{ runner.os }}
+          path: comparison/
+          if-no-files-found: error
+
   apple-sdk:
     name: macOS and iOS Metal compilation
     runs-on: macos-26
@@ -89,4 +123,17 @@ jobs:
           python -m ci.nvn_validation "$root" --apple-sdk
           cmake -S native -B metal-build -DCMAKE_BUILD_TYPE=Release -DFUSION_APPLE_METAL_TESTS=ON
           cmake --build metal-build --parallel 3
-          ctest --test-dir metal-build --output-on-failure -E '^metal_'
+          ctest --test-dir metal-build --output-on-failure -E '^metal_(upload_sample|nvn_color|fused_compute)$'
+      - name: Run GPU fixtures when the runner exposes an Apple GPU
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun --sdk macosx clang++ -std=c++17 -fobjc-arc native/metal_probe.mm -framework Metal -framework Foundation -o metal-build/probe
+          if metal-build/probe --require-apple3; then
+            ctest --test-dir metal-build --output-on-failure -R '^metal_(upload_sample|nvn_color|fused_compute)$' --no-tests=error
+          else
+            code=$?
+            if [ "$code" != 2 ]; then exit "$code"; fi
+            echo '::notice::GPU execution skipped. This runner exposes no Apple family 3+ Metal device.'
+            echo 'Metal GPU tests skipped because this runner has no compatible GPU.' >> "$GITHUB_STEP_SUMMARY"
+          fi

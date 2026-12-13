@@ -3,6 +3,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, colorchooser
 from pathlib import Path
 import json, os, sys, shutil, queue, uuid, re, threading, time, platform, random
+from fusioncore import network_ui
 from fusioncore.build import prepare, fork_build
 from PIL import Image, ImageTk, ImageOps, ImageDraw, ImageFont, ImageEnhance, ImageFilter
 from analysis_studio import Studio as AnalysisStudio
@@ -112,8 +113,9 @@ class Studio(AnalysisStudio):
         tk.Tk.__init__(self);self.base=Path(base);self.path=self.base/'library.json';self.data=load_state(self.path)
         self.title('NXFusion | Core Studio 0.78');self.geometry('1200x820');self.minsize(900,650)
         try:
-            self.app_icon=ImageTk.PhotoImage(Image.open(Path(__file__).resolve().parent/'assets'/'NXFusion.png'));self.iconphoto(True,self.app_icon)
+            self.app_icon=ImageTk.PhotoImage(Image.open(Path(__file__).resolve().parent/'assets'/'nxfusion.png'));self.iconphoto(True,self.app_icon)
         except OSError:pass
+        self.companion=None;self.online_result=tk.StringVar()
         self.events=queue.Queue();self.running=False;self.last_output=None;self.status=tk.StringVar(value='Ready');self.stage=tk.StringVar(value='Awaiting game input')
         self.vars={k:tk.StringVar(value=v) for k,v in [('Executable',''),('Title ID',''),('Game name',''),('Update version','Auto'),('Output directory',str(Path.home()/'Downloads'/'NXFusion-Profiles'))]}
         self.selected=None;self.page='Home';self.photos=[];self.fav_only=False;self.fullscreen=False;self.library_view=None;self.search=tk.StringVar();self.search.trace_add('write',lambda *_:self.refresh_cards() if self.page=='Library' else None)
@@ -243,10 +245,11 @@ class Studio(AnalysisStudio):
     def toggle_favorite(self,gid):
         f=self.data['favorites'];self.data['favorites']=[x for x in f if x!=gid] if gid in f else f+[gid];self.persist();self.refresh_cards()
     def page_network(self):
-        self.header('Network & multiplayer','Independent Core')
-        panel=self.palette[1];box=tk.Frame(self.content,bg=panel,padx=18,pady=16);box.pack(fill='x',padx=25,pady=6)
-        self.label(box,'Multiplayer runtime not implemented',18,bold=True,bg=panel).pack(anchor='w')
-        self.label(box,'NXFusion does not require an external checkout in this workspace. LAN and internet game networking need a complete game runtime; no fake network settings are exported.',11,True,bg=panel,wraplength=700,justify='left').pack(anchor='w',pady=10)
+        network_ui.network_page(self)
+    def destroy(self):
+        if getattr(self, 'companion', None):
+            self.companion.stop()
+        super().destroy()
     def set_selected(self,g):
         self.selected=g['id'];self.vars['Executable'].set(g['module']);self.vars['Title ID'].set(g['title_id']);self.vars['Game name'].set(g['name']);self.vars['Update version'].set('Auto')
     def open_artifact(self,g):
@@ -897,6 +900,7 @@ class Studio(AnalysisStudio):
         self.persist();self.apply_theme();self.show('Appearance')
     def run(self,label,fn):
         if self.running:return
+        if self.companion:self.companion.set_state('working')
         self.running=True;self.status.set('Working');self.stage.set(label)
         if hasattr(self,'analyze') and self.analyze.winfo_exists():self.analyze.configure(state='disabled')
         self.progress.start(15);self.write(label,'info')
@@ -908,6 +912,15 @@ class Studio(AnalysisStudio):
         for _ in range(100):
             try:k,v=self.events.get_nowait()
             except queue.Empty:break
+            if k=='phone':
+                network_ui.phone_request(self,v)
+                continue
+            if k=='disconnected':
+                if v is self.companion:network_ui.stop(self)
+                continue
+            if k=='lookup':
+                self.online_result.set(v)
+                continue
             if k=='line':
                 self.write(v)
                 if re.match(r'^(?:\[\d{2}:\d{2}:\d{2}\]\s*)?(?:[✓✗]\s*)?\[\d+/\d+\]',v) or v.startswith(('[Phase]','[Integrity]')):self.stage.set(v[:300])
@@ -925,6 +938,7 @@ class Studio(AnalysisStudio):
                         except Exception as e:self.write('Artwork metadata: '+str(e),'error')
                         break
                 continue
+            if self.companion:self.companion.set_state('complete' if k=='done' else 'failed')
             self.running=False;self.progress.stop()
             if hasattr(self,'analyze') and self.analyze.winfo_exists():self.analyze.configure(state='normal')
             if k=='done':

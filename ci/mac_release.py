@@ -28,7 +28,7 @@ def build(out):
         app=assemble(stage/'NXFusion.app',bin)
         # Convert the existing NXFusion artwork into a native Finder/Dock icon.
         icons=work/'NXFusion.iconset';icons.mkdir()
-        source=ROOT/'assets/NXFusion.png'
+        source=ROOT/'assets/nxfusion.png'
         for size in (16,32,128,256,512):
             for scale in (1,2):
                 name=f'icon_{size}x{size}'+('@2x' if scale==2 else '')+'.png'

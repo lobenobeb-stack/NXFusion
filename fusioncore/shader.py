@@ -8,6 +8,8 @@ def emit_msl(ir):
 
     Extra read-only float arrays use explicit Metal buffer indices 3 through 30.
     The caller must bind at least count elements at every live array binding.
+    A texel reads one channel from a 2D float-compatible texture at mip 0.
+    Thread IDs address texels in row-major order. Out-of-range reads return zero.
     """
     if (not isinstance(ir, dict) or set(ir) != {'ops', 'result'} or
             not isinstance(ir['ops'], list) or len(ir['ops']) > 512):
@@ -28,6 +30,7 @@ def emit_msl(ir):
         fields = set(op) - {'id', 'op'}
         refs = ()
         slot = None
+        texture = None
         if kind == 'const' and fields == {'value'}:
             x = op['value']
             if type(x) not in (int, float) or abs(x) > 3.402823e38 or not math.isfinite(x):
@@ -38,6 +41,12 @@ def emit_msl(ir):
             if type(slot) is not int or not 3 <= slot <= 30:
                 raise ValueError('Invalid read-only buffer binding')
             expr = f'src{slot}[tid]'
+        elif kind == 'texel' and fields == {'slot', 'channel'}:
+            texture, channel = op['slot'], op['channel']
+            if (type(texture) is not int or not 0 <= texture <= 15 or
+                    type(channel) is not int or not 0 <= channel <= 3):
+                raise ValueError('Invalid texture binding or channel')
+            expr = f'pixel{texture}[{channel}]'
         else:
             if kind in unary:
                 keys = ('a',)
@@ -57,7 +66,7 @@ def emit_msl(ir):
             else:
                 expr = f'{unary.get(kind, kind)}({", ".join(refs)})'
         seen.add(dst)
-        definitions.append((dst, expr, refs, slot))
+        definitions.append((dst, expr, refs, slot, texture))
 
     result = ir['result']
     if not isinstance(result, str) or result not in seen:
@@ -66,19 +75,27 @@ def emit_msl(ir):
     # so an unused load never adds a resource requirement to the pipeline.
     live = {result}
     slots = set()
+    textures = set()
     body = []
-    for dst, expr, refs, slot in reversed(definitions):
+    for dst, expr, refs, slot, texture in reversed(definitions):
         if dst in live:
             live.update(refs)
             if slot is not None:
                 slots.add(slot)
+            if texture is not None:
+                textures.add(texture)
             body.append(f'    float {dst} = {expr};')
     args = ['device const float* src [[buffer(0)]]', 'device float* dst [[buffer(1)]]',
             'constant uint& count [[buffer(2)]]']
     args.extend(f'device const float* src{i} [[buffer({i})]]' for i in sorted(slots))
+    args.extend(f'texture2d<float, access::read> tex{i} [[texture({i})]]' for i in sorted(textures))
     args.append('uint tid [[thread_position_in_grid]]')
     lines = ['#include <metal_stdlib>', 'using namespace metal;',
              'kernel void fusion_compute(' + ', '.join(args) + ') {', '    if (tid >= count) return;']
     if 'input' in live:
         lines.append('    float input = src[tid];')
+    for i in sorted(textures):
+        lines.extend([f'    uint w{i} = tex{i}.get_width();',
+                      f'    uint2 xy{i} = uint2(tid % w{i}, tid / w{i});',
+                      f'    float4 pixel{i} = xy{i}.y < tex{i}.get_height() ? tex{i}.read(xy{i}) : float4(0.0f);'])
     return '\n'.join([*lines, *reversed(body), f'    dst[tid] = {result};', '}', ''])

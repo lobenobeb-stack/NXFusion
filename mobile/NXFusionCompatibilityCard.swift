@@ -7,7 +7,8 @@ struct NXFusionCompatibilityCard: View {
     private var gpuText: String {
         guard let device else { return "No Metal device available" }
         if #available(iOS 26.0, *) {
-            if !device.supportsFamily(.metal4) { return "Metal 4 unavailable — game runtime unsupported" }
+            guard let family = MTLGPUFamily(rawValue: 5002), device.supportsFamily(family)
+            else { return "Metal 4 unavailable — game runtime unsupported" }
             return device.supportsBCTextureCompression
                 ? "Native BC textures available — preferred route"
                 : "Native BC unavailable — bundled engine fallback required"
@@ -29,10 +30,69 @@ struct NXFusionCompatibilityCard: View {
                 .font(.caption)
             Text("Built on iBuilder, nxnative and NX2Apple. Device and game compatibility vary.")
                 .font(.caption)
+            NXFusionConnections()
         }
         .foregroundStyle(.primary)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+private struct NXFusionConnections: View {
+    @State private var title = ""
+    @State private var code = ""
+    @State private var status = ""
+    @State private var busy = false
+    @State private var confirm = false
+
+    private func contact(_ build: Bool) {
+        busy = true
+        let pairing = code
+        Task {
+            defer { busy = false }
+            do {
+                let job = try await NXFusionOnline.contact(pairing, build: build)
+                status = "\(job.platform) Studio · \(job.state == "awaiting" ? "waiting for desktop approval" : job.state)"
+            } catch {
+                status = "Could not reach Studio or the request was declined. Check Wi-Fi, pairing expiry and job status."
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Divider()
+            Text("Profiles and releases").font(.headline)
+            Text("Check public GitHub data. Your title ID stays here. Listed versions do not guarantee gameplay.").font(.caption)
+            TextField("Optional 16-digit base title ID", text: $title)
+                .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                .textFieldStyle(.roundedBorder)
+            Button("Check profiles and releases") {
+                busy = true
+                let input = title
+                Task { status = await NXFusionOnline.check(input); busy = false }
+            }
+            Link("View NXFusion releases", destination: URL(string: "https://github.com/lobenobeb-stack/NXFusion/releases")!)
+            Divider()
+            Text("Windows or Mac Studio").font(.headline)
+            Text("On the same network, open Studio → Network. Use a private pairing code to check status or request a build. Files stay on the computer.").font(.caption)
+            SecureField("Paste Studio pairing code", text: $code)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .textFieldStyle(.roundedBorder)
+            HStack {
+                Button("Job status") { contact(false) }
+                Spacer()
+                Button("Request build") { confirm = true }
+            }
+            .disabled(code.isEmpty)
+            .confirmationDialog("Ask Studio to build its current selection?", isPresented: $confirm) {
+                Button("Send request") { contact(true) }
+            }
+            if busy { ProgressView() }
+            if !status.isEmpty { Text(verbatim: status).font(.subheadline).accessibilityLabel(status) }
+        }
+        .disabled(busy)
+        .buttonStyle(.bordered)
     }
 }

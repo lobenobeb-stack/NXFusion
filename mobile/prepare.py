@@ -13,7 +13,27 @@ EXACT = {
     'ios-app/HyperCore/Support/Info.plist':'9f551bbffc2402ad14ded34b12f4c35918539f7a',
     'scripts/verify-ipa.sh':'19d00ac0ce0b481b17429fbe8016a29faf445e88',
     'ios-app/HyperCore/Settings/SettingsHome.swift':'7ab657ab0a4063b97eb9808f0ca0e9881e06987c',
+    'ios-app/HyperCore/Library/GameSettingsCard.swift':'907410bf7d5b3bffa285b347afdf81aafe13b336',
+    'crates/ibuilder-pipeline/src/settings.rs':'5dbb2cb6bd14fbd19e1693e952e3bad1f83cb0df',
 }
+
+def network_settings(swift, rust):
+    """Expose only the three modes implemented by the pinned host. Keep off as default."""
+    swift=once(swift, '"lan_play": ["0", "1"]', '"lan_play": ["0", "1", "internet"]')
+    start=swift.index('                        row("Multijoueur local",')
+    end=swift.index('                    }\n', start)
+    swift=once(swift, swift[start:end], '''                        row("Game network", caption: "LAN finds nearby players. Internet allows the game to contact external servers. Only enable it for trusted games. Account services and matchmaking are not provided.",
+                            key: "lan_play", fallback: "0",
+                            [("0", "Off"), ("1", "LAN"), ("internet", "Internet")])
+''')
+    for anchor, extra in [
+        ('("lan_play", "1") => hit("DM_NETWORK", "lan"),', '("lan_play", "internet") => hit("DM_NETWORK", "online"),'),
+        ('Some("lan") => rows.push(("lan_play", "1".into())),', 'Some("online") => rows.push(("lan_play", "internet".into())),'),
+        ('assert_eq!(game_setting("lan_play", "online"), None);', 'assert_eq!(game_setting("lan_play", "internet"), Some(("DM_NETWORK", "online".into())));')
+    ]:
+        rust=once(rust, anchor, anchor+'\n        '+extra)
+    rust=once(rust,'("lan_play", &["1", "0"])','("lan_play", &["1", "0", "internet"])')
+    return swift.encode(),rust.encode()
 
 def git(root,*args):
     return subprocess.check_output(['git','-C',str(root),*args])
@@ -47,6 +67,8 @@ def modifications(root,tracked,verify=True):
         if not name.startswith(('ios-app/','scripts/','crates/','app/','contracts/')) or not p.is_file() or p.is_symlink():continue
         if p.suffix.lower() not in ('.swift','.plist','.yml','.yaml','.sh','.rs','.c','.h','.cpp','.m','.mm','.py','.entitlements','.json','.strings','.toml'):continue
         b=p.read_bytes()
+        if p.name=='InfoPlist.strings' and name.startswith('ios-app/HyperCore/Localization/'):
+            updates[name]=b.replace(b'iBuilderNX', b'NXFusion Mobile')
         if OLD.encode() in b:
             try:s=b.decode('utf-8')
             except UnicodeError:raise ValueError('Unexpected nontext identifier in '+name) from None
@@ -57,6 +79,7 @@ def modifications(root,tracked,verify=True):
     updates[name]=s.encode()
     name='ios-app/HyperCore/Support/Info.plist'
     d=plistlib.loads(get(name).encode());d['CFBundleDisplayName']='NXFusion Mobile';d['CFBundleName']='NXFusion Mobile';d['IBNXReportEmail']=''
+    d['NSLocalNetworkUsageDescription']='NXFusion Mobile uses the local network for multiplayer, paired Studio build status and game servers you select.'
     updates[name]=plistlib.dumps(d,sort_keys=False)
     name='scripts/verify-ipa.sh'
     updates[name]=once(get(name),'EXPECT_NAME="iBuilderNX"','EXPECT_NAME="NXFusion Mobile"').encode()
@@ -66,6 +89,13 @@ def modifications(root,tracked,verify=True):
     new='ios-app/HyperCore/Settings/NXFusionCompatibilityCard.swift'
     if (root/new).exists():raise ValueError('Compatibility source already exists')
     updates[new]=(HERE/'NXFusionCompatibilityCard.swift').read_bytes()
+    online="ios-app/HyperCore/Settings/NXFusionOnline.swift"
+    if (root/online).exists():raise ValueError("Online source already exists")
+    updates[online]=(HERE/"NXFusionOnline.swift").read_bytes()
+    swift='ios-app/HyperCore/Library/GameSettingsCard.swift'
+    rust='crates/ibuilder-pipeline/src/settings.rs'
+    if verify or swift in tracked or rust in tracked:
+        updates[swift],updates[rust]=network_settings(get(swift),get(rust))
     return updates
 
 def prepare(dest):

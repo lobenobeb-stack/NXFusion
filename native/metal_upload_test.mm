@@ -3,6 +3,7 @@
 #include "metal_upload.hpp"
 #import "runtime_metal.h"
 #import "metal_cached_texture092.h"
+#import "metal_cache091.h"
 #include <iostream>
 #include <simd/simd.h>
 static void require(bool b,const char* msg){if(!b)throw std::runtime_error(msg);}
@@ -63,7 +64,8 @@ int main(int argc,char** argv){@autoreleasepool{try{
         // A fresh private directory per format makes cold/warm assertions repeatable.
         NSURL* cacheDir=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString] isDirectory:YES];
         unsigned cacheRoute=0;
-        for(unsigned expected:{1u,2u}){
+        for(unsigned expected:{1u,3u,2u}){
+            if (expected == 2) fx_clear_compute_cache();
             auto cached=fx_cached_texture092(dev,q,fusedSource,cacheDir,padded.data(),padded.size(),code,paddedLevels.data(),paddedLevels.size(),1024,1024,NO,2,YES,NO,&route,&cacheRoute,&bridgeError);
             require(cached!=nil&&route==2&&cacheRoute==expected,"cached ASTC route or archive hit failed");
             require(sample_error(dev,q,pipe,cached,rgba)<=2,"cached ASTC sampling mismatch");
@@ -73,6 +75,24 @@ int main(int argc,char** argv){@autoreleasepool{try{
         require(sample_error(dev,q,pipe,invalid,rgba)<=1,"cached bridge CPU fallback mismatch");
         require([NSFileManager.defaultManager removeItemAtURL:cacheDir error:nullptr],"cache fixture cleanup failed");
         auto astc=fusion::adaptive_texture(src,5,7,fmt,3,1024,2);require(astc.storage==fusion::TextureStorage::astc4x4,"fixture did not encode ASTC");auto at=fusion::upload_linear_texture(dev,astc,1024,true);unsigned errorValue=sample_error(dev,q,pipe,at,rgba);std::cout<<"ASTC mip-chain actual GPU sample max error: "<<errorValue<<'\n';require(errorValue<=2,"ASTC sampling exceeded threshold");
+    }
+    // Two 64-block windows, nine submissions and a clipped last row.
+    {
+        constexpr unsigned w = 253, h = 35;
+        const fx_input_level level{w,h,0,512};
+        std::vector<uint8_t> bc(512*9,0);
+        for (size_t offset=0;offset<bc.size();offset+=8) {
+            const uint16_t colors[] = {0xf800,0x07e0,0x001f};
+            const auto color = colors[(offset/8)%3];
+            bc[offset]=uint8_t(color);
+            bc[offset+1]=uint8_t(color>>8);
+        }
+        auto expected = fusion::exact_rgba_texture(bc,w,h,fusion::BC::bc1,1,w*h*4);
+        unsigned route=0;
+        auto texture=fx_metal_texture_gpu_policy(dev,q,fused,bc.data(),bc.size(),FX_BC1,
+            &level,1,w*h*4,2*64*28,NO,1,YES,NO,&route,&error);
+        require(texture && route==2 && !error, "two-window GPU route failed");
+        require(sample_error(dev,q,pipe,texture,expected)<=1,"GPU strip window reuse mismatch");
     }
     // A non-uniform, single-GOB BC1 fixture with a partial last row. Force
     // one-row GPU dispatches, then reduce the budget by one byte to exercise
@@ -96,6 +116,24 @@ int main(int argc,char** argv){@autoreleasepool{try{
             }
         }
         auto rgba = fusion::exact_rgba_texture(packed, 21, 27, fusion::BC::bc1, 1, 4096);
+        for (bool native : {false, true}) {
+            const bool useBC = native && dev.supportsBCTextureCompression;
+            const size_t minimum = useBC ? 48 : 21*4*4;
+            for (size_t budget : {minimum, minimum-1}) {
+                unsigned route = 99;
+                NSError* uploadError = nil;
+                auto texture = fusion::metal_nvn_texture(dev,q,nil,storage.data(),storage.size(),
+                    order,FX_BC1,&level,1,4096,budget,NO,0,NO,native,&route,&uploadError);
+                if (budget < minimum) {
+                    require(!texture && uploadError && route == 0, "undersized staging accepted");
+                } else {
+                    require(texture && !uploadError && route == 1, "NVN streaming upload failed");
+                    require(texture.pixelFormat == (useBC ? MTLPixelFormatBC1_RGBA : MTLPixelFormatRGBA8Unorm),
+                            "unexpected streaming storage");
+                    require(sample_error(dev,q,pipe,texture,rgba) <= 1, "streamed texture mismatch");
+                }
+            }
+        }
         for (size_t row_budget : {168u, 167u}) {
             unsigned route = 0;
             NSError* uploadError = nil;

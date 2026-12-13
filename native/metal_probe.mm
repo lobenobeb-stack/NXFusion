@@ -2,10 +2,13 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <cstdio>
-int main() {
+#include <cstring>
+int main(int argc, char** argv) {
     @autoreleasepool {
         id<MTLDevice> device = MTLCreateSystemDefaultDevice();
         if (!device) return 2;
+        if (argc == 2 && std::strcmp(argv[1],"--require-apple3") == 0 &&
+            ![device supportsFamily:MTLGPUFamilyApple3]) return 2;
         auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatASTC_4x4_LDR width:4 height:4 mipmapped:NO];
         desc.usage = MTLTextureUsageShaderRead;
         id<MTLTexture> astc = [device newTextureWithDescriptor:desc];

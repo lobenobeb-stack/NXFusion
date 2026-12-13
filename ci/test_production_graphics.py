@@ -4,12 +4,17 @@ import unittest
 from pathlib import Path
 from fusioncore import production_graphics as g
 
-RAW=b'/* fixture */\nstatic inline void move_bl_row(int a) { (void)a; }\nuint64_t nvn_bl_offset(int b) { return b; }\n'
+RAW=(b'/* fixture */\nstatic inline void move_bl_row(int a) { (void)a; }\nuint64_t nvn_bl_offset(int b) { return b; }\n'
+     + g.ROWS + b'\n}\nint nvn_deswizzle(void);\n')
 
 class OverlayTest(unittest.TestCase):
     def test_patch(self):
         out=g.patch_source(RAW,expected=g.blob_id(RAW))
         self.assertIn(b'fusion_gob_row(bl, lin',out)
+        self.assertEqual(out.count(b'fusion_gob_unpack('), 1)
+        for changed in (RAW.replace(g.ROWS, b''), RAW.replace(g.ROWS, g.ROWS*2)):
+            with self.assertRaises(ValueError):
+                g.patch_source(changed, expected=g.blob_id(changed))
         self.assertIn(b'uint64_t nvn_bl_offset(int b)',out)
     def test_mismatch(self):
         with self.assertRaises(ValueError):g.patch_source(RAW)

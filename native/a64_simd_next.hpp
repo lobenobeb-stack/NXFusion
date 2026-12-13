@@ -31,6 +31,44 @@ struct File {
     void load(unsigned rd,const uint8_t* p,unsigned n){Reg t{};for(unsigned i=0;i<n;++i)t.b[i]=p[i];v[rd]=t;}
     void store(unsigned rn,uint8_t* p,unsigned n) const {for(unsigned i=0;i<n;++i)p[i]=v[rn].b[i];}
 };
+// All source operands, including the old destination for destructive forms,
+// remain unchanged until the complete vector is ready. Q=0 clears bits 64..127.
+enum class Neon { mul, mla, mls, smin, smax, umin, umax, cmgt, cmeq, cmhi,
+                  cmge, cmhs, cmtst, bsl, bit, bif };
+template<Neon op, unsigned bytes, unsigned lane>
+inline void neon(File& file, unsigned rd, unsigned rn, unsigned rm) {
+    static_assert((bytes == 8 || bytes == 16) && (lane == 1 || lane == 2 || lane == 4 || lane == 8));
+    constexpr uint64_t sign = UINT64_C(1) << (8 * lane - 1);
+    Reg result{};
+    for (unsigned i = 0; i < bytes; i += lane) {
+        const uint64_t a = file.v[rn].get(i, lane), b = file.v[rm].get(i, lane);
+        const uint64_t d = file.v[rd].get(i, lane);
+        // Flip the sign bit to compare signed lanes without host signed overflow.
+        const bool less = (a ^ sign) < (b ^ sign);
+        uint64_t value = 0;
+        switch (op) {
+            case Neon::mul: value = a * b; break;
+            case Neon::mla: value = d + a * b; break;
+            case Neon::mls: value = d - a * b; break;
+            case Neon::smin: value = less ? a : b; break;
+            case Neon::smax: value = less ? b : a; break;
+            case Neon::umin: value = a < b ? a : b; break;
+            case Neon::umax: value = a > b ? a : b; break;
+            case Neon::cmgt: value = !less && a != b ? UINT64_MAX : 0; break;
+            case Neon::cmge: value = !less ? UINT64_MAX : 0; break;
+            case Neon::cmeq: value = a == b ? UINT64_MAX : 0; break;
+            case Neon::cmhi: value = a > b ? UINT64_MAX : 0; break;
+            case Neon::cmhs: value = a >= b ? UINT64_MAX : 0; break;
+            case Neon::cmtst: value = (a & b) ? UINT64_MAX : 0; break;
+            case Neon::bsl: value = (a & d) | (b & ~d); break;
+            case Neon::bit: value = (a & b) | (d & ~b); break;
+            case Neon::bif: value = (d & b) | (a & ~b); break;
+        }
+        result.put(i, lane, value);
+    }
+    file.v[rd] = result;
+}
+
 // Finite normal/zero subset, default IEEE rounding, no FPCR/FPSR model.
 // Reject subnormal/special inputs, division by zero, overflow and underflow.
 inline bool normal_zero(uint64_t x,unsigned n){
@@ -87,6 +125,18 @@ template<class F,class U> inline bool binary(U a,U b,unsigned op,U& out){
     if(!normal_zero(bits,sizeof(U)))return false;
     if(op>=2&&x!=F(0)&&y!=F(0)&&z==F(0))return false;
     out=bits;return true;
+}
+template<class F, class U, unsigned bytes>
+inline bool vector_fp(File& file, unsigned rd, unsigned rn, unsigned rm, unsigned op) {
+    Reg result{};
+    for (unsigned i = 0; i < bytes; i += sizeof(U)) {
+        U bits{};
+        if (!binary<F,U>(U(file.v[rn].get(i, sizeof(U))), U(file.v[rm].get(i, sizeof(U))), op, bits))
+            return false;
+        result.put(i, sizeof(U), bits);
+    }
+    file.v[rd] = result;
+    return true;
 }
 inline bool floating(File& v,unsigned rd,unsigned rn,unsigned rm,unsigned n,unsigned op){
     if(n==4){uint32_t r=0;if(!binary<float,uint32_t>(uint32_t(v.get(rn,n)),uint32_t(v.get(rm,n)),op,r))return false;v.scalar(rd,n,r);}

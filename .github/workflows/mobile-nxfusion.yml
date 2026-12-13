@@ -1,6 +1,16 @@
 name: NXFusion Mobile - device IPA candidate
 on:
   workflow_dispatch:
+    inputs:
+      draft:
+        description: Also save a draft release
+        type: boolean
+        default: false
+      engine:
+        description: Verified upstream engine input
+        type: choice
+        options: [release, archive]
+        default: release
 permissions:
   contents: read
 concurrency:
@@ -23,6 +33,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Validate overlay and prepare pinned mobile source
         run: |
           set -euo pipefail
@@ -47,8 +60,15 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/nxfusion-mobile"
           scripts/fetch-deps.sh device --app-only
-          scripts/fetch-engine-inputs.sh
+          if [ "${{ inputs.engine }}" = archive ]; then
+            scripts/fetch-engine-inputs.sh
+          else
+            python3 "$GITHUB_WORKSPACE/mobile/engine_inputs.py" "$PWD"
+          fi
           echo "IBUILDER_ENGINE_NEXT_DM=$PWD/target/engine-inputs/engine" >> "$GITHUB_ENV"
+      - name: Exercise the game network mode mapping
+        working-directory: ${{ runner.temp }}/nxfusion-mobile
+        run: cargo test --locked -p ibuilder-pipeline --lib lan_play_row_maps_to_the_engine_network_switch_both_ways
       - name: Record engine and Persona 3 compatibility evidence
         run: |
           python3 mobile/audit_engine.py "$IBUILDER_ENGINE_NEXT_DM" --chain 1c374d88f11f --out "$RUNNER_TEMP/engine-audit.json"
@@ -70,7 +90,13 @@ jobs:
           cp "$RUNNER_TEMP/engine-audit.json" "$RUNNER_TEMP/nxfusion-release/"
           cd "$RUNNER_TEMP/nxfusion-release"
           shasum -a 256 NXFusion-Mobile-0.3.0.ipa > NXFusion-Mobile-0.3.0.ipa.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NXFusion-Mobile-device
+          path: ${{ runner.temp }}/nxfusion-release/
+          if-no-files-found: error
       - name: Save app-only IPA to a new draft release
+        if: inputs.draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

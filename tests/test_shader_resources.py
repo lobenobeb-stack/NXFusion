@@ -3,6 +3,23 @@ from fusioncore.shader import emit_msl
 
 
 class ShaderResources(unittest.TestCase):
+    def test_texture_liveness_and_channels(self):
+        code = emit_msl({'ops': [
+            {'id':'v0', 'op':'texel', 'slot':15, 'channel':3},
+            {'id':'v1', 'op':'texel', 'slot':0, 'channel':1},
+            {'id':'v2', 'op':'texel', 'slot':0, 'channel':3},
+            {'id':'v3', 'op':'sub', 'a':'v2', 'b':'v1'}], 'result':'v3'})
+        self.assertNotIn('texture(15)', code)
+        self.assertEqual(code.count('texture(0)'), 1)
+        self.assertEqual(code.count('tex0.read('), 1)
+        self.assertIn('pixel0[3]', code)
+        self.assertIn('pixel0[1]', code)
+        self.assertLess(code.index('tid >= count'), code.index('tex0.read('))
+        self.assertIn('xy0.y < tex0.get_height()', code)
+        for slot, channel in [(16,0),(-1,2),(0,True),(1,4),(False,0),(3,'g')]:
+            with self.assertRaises(ValueError):
+                emit_msl({'ops':[{'id':'v0','op':'texel','slot':slot,'channel':channel}], 'result':'input'})
+
     def test_emit_live_bindings_in_order(self):
         code = emit_msl({'ops': [
             {'id': 'v0', 'op': 'load', 'slot': 4}, {'id': 'v1', 'op': 'load', 'slot': 30},
