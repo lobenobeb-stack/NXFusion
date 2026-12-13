@@ -4,6 +4,7 @@ from pathlib import Path
 from .build import BuildError, dump_json, validate_ipa, sha
 from .engine import git
 from .auto_input import detect
+from . import package_identity
 from .mac_programs079 import select_nup_version, program_args
 from .game_compat import profile, audit
 from .next_windows import (UPSTREAM, REPO as ADAPTER_REPO, PIN as WINDOWS_PIN, package_input,
@@ -157,13 +158,12 @@ def setup(base,log=print,*,target=None):
     return slot
 
 
-def select_input(root,source,title,version,keys=None):
+def select_input(root,source,title,version,keys=None,*,python=None,env=None,log=print):
     source=Path(source).resolve(strict=True)
     if package_input(source):
-        title=title.strip().upper();version=version.strip().lower()
-        if not re.fullmatch(r'0100[0-9A-F]{12}',title) or not re.fullmatch(r'v\d+',version):raise BuildError('NSP/XCI requires explicit title ID and version.')
         if not keys or not Path(keys).is_file():raise BuildError('Choose your authorized local key file.')
-        d={'source':source,'title':title,'versions':[version],'version':version}
+        if python is None or env is None:raise BuildError('Prepare the pinned local engine before package identification.')
+        d=package_identity.identify(root,python,env,source,keys,title,version,log=log)
     else:d=detect(source,title,version,allow_indexed_nup=True)
     p=profile(root,d['title']);version=select_profile(d,p)
     if d.get('kind')=='nup':version=select_nup_version(d['source'],d,p,version)
@@ -216,6 +216,7 @@ def build(base,source,title,version,out,target='ios',keys=None,log=print):
     require_mac()
     if target not in ('ios','mac-app'):raise BuildError('Unknown target.')
     source=Path(source).resolve(strict=True);out=Path(out).resolve()
+    if package_input(source):source=package_identity.package_folder(source)
     if source.is_dir() and out.is_relative_to(source):raise BuildError('Choose output outside game input.')
     out.mkdir(parents=True,exist_ok=True);job=Path(tempfile.mkdtemp(prefix='fusion077-mac-',dir=out));slot,_,_=locations(base)
     pending=job/('game.pending.ipa' if target=='ios' else 'game.pending.app');final=job/('game.ipa' if target=='ios' else 'game.app')
@@ -230,7 +231,7 @@ def build(base,source,title,version,out,target='ios',keys=None,log=print):
             with lock(slot):
                 root,python,env=prepare(base,emit)
                 stage='input'
-                source,title,version,p=select_input(root,source,title,version,keys)
+                source,title,version,p=select_input(root,source,title,version,keys,python=python,env=env,log=emit)
                 report.update(title_id=title,version=version)
                 p3r_active=p3r.selected(target,title,version,p,PIN)
                 emit(f'[Profile] {p["name"]} {version} · registered, not device-verified')
