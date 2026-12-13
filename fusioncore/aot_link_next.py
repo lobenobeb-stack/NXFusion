@@ -89,7 +89,7 @@ def link(modules):
     return Linked(tuple(results),tuple(sorted((name,address) for name,(_,address) in exports.items())))
 
 
-def translate_linked(modules, *, kernel=False, code_ranges=None, fast_dispatch=False):
+def translate_linked(modules, *, kernel=False, code_ranges=None, fast_dispatch=False, local_indirect=False):
     """Compile each closed text segment and combine checked dispatch cases.
     Direct branches remain intra-module; relocated indirect calls share State.
     Entry is the first instruction of the first module. Reject emitter drift.
@@ -105,7 +105,7 @@ def translate_linked(modules, *, kernel=False, code_ranges=None, fast_dispatch=F
         if fast_dispatch:expected=fast_dispatch_runtime(expected)
         ranges=None if code_ranges is None else code_ranges[i]
         offsets=check_dynamic_ranges(modules[i],view,ranges)
-        source=translate_region(view.text,kernel=kernel,paged_memory=True,_image=view,code_ranges=ranges,fast_dispatch=fast_dispatch)
+        source=translate_region(view.text,kernel=kernel,paged_memory=True,_image=view,code_ranges=ranges,fast_dispatch=fast_dispatch,local_indirect=local_indirect)
         need(source.startswith(expected) and source.endswith(footer),'Unexpected AOT emitter layout')
         rows=source[len(expected):-len(footer)]
         # The compiler generates exactly one case per 4-byte instruction.

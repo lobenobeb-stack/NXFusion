@@ -8,7 +8,7 @@ from .a64 import TranslationError
 from .aot_wide import emit_wide
 from .aot_image import image_runtime, emit_pc_relative
 from .aot_simd_next import emit_simd
-from .aot_code_ranges import code_offsets
+from .aot_code_ranges import code_offsets, local_adr_target
 
 RUNTIME = (Path(__file__).resolve().parents[1] / "native/guest_kernel.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + (Path(__file__).resolve().parents[1] / "native/guest_memory.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + (Path(__file__).resolve().parents[1] / "native/guest_vm.hpp").read_text(encoding="utf-8").replace("#pragma once\n", "") + (Path(__file__).resolve().parents[1] / 'native/a64_wide.hpp').read_text(encoding='utf-8').replace('#pragma once\n', '') + (Path(__file__).resolve().parents[1] / 'native/a64_simd_next.hpp').read_text(encoding='utf-8').replace('#pragma once\n', '') + r'''
 #include <stdint.h>
@@ -213,7 +213,7 @@ def fast_dispatch_runtime(runtime):
     return runtime.replace(anchor,'for(;;){switch(pc){',1)
 
 
-def translate_region(code, *, kernel=False, paged_memory=False, _image=None, code_ranges=None, fast_dispatch=False):
+def translate_region(code, *, kernel=False, paged_memory=False, _image=None, code_ranges=None, fast_dispatch=False, local_indirect=False):
     if not code or len(code)%4 or len(code)>16384:
         raise TranslationError('Expected 1–4096 aligned A64 instructions')
     base=0 if _image is None else _image.base
@@ -237,7 +237,15 @@ def translate_region(code, *, kernel=False, paged_memory=False, _image=None, cod
             if reg==31:raise TranslationError('Invalid indirect branch register')
             s=f'pc=s.read({reg});'
             if op==0xd65f0000:s+='if(pc==UINT64_MAX){*out=s.r[0];return 0;}'
-            elif op==0xd63f0000:s+=f's.r[30]={nxt};'
+            else:
+                if local_indirect:
+                    target=local_adr_target(code,i*4,w)
+                    if i*4-4 not in selected or target not in selected:
+                        raise TranslationError('Local indirect branch target/predecessor is not selected code')
+                    # A different incoming edge or modified register must
+                    # never silently become the inferred constant branch.
+                    s+=f'if(pc!={base+target})return 3;'
+                if op==0xd63f0000:s+=f's.r[30]={nxt};'
             s+='break;';go=''
         elif w&0xffe0001f==0xd4000001 and kernel:
             call=w>>5&0xffff
