@@ -33,6 +33,41 @@ struct File {
 };
 // All source operands, including the old destination for destructive forms,
 // remain unchanged until the complete vector is ready. Q=0 clears bits 64..127.
+enum class Order { zip1, zip2, uzp1, uzp2, trn1, trn2 };
+template<Order op, unsigned bytes, unsigned lane>
+inline void permute(File& f, unsigned rd, unsigned rn, unsigned rm) {
+    static_assert((bytes==8 || bytes==16) && lane<bytes && (lane==1 || lane==2 || lane==4 || lane==8));
+    constexpr unsigned count = bytes/lane;
+    constexpr unsigned high = op==Order::zip2 || op==Order::uzp2 || op==Order::trn2;
+    Reg out{};
+    for (unsigned i=0; i<count; ++i) {
+        unsigned reg = (i&1) ? rm : rn;
+        unsigned src;
+        if constexpr (op==Order::zip1 || op==Order::zip2) {
+            src = i/2 + high*(count/2);
+        } else if constexpr (op==Order::uzp1 || op==Order::uzp2) {
+            reg = i<count/2 ? rn : rm;
+            src = (i*2)%count + high;
+        } else {
+            src = (i & ~1u) + high;
+        }
+        for (unsigned byte=0; byte<lane; ++byte)
+            out.b[i*lane+byte] = f.v[reg].b[src*lane+byte];
+    }
+    f.v[rd] = out;
+}
+
+template<unsigned bytes, unsigned offset>
+inline void extract(File& f, unsigned rd, unsigned rn, unsigned rm) {
+    static_assert((bytes==8 || bytes==16) && offset<bytes);
+    Reg out{};
+    for (unsigned i=0; i<bytes; ++i) {
+        const unsigned at = i+offset;
+        out.b[i] = at<bytes ? f.v[rn].b[at] : f.v[rm].b[at-bytes];
+    }
+    f.v[rd] = out;
+}
+
 enum class Neon { mul, mla, mls, smin, smax, umin, umax, cmgt, cmeq, cmhi,
                   cmge, cmhs, cmtst, bsl, bit, bif };
 template<Neon op, unsigned bytes, unsigned lane>

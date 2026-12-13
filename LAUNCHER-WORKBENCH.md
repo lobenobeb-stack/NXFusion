@@ -5,15 +5,21 @@ search, built/unbuilt filters, details and real build/open-output actions. The
 existing cinematic console view remains available as Console Mode. Existing
 themes, artwork, library records, diagnostics and backend paths are preserved.
 
-The Build page queues the existing confirmed Windows/iOS or Mac build
-closures, including each item's selected source, target, update and output.
-Start/resume explicitly begins a sequential batch. Reorder or remove pending
-items; pause after the current build; a failed build pauses the batch.
-Queue state lives in memory and is discarded on close, not serialized with
-key paths. Completion means the backend returned successfully, not gameplay
-verification. Existing package/profile restrictions and signing requirements
-are unchanged. Active build cancellation and cross-session resume are not
-implemented.
+Use **Build → Add to queue** for each game, then **Queue → Start / resume**.
+Move or remove pending entries and pause after the active build. On failure
+the batch pauses and **Retry failed** moves the last failed item to the front.
+
+Studio saves the source and output paths, optional title ID, version and
+target in `build-queue/queue.json` beside the local library. A single Studio
+instance holds the queue lock. After an interruption, the active item returns
+to the front. Review each restored job and reselect local keys if required.
+The queue never saves key selections, credentials or work functions. Cancel
+review to leave the job paused. To discard a saved job choose Remove.
+
+A restart runs the current pinned build route from preflight, including
+game identity, profile and tool checks. Auto can select a different update
+if the input changed. A completed build still needs device testing. There
+is no forced interruption of an active compiler or partial-stage resume.
 
 Design inspiration: NX2Apple's documented artwork library and staged build
 workbench (https://nxnative.dev/community/nx2apple). No upstream launcher code
@@ -28,10 +34,10 @@ selection is accepted only when its folder contains one package; otherwise
 select the dedicated game folder to include updates and DLC. Setup still
 requires authorized Apple tools and local game files. Windows Guided setup
 combines existing SDK and optional Metal archive selection with real probes.
-The queue can retry the last failed item during the current session.
-Windows non-keyed shared cache reuse is restricted to validated work; suspect
-incomplete work is preserved, not blindly resumed. Keyed builds remain
-isolated. Export to iPhone verifies the completed report and IPA, copies
+Windows and Mac hash paths and contents of completed shared work files.
+Before reuse Studio checks them against the prior successful build. Changed,
+unreadable, legacy and unfinished caches stay in separate directories. This
+requires extra disk reads on large builds. Keyed builds stay isolated. Export to iPhone verifies the completed report and IPA, copies
 it privately with a checksum manifest, and does not sign/install it.
 A shared-shell framework export/import route is not implemented; a standalone
 IPA cannot be loaded as an in-app game framework. No hardware/gameplay

@@ -5,6 +5,9 @@
 #import "metal_cached_texture092.h"
 #import "metal_cache091.h"
 #include <iostream>
+#include <chrono>
+#include <cstring>
+#include <random>
 #include <simd/simd.h>
 static void require(bool b,const char* msg){if(!b)throw std::runtime_error(msg);}
 static unsigned sample_error(id<MTLDevice> dev,id<MTLCommandQueue> q,id<MTLComputePipelineState> pipe,id<MTLTexture> tex,const fusion::AdaptiveTexture& rgba){
@@ -17,6 +20,59 @@ static unsigned sample_error(id<MTLDevice> dev,id<MTLCommandQueue> q,id<MTLCompu
         auto data=static_cast<const uint8_t*>(buffer.contents);for(size_t i=0;i<m.bytes;i++)worst=std::max(worst,unsigned(std::abs(int(data[i])-int(rgba.bytes[m.offset+i]))));
     }return worst;
 }
+// Exercise the same texture, queue and readback code as a first use on iOS.
+// A deterministic byte-address oracle supplies odd sizes, padding and two layouts.
+static void stream_stress(id<MTLDevice> dev, id<MTLCommandQueue> queue, id<MTLComputePipelineState> sample) {
+    constexpr size_t width = 513, height = 259, columns = 34, blockHeight = 4;
+    constexpr size_t blockRows = (height+3)/4, blockCols = (width+3)/4;
+    constexpr unsigned iterations = 120;
+    const fusion::TiledMip mip{width,height,13,columns,blockHeight};
+    std::vector<uint8_t> storage[2];
+    std::vector<uint8_t> compressed(blockRows * blockCols * 16);
+    std::mt19937 rng(4187);
+    for (auto& x : compressed) x = uint8_t(rng());
+    const auto rgba = fusion::exact_rgba_texture(compressed,width,height,fusion::BC::bc3,1,width*height*4);
+    for (size_t layout=0; layout<2; ++layout) {
+        auto& bytes = storage[layout];
+        const size_t groups = (blockRows+8*blockHeight-1)/(8*blockHeight);
+        bytes.resize(mip.offset+groups*columns*blockHeight*512, 0xad);
+        for (size_t row=0; row<blockRows; ++row) for (size_t col=0; col<blockCols; ++col) {
+            const size_t tile = ((row/(8*blockHeight))*columns+col/4)*blockHeight + row/8%blockHeight;
+            const size_t within = layout ? (row&4)*32 + (col&1)*64 + (row&3)*16
+                                         : (row&6)*32 + (col&1)*32 + (row&1)*16;
+            const size_t at = mip.offset+tile*512+(col&2)*128+within;
+            require(at+16<=bytes.size(), "fixture layout overflow");
+            std::memcpy(bytes.data()+at,compressed.data()+(row*blockCols+col)*16,16);
+        }
+    }
+    using Clock = std::chrono::steady_clock;
+    std::array<long long,iterations> times{};
+    const auto before = dev.currentAllocatedSize;
+    size_t peak = before;
+    for (unsigned i=0; i<iterations; ++i) {
+        @autoreleasepool {
+            const auto& bytes = storage[i%2];
+            const auto order = i%2 ? fusion::GobOrder::nvn2 : fusion::GobOrder::nvn;
+            // Cap staging below the 134160 bytes needed to linearize this texture.
+            const size_t budget = width*4*(i%3==0 ? 4 : 32);
+            unsigned route = 0;
+            NSError* error = nil;
+            const auto start = Clock::now();
+            auto texture = fusion::metal_nvn_texture(dev,queue,nil,bytes.data(),bytes.size(),order,
+                FX_BC3,&mip,1,width*height*4,budget,NO,0,NO,NO,&route,&error);
+            require(texture && !error && route==1, "repeated low-memory BC3 upload failed");
+            require(sample_error(dev,queue,sample,texture,rgba)<=1, "repeated BC3 readback mismatch");
+            times[i] = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count();
+            peak = std::max(peak, size_t(dev.currentAllocatedSize));
+        }
+    }
+    std::sort(times.begin(), times.end());
+    std::cout << "NVN stream samples=" << iterations << " p50_ns=" << times[59]
+              << " p95_ns=" << times[113] << " max_ns=" << times.back()
+              << " metal_before=" << before << " metal_sample_peak=" << peak
+              << " metal_after=" << dev.currentAllocatedSize << '\n';
+}
+
 int main(int argc,char** argv){@autoreleasepool{try{
     id<MTLDevice> dev=MTLCreateSystemDefaultDevice();require(dev!=nil,"no Metal GPU");require([dev supportsFamily:MTLGPUFamilyApple3],"Apple GPU required for this test");id<MTLCommandQueue> q=[dev newCommandQueue];require(q!=nil,"no queue");
     NSString* source=@"#include <metal_stdlib>\nusing namespace metal;\nkernel void sample_mip(texture2d<float,access::sample> t [[texture(0)]],device uchar4* out [[buffer(0)]],constant uint2& dims [[buffer(1)]],constant uint& mip [[buffer(2)]],uint2 p [[thread_position_in_grid]]) { if(any(p>=dims))return; constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::nearest,mip_filter::nearest); float4 v=t.sample(s,(float2(p)+0.5)/float2(dims),level(float(mip)));out[p.y*dims.x+p.x]=uchar4(round(clamp(v,0.0f,1.0f)*255.0f)); }";
@@ -185,6 +241,7 @@ int main(int argc,char** argv){@autoreleasepool{try{
         auto rejected=fx_metal_texture_gpu_policy(dev,q,nil,padded.data(),padded.size(),code,input.data(),input.size(),1,0,NO,0,NO,NO,&route,&stripError);
         require(rejected==nil&&route==0&&stripError!=nil,"strip total budget not enforced");
     }
+    stream_stress(dev,q,pipe);
     std::cout<<"Multi-strip BC1-5 GPU sampling passed\n";
     std::cout<<"Metal upload and mip sampling passed (synthetic textures only)\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 2;}}}

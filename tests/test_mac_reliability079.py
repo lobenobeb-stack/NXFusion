@@ -21,6 +21,26 @@ class MacReliabilityTests(unittest.TestCase):
     def test_success_cache_reused_but_invalidated_before_compile(self):
         p=self.begin(); (p/'good').touch(); r.finish_cache(p,self.identity)
         self.assertEqual(self.begin(),p); self.assertTrue((p/'good').exists()); self.assertFalse((p/r.MARKER).exists())
+    def test_artifact_integrity(self):
+        for mutation in ('edit','remove','inject'):
+            p=self.begin()
+            artifact=p/'shader.metallib'
+            artifact.write_bytes(b'1234')
+            manifest=r.finish_cache(p,self.identity,self.logs.append)
+            self.assertEqual((manifest['file_count'],manifest['bytes']),(1,4))
+            if mutation=='edit':artifact.write_bytes(b'4321')
+            elif mutation=='remove':artifact.unlink()
+            else:(p/'untracked').touch()
+            before=len(list(self.root.glob('*.incomplete-*')))
+            self.assertEqual(list(self.begin().iterdir()),[])
+            self.assertEqual(len(list(self.root.glob('*.incomplete-*'))),before+1)
+
+    def test_legacy_marker_is_insufficient(self):
+        p=self.begin()
+        r._atomic_json(p/r.MARKER,dict(identity=self.identity,validated=True))
+        (p/'tampered').touch()
+        self.assertFalse((self.begin()/'tampered').exists())
+
     def test_corrupt_marker_not_reused(self):
         p=self.begin(); (p/r.MARKER).write_text('{bad json'); (p/'bad').touch()
         self.begin(); self.assertFalse((p/'bad').exists())

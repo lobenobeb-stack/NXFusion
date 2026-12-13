@@ -13,7 +13,7 @@ from capstone import Cs, CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN
 from fusioncore.a64 import TranslationError
 from fusioncore.aot import translate_region
 from fusioncore.iosbuild import verify_arm64_object
-from fusioncore.aot_simd_next import emit_simd, _LANES, _SELECT, _VECTOR_FP
+from fusioncore.aot_simd_next import emit_simd, _LANES, _SELECT, _VECTOR_FP, _PERMUTE
 from tests.test_aot_simd_next import compile_lib
 
 DECODER = Cs(CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN)
@@ -34,7 +34,7 @@ class Neon(unittest.TestCase):
     def test_region_to_ios_object(self):
         # One 128-bit form of each operation, through the full region emitter.
         words = [0x9e670001, 0x9e670002]
-        words.extend(op | 0x40020020 for op in (*_LANES, *_SELECT, *_VECTOR_FP))
+        words.extend(op | 0x40020020 for op in (*_LANES, *_SELECT, *_VECTOR_FP, *_PERMUTE, 0x2e003800))
         words.extend((0x9e660000, 0xd65f03c0))
         region = translate_region(struct.pack('<'+'I'*len(words), *words))
         with tempfile.TemporaryDirectory() as d:
@@ -54,6 +54,54 @@ class Neon(unittest.TestCase):
             self.assertEqual(decoded.mnemonic, name)
             self.assertEqual(decoded.op_str.split(',')[0], f'v{dest}.{width//lane}{"bhsd"[lane.bit_length()-1]}')
             self.assertIsNotNone(emit_simd(word))
+
+    @unittest.skipUnless(CC and os.name != 'nt', 'Unix shared library test')
+    def test_permutations_and_extract(self):
+        code = ['#include "a64_simd_next.hpp"', '''
+extern "C" void run(unsigned op, unsigned char* p) {
+    struct { fusion_simd::File vec; } s;
+    s.vec.load(1,p,16); s.vec.load(2,p+16,16);
+    switch (op) {''']
+        results = []
+        for q in range(2):
+            width = 8 << q
+            for base, name in {**_PERMUTE, 0x2e000000:'ext'}.items():
+                for index in range(16 if name=='ext' else 4):
+                    for dest in (0, 1, 2):
+                        word = base | q<<30 | 2<<16 | 1<<5 | dest | index<<(11 if name=='ext' else 22)
+                        ins = next(DECODER.disasm(struct.pack('<I',word), 0), None)
+                        if not ins:
+                            with self.assertRaises(TranslationError):
+                                emit_simd(word)
+                            continue
+                        self.assertEqual(ins.mnemonic, name)
+                        if name == 'ext':
+                            data = bytes(range(width))+bytes(range(16,16+width))
+                            expected = data[index:index+width]
+                        else:
+                            size = 1<<index
+                            a,b = [[bytes(range(j+i,j+i+size)) for i in range(0,width,size)] for j in (0,16)]
+                            half = len(a)//2
+                            odd = int(name[-1])-1
+                            if name.startswith('uzp'):
+                                expected = b''.join((a+b)[odd::2])
+                            else:
+                                if name.startswith('trn'):
+                                    a,b = a[odd::2],b[odd::2]
+                                else:
+                                    a,b = a[odd*half:][:half],b[odd*half:][:half]
+                                expected = b''.join(x+y for x,y in zip(a,b))
+                        code.append(f'case {len(results)}: {emit_simd(word)} s.vec.store({dest},p,16); break;')
+                        results.append(expected.ljust(16, b'\0'))
+        self.assertEqual(len(results), 198)
+        with tempfile.TemporaryDirectory() as d:
+            lib = compile_lib('\n'.join(code+['}}']), Path(d), CC)
+            lib.run.argtypes = [ctypes.c_uint, ctypes.POINTER(ctypes.c_ubyte)]
+            lib.run.restype = None
+            for op, expected in enumerate(results):
+                data = (ctypes.c_ubyte*32)(*range(32))
+                lib.run(op, data)
+                self.assertEqual(bytes(data[:16]), expected)
 
     @unittest.skipUnless(CC and os.name != 'nt', 'Unix shared library test')
     def test_random_lanes_aliases_and_rejected_fp(self):

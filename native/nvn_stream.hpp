@@ -2,10 +2,85 @@
 #include "nvn_texture.hpp"
 #include "texture_channels084.hpp"
 
+#if defined(__x86_64__) || defined(_M_X64)
+#include <tmmintrin.h>
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
+#endif
+
 namespace fusion {
+#if defined(__x86_64__) || defined(_M_X64)
+// Color selectors pack one row into each byte. Turn it into RGB shuffles,
+// clearing the alpha bytes for the independently interpolated BC3 channel.
+struct BC3Shuffle { uint8_t row[256][16]; };
+inline constexpr auto bc3_shuffle = [] {
+    BC3Shuffle table{};
+    for (unsigned code=0; code<256; ++code)
+        for (unsigned c=0; c<16; ++c)
+            table.row[code][c] = (c%4 == 3) ? 0x80 : uint8_t(((code >> (2*(c/4))) & 3)*4 + c%4);
+    return table;
+}();
+
+inline bool bc3_has_ssse3() noexcept {
+#if defined(_MSC_VER)
+    static const bool supported = [] {
+        int regs[4]{};
+        __cpuid(regs, 1);
+        return (regs[2] & (1 << 9)) != 0;
+    }();
+    return supported;
+#else
+    return __builtin_cpu_supports("ssse3");
+#endif
+}
+
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((target("ssse3")))
+#endif
+inline void bc3_rows_ssse3(const uint8_t* src, uint8_t* dst, size_t pitch) noexcept {
+    static_assert(sizeof(Pixel)==4);
+    const auto block = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src));
+    // The weighted sums fit in 11 bits. For n <= 1785 and d in {3,5,7},
+    // high16(n * ceil(65536/d)) is exactly floor(n/d).
+    const auto endpoints = _mm_shuffle_epi8(block, _mm_set1_epi16(0x0100));
+    const bool seven = src[0] > src[1];
+    const auto weights = seven ? _mm_setr_epi8(7,0,0,7,6,1,5,2,4,3,3,4,2,5,1,6)
+                               : _mm_setr_epi8(5,0,0,5,4,1,3,2,2,3,1,4,0,0,0,0);
+    auto values = _mm_mulhi_epu16(_mm_maddubs_epi16(endpoints, weights),
+                                   _mm_set1_epi16(seven ? 9363 : 13108));
+    if (!seven) values = _mm_insert_epi16(values, 255, 7);
+    const auto alpha_table = _mm_packus_epi16(values, values);
+
+    const Pixel colors[2] = {rgb565(uint16_t(le(src+8,2))), rgb565(uint16_t(le(src+10,2)))};
+    const auto pair = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(colors));
+    const auto channels = _mm_shuffle_epi8(pair, _mm_setr_epi8(0,4,1,5,2,6,3,7,0,4,1,5,2,6,3,7));
+    // Interpolate the two RGB565 endpoints with weights 2:1 and 1:2.
+    const auto blend = _mm_maddubs_epi16(channels, _mm_setr_epi8(2,1,2,1,2,1,2,1,1,2,1,2,1,2,1,2));
+    const auto middle = _mm_mulhi_epu16(blend, _mm_set1_epi16(21846));
+    const auto rgb = _mm_unpacklo_epi64(pair, _mm_packus_epi16(middle,middle));
+
+    // Each 24-bit group has eight 3-bit selectors. Gather adjacent byte
+    // pairs, shift each selector to bits 13..15, then narrow to byte indices.
+    const auto lo = _mm_setr_epi8(2,3,2,3,2,3,3,4,3,4,3,4,4,5,4,5);
+    const auto hi = _mm_add_epi8(lo,_mm_set1_epi8(3));
+    const auto scale = _mm_setr_epi16(8192,1024,128,4096,512,64,2048,256);
+    const auto first = _mm_srli_epi16(_mm_mullo_epi16(_mm_shuffle_epi8(block,lo),scale),13);
+    const auto last = _mm_srli_epi16(_mm_mullo_epi16(_mm_shuffle_epi8(block,hi),scale),13);
+    const auto alpha = _mm_shuffle_epi8(alpha_table, _mm_packus_epi16(first,last));
+    auto scatter = _mm_setr_epi8(-1,-1,-1,0,-1,-1,-1,1,-1,-1,-1,2,-1,-1,-1,3);
+    for (size_t row=0; row<4; ++row) {
+        const auto mask = _mm_loadu_si128(reinterpret_cast<const __m128i*>(bc3_shuffle.row[src[12+row]]));
+        const auto pixels = _mm_or_si128(_mm_shuffle_epi8(rgb,mask),_mm_shuffle_epi8(alpha,scatter));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(dst+pitch*row),pixels);
+        scatter = _mm_add_epi8(scatter,_mm_setr_epi8(0,0,0,4,0,0,0,4,0,0,0,4,0,0,0,4));
+    }
+}
+#endif
+
 // Decoded RGB and alpha selectors are independent. Assemble complete BC3
 // blocks straight into the destination rows without two 16-pixel temporaries.
-inline void bc3_rows(const uint8_t* src, uint8_t* dst, size_t pitch) noexcept {
+inline void bc3_rows_scalar(const uint8_t* src, uint8_t* dst, size_t pitch) noexcept {
     uint8_t alpha_table[8];
     palette084(src, alpha_table);
     const auto alpha_bits = selectors084(src);
@@ -26,6 +101,16 @@ inline void bc3_rows(const uint8_t* src, uint8_t* dst, size_t pitch) noexcept {
             std::memcpy(line+4*col, pixel.data(), 4);
         }
     }
+}
+
+inline void bc3_rows(const uint8_t* src, uint8_t* dst, size_t pitch) noexcept {
+#if defined(__x86_64__) || defined(_M_X64)
+    if (bc3_has_ssse3()) {
+        bc3_rows_ssse3(src, dst, pitch);
+        return;
+    }
+#endif
+    bc3_rows_scalar(src, dst, pitch);
 }
 
 inline size_t nvn_channels(BC bc) {

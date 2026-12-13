@@ -85,14 +85,8 @@ def fetch(base,log=print):
 
 def prepare(base,log=print,*,install_brew=False):
     require_mac();slot,root,python=locations(base);root=fetch(base,log);env=environment(python)
-    recreated=not python.is_file()
-    if recreated:command([sys.executable,'-m','venv',python.parent.parent],slot,env,log)
-    stamp=slot/'dependencies.json'; expected={'pin':PIN,'packages':PACKAGES}
-    try:current=json.loads(stamp.read_text())
-    except (OSError,ValueError):current=None
-    if recreated or current!=expected:
-        stamp.unlink(missing_ok=True)
-        command([python,'-m','pip','install',*PACKAGES],slot,env,log);dump_json(stamp,expected)
+    from .dependencies import ensure
+    ensure(python, slot/'dependencies.json', {'pin': PIN, 'packages': PACKAGES}, env, command, log)
     if install_brew:
         brew=shutil.which('brew',path=env['PATH'])
         if not brew:raise BuildError('Install Homebrew from brew.sh and Xcode 27.2 from Apple before setup.')
@@ -269,7 +263,7 @@ def build(base,source,title,version,out,target='ios',keys=None,log=print):
                     result=validate_ipa(pending);verify_bundle(result,title);report['ipa']=result;status='ipa_structurally_valid'
                 else:report['app']=validate_app(pending,title);status='app_structurally_valid'
                 stage='publish'
-                if shared_cache:reliability.finish_cache(cache,identity)
+                if shared_cache:report['cache_manifest']=reliability.finish_cache(cache,identity,emit)
                 os.replace(pending,final);report['status']=status;report['elapsed_seconds']=round(time.monotonic()-started,2);emit('[Output] '+str(final)+' — structure verified, gameplay untested.')
         except Exception as e:
             if shared_cache:

@@ -1,2 +1,5 @@
 # Preserve exact verified overlay hashes on every platform.
 overlay/** -text
+# Preserve Unix interpreter lines even in Studio payloads assembled on Windows.
+*.command text eol=lf
+*.sh text eol=lf

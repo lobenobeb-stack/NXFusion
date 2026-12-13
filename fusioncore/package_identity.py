@@ -7,15 +7,26 @@ from .build import BuildError
 
 SUFFIXES={'.nsp','.xci','.nsz','.xcz'}
 
+def input_files(folder, suffixes):
+    """Match the engine's case-insensitive listing, excluding macOS metadata."""
+    for path in folder.iterdir():
+        if path.name.startswith('._') or path.suffix.lower() not in suffixes:
+            continue
+        if path.is_symlink():
+            raise BuildError('Linked game packages are not supported. Select the original files.')
+        if path.is_file():
+            yield path
+
+
 def package_folder(source):
     source=Path(source).resolve(strict=True)
     folder=source.parent if source.is_file() else source
-    files=[p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in SUFFIXES and not p.name.startswith('._')]
+    files=list(input_files(folder, SUFFIXES))
     if not files or len(files)>128:
         raise BuildError('Choose a folder containing 1–128 local game packages.')
     if source.is_file() and (len(files)!=1 or files[0]!=source):
         raise BuildError('Select the dedicated game folder to include its base, updates and DLC explicitly.')
-    if (folder/'base').exists() or any(p.suffix.lower()=='.nup' for p in folder.iterdir()):
+    if (folder/'base').exists() or any(input_files(folder, {'.nup'})):
         raise BuildError('Do not mix NUP/dump and NSP/XCI inputs.')
     return folder
 
@@ -60,8 +71,29 @@ try:
         module=importlib.import_module('build_ipa_from_nsp')
         env=dict(os.environ)
     else:raise RuntimeError('Unknown metadata reader mode')
+    # The upstream family map collapses duplicate base/update records.
+    # Check the original content metadata before accepting its selection.
+    seen = {}
     with module.package_reader(root,keys,env) as reader:
-        app,family=module.scan_nsps(folder,reader.contents,int(title,16) if title else None)
+        def checked_contents(paths):
+            metas = reader.contents(paths)
+            for path in paths:
+                rows = metas.get(path, [])
+                if isinstance(rows, str):
+                    continue
+                for kind, tid, v in rows:
+                    if kind not in ('Application','Patch','AddOnContent'):
+                        continue
+                    key = (kind,tid,None if kind=='Application' else v)
+                    seen.setdefault(key,set()).add(path)
+            return metas
+        app,family=module.scan_nsps(folder,checked_contents,int(title,16) if title else None)
+    for (kind,tid,v),paths in seen.items():
+        base = (tid & ~0xfff) - (0x1000 if kind=='AddOnContent' else 0)
+        if base==app and len(paths)>1:
+            sys.exit(3)
+    if any(version==family.get('base_version',0) for version,path in family['updates']):
+        sys.exit(3)
     result={'title':f'{app:016X}','versions':list(module.nsp_versions(family))}
     dest.write_text(json.dumps(result),encoding='utf-8')
 except Exception:
@@ -86,6 +118,8 @@ def identify(root,python,env,source,keys,title='',version='auto',*,checkout=None
                     stderr=subprocess.DEVNULL,timeout=1200)
         except (OSError,subprocess.TimeoutExpired) as e:
             raise BuildError('Package metadata reader could not finish; check dependencies and input.') from None
+        if proc.returncode == 3:
+            raise BuildError('Conflicting package metadata. Keep one base and one copy of each update or DLC version.')
         if proc.returncode or not result.is_file() or result.stat().st_size>8192:
             raise BuildError('Cannot identify package: check local keys, complete base game, dependencies and ambiguity.')
         try:record=json.loads(result.read_text(encoding='utf-8'))

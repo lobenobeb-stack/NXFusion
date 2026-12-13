@@ -12,7 +12,37 @@ static size_t address(size_t x, size_t y, size_t width, unsigned bh, bool nvn2) 
     return tile * 512 + (x & 32)*8 + within + (x & 15);
 }
 
+static void test_bc3_rows() {
+    std::mt19937 rng(421);
+    // Exhaust both endpoint orders, equal edges, all alpha selectors and
+    // all 256 color row codes. Include unaligned input/output and padding.
+    for (unsigned pair = 0; pair < 65536; ++pair) {
+        uint8_t input[17]{};
+        auto* src = input+1;
+        src[0] = uint8_t(pair);
+        src[1] = uint8_t(pair>>8);
+        for (unsigned i=0; i<16; ++i) {
+            const unsigned at = 3*i;
+            const unsigned shift = at%8;
+            const unsigned code = (i+pair)&7;
+            src[2+at/8] |= uint8_t(code << shift);
+            if (shift>5) src[3+at/8] |= uint8_t(code >> (8-shift));
+        }
+        for (unsigned i=8; i<12; ++i) src[i] = uint8_t(rng());
+        for (unsigned i=0; i<4; ++i) src[12+i] = uint8_t(pair+59*i);
+        const auto expected = decode_block(src, BC::bc3);
+        constexpr size_t pitch = 19;
+        std::array<uint8_t,4*pitch+2> actual{}, scalar{}, reference{};
+        for (size_t row=0; row<4; ++row)
+            std::memcpy(reference.data()+1+row*pitch, expected.data()+4*row, 16);
+        bc3_rows_scalar(src,scalar.data()+1,pitch);
+        bc3_rows(src,actual.data()+1,pitch);
+        assert(actual==reference && scalar==reference);
+    }
+}
+
 int main() {
+    test_bc3_rows();
     std::mt19937 rng(102);
     for (auto order : {GobOrder::nvn, GobOrder::nvn2}) {
         for (auto fmt : {FX_BC1, FX_BC2, FX_BC3, FX_BC4, FX_BC5}) {

@@ -3,6 +3,7 @@ from pathlib import Path
 import re
 from .build import BuildError
 from .game_compat import npdm_id
+from .package_identity import input_files, SUFFIXES
 from .nup_input import Nup, NONE, program_id
 
 
@@ -13,7 +14,9 @@ def detect(source, title='', version='', *, game=True, allow_indexed_nup=False):
     explicit=version not in ('','auto'); requested=version if explicit else None
     ids={}; details={}
     if source.is_dir() and not (source/'base').is_dir():
-        candidates=[p for p in source.iterdir() if p.is_file() and p.suffix.lower()=='.nup']
+        candidates=list(input_files(source, {'.nup'}))
+        if candidates and any(input_files(source, SUFFIXES)):
+            raise BuildError('Select the NUP file directly or separate the package files.')
         if len(candidates)>1:raise BuildError('Choose one NUP file, not a folder containing multiple NUPs.')
         if candidates:source=candidates[0]
     if source.is_file() and source.suffix.lower()=='.nup':
@@ -28,11 +31,13 @@ def detect(source, title='', version='', *, game=True, allow_indexed_nup=False):
             if requested and requested in details and game:n.require_game_data(requested)
         kind='nup'
     elif source.is_dir() and (source/'base').is_dir():
-        if any(p.is_file() and p.suffix.lower() in ('.nsp','.nsz','.xci','.xcz','.nup') for p in source.iterdir()):raise BuildError('Choose a clean extracted dump folder or select one NUP file directly.')
+        if any(input_files(source, SUFFIXES | {'.nup'})):raise BuildError('Choose a clean extracted dump folder or select one NUP file directly.')
         paths={'v0':source/'base'}
         if (source/'updates').is_dir():
             for p in (source/'updates').iterdir():
                 if p.is_dir() and re.fullmatch(r'\d+',p.name):
+                    if not re.fullmatch(r'[0-9]{1,10}',p.name) or int(p.name)>0xffffffff:
+                        raise BuildError('Invalid numeric update directory. Expected a 32-bit version.')
                     v='v'+str(int(p.name))
                     if v in paths:raise BuildError('Duplicate numeric dump update: '+v)
                     if p.name!=v[1:]:raise BuildError('Use canonical numeric update folder names without leading zeros: '+p.name)

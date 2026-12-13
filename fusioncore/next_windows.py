@@ -141,8 +141,8 @@ def package_input(source):
     source=Path(source)
     if source.is_file(): return source.suffix.lower() in PACKAGE_SUFFIXES
     if not source.is_dir(): return False
-    entries=[p for p in source.iterdir() if p.is_file() and p.suffix.lower() in PACKAGE_SUFFIXES]
-    if entries and ((source/'base').exists() or any(p.is_file() and p.suffix.lower()=='.nup' for p in source.iterdir())):
+    entries=any(package_identity.input_files(source, PACKAGE_SUFFIXES))
+    if entries and ((source/'base').exists() or any(package_identity.input_files(source, {'.nup'}))):
         raise BuildError('Select one package source, not a folder mixing NUP/dump and NSP/XCI formats.')
     return bool(entries)
 
@@ -180,16 +180,8 @@ def prepare(base, log=print):
             if temp.exists():shutil.rmtree(temp)
     if git(checkout,'rev-parse','HEAD')!=PIN or git(checkout,'status','--porcelain','--untracked-files=no'):
         raise BuildError('Updated adapter contains unexpected tracked changes')
-    recreated=not python.is_file()
-    if recreated:checked([sys.executable,'-m','venv',python.parent.parent],slot,env,log)
-    stamp=slot/'dependencies-v1.json'
-    expected={'adapter':PIN,'packages':PACKAGES}
-    try:current=json.loads(stamp.read_text(encoding='utf-8'))
-    except (OSError,ValueError):current=None
-    if recreated or current!=expected:
-        stamp.unlink(missing_ok=True)
-        checked([python,'-m','pip','install',*PACKAGES],slot,env,log)
-        dump_json(stamp,expected)
+    from .dependencies import ensure
+    ensure(python, slot/'dependencies-v1.json', {'adapter': PIN, 'packages': PACKAGES}, env, checked, log)
     checked([python,checkout/'tools/engine.py','sync'],checkout,env,log)
     root=verify(checkout)
     return slot,checkout,python,root,env
@@ -403,7 +395,7 @@ def build(base, source, title, version, out, chip='auto', log=print, *, keys=Non
                 report['extracted_module_checks']=verify_built_modules(root,cache,title,version,p,experimental)
                 result=validate_ipa(ipa)
                 verify_bundle(result,title)
-                if shared_cache:reliability.finish_cache(cache,cache_identity)
+                if shared_cache:report['cache_manifest']=reliability.finish_cache(cache,cache_identity,emit)
                 os.replace(ipa,final_ipa)
                 report['ipa']=result;report['status']='ipa_structurally_valid'
                 emit('[Output] '+str(final_ipa)+' — IPA structure verified; signing and gameplay untested.')
