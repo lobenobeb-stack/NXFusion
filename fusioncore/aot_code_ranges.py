@@ -37,13 +37,34 @@ def check_dynamic_ranges(module, image, ranges):
     return offsets
 
 
-def reachable_ranges(code, *, forbidden=(), kernel=False):
+def local_adr_target(code, at, branch_word):
+    """Recognize only ADR Xn, target; BR/BLR Xn at an adjacent PC.
+
+    Returns a module-relative byte offset. The runtime must still compare
+    the actual register value with the inferred target before dispatch.
+    """
+    import struct
+    reg=(branch_word>>5)&31
+    if at<4 or at+4>len(code) or reg==31:
+        raise TranslationError('Indirect jump/call requires explicit code ranges')
+    prev=struct.unpack_from('<I',code,at-4)[0]
+    if prev&0x9f000000!=0x10000000 or prev&31!=reg:
+        raise TranslationError('Indirect jump/call requires explicit code ranges')
+    imm=((prev>>5&0x7ffff)<<2)|(prev>>29&3)
+    delta=(imm^(1<<20))-(1<<20)
+    target=at-4+delta
+    if target<0 or target+4>len(code) or target%4:
+        raise TranslationError('Local ADR indirect target outside aligned code')
+    return target
+
+
+def reachable_ranges(code, *, forbidden=(), kernel=False, local_indirect=False):
     """Discover a conservative direct-control-flow closure from byte offset 0.
 
-    Only the supported direct branch families are traversed. Indirect calls
-    and jumps need explicit ranges; do not guess their destinations. The AOT
-    emitter subsequently validates every discovered instruction. A reachable
-    ordinary word is not independently proven to be code by this analysis.
+    Direct branch families are traversed. The opt-in local ADR pattern
+    additionally discovers a bounded indirect destination. Use the matching
+    guarded emitter option for such ranges; general indirect branches still
+    require explicit ranges. A reachable word is not proven code by analysis.
     """
     import struct
     if not isinstance(code,bytes):
@@ -55,6 +76,7 @@ def reachable_ranges(code, *, forbidden=(), kernel=False):
             raise TranslationError('Invalid excluded range')
         blocked.update(range(a,min(b,len(code)),4))
     visited=set()
+    indirect_sites=[]
     todo=[0]
 
     def signed(x,n):
@@ -74,7 +96,12 @@ def reachable_ranges(code, *, forbidden=(), kernel=False):
             if (w>>5)&31==31:raise TranslationError('Invalid return register')
             continue
         if branch in (0xd61f0000,0xd63f0000):
-            raise TranslationError('Indirect jump/call requires explicit code ranges')
+            if not local_indirect:raise TranslationError('Indirect jump/call requires explicit code ranges')
+            target=local_adr_target(code,at,w)
+            indirect_sites.append(at)
+            todo.append(target)
+            if branch==0xd63f0000:todo.append(at+4)
+            continue
         if kernel and w&0xffe0001f==0xd4000001 and (w>>5)&0xffff==7:
             continue
         if w&0x7c000000==0x14000000:
@@ -87,6 +114,8 @@ def reachable_ranges(code, *, forbidden=(), kernel=False):
             todo.append(at+4*signed((w>>5)&0x3fff,14))
         todo.append(at+4)
 
+    if any(at-4 not in visited or at-4 in blocked for at in indirect_sites):
+        raise TranslationError('Indirect ADR predecessor is not selected code')
     runs=[]
     for at in sorted(visited):
         if runs and runs[-1][1]==at:
@@ -95,11 +124,11 @@ def reachable_ranges(code, *, forbidden=(), kernel=False):
     return tuple(runs)
 
 
-def dynamic_reachable_ranges(module,image,*,kernel=False):
+def dynamic_reachable_ranges(module,image,*,kernel=False,local_indirect=False):
     """Exclude the known MOD0 pointer and header before exploring code."""
     import struct
     if not module.dynamic_metadata:
-        return reachable_ranges(image.text,kernel=kernel)
+        return reachable_ranges(image.text,kernel=kernel,local_indirect=local_indirect)
     if len(image.text)<8:raise TranslationError('Missing MOD0 pointer')
     modoff=struct.unpack_from('<I',image.text,4)[0]
     # A MOD0 in rodata is outside text. Only exclude its overlap with text,
@@ -107,6 +136,6 @@ def dynamic_reachable_ranges(module,image,*,kernel=False):
     forbidden=[(4,8)]
     if modoff<len(image.text):
         forbidden.append((modoff&~3,(modoff+28+3)&~3))
-    ranges=reachable_ranges(image.text,forbidden=forbidden,kernel=kernel)
+    ranges=reachable_ranges(image.text,forbidden=forbidden,kernel=kernel,local_indirect=local_indirect)
     check_dynamic_ranges(module,image,ranges)
     return ranges

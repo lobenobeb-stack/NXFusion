@@ -105,7 +105,8 @@ def translate_dynamic(inputs, code_ranges, *, kernel=False, fast_dispatch=False)
 def translate_dynamic_reachable(name,raw,*,kernel=False,fast_dispatch=False):
     """One closed dynamic NSO, with automatic direct-flow code selection.
 
-    No indirect jumps/calls, multi-module automatic linking, or commercial
+    Adjacent ADR/BR or ADR/BLR patterns use guarded local targets. No general
+    indirect branch resolution, multi-module automatic linking, or commercial
     boot guarantee. Explicit translate_dynamic remains available for callers
     that have independently established indirect destinations.
     """
@@ -113,5 +114,5 @@ def translate_dynamic_reachable(name,raw,*,kernel=False,fast_dispatch=False):
     from .aot_link_next import translate_linked
     module=discover(name,raw)
     image=parse_nso(raw,_allow_dynamic=True)
-    ranges=dynamic_reachable_ranges(module,image,kernel=kernel)
-    return translate_linked((module,),kernel=kernel,code_ranges=(ranges,),fast_dispatch=fast_dispatch)
+    ranges=dynamic_reachable_ranges(module,image,kernel=kernel,local_indirect=True)
+    return translate_linked((module,),kernel=kernel,code_ranges=(ranges,),fast_dispatch=fast_dispatch,local_indirect=True)

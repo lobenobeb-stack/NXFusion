@@ -83,7 +83,7 @@ def main():
     aot = sub.add_parser('aot-source', help='Compile a small closed raw ARM64 instruction region to independent C++ source')
     aot.add_argument('source',type=Path);aot.add_argument('--out',type=Path,required=True);aot.add_argument('--kernel-events',action='store_true',help='Enable bounded single-threaded event SVC subset')
     aot.add_argument('--fast-dispatch',action='store_true',help='Use checked sequential instruction fallthrough')
-    aot.add_argument('--reachable',action='store_true',help='Discover a closed direct-branch code region automatically; indirect branches require explicit ranges')
+    aot.add_argument('--reachable',action='store_true',help='Discover closed direct branches and guarded adjacent ADR indirect targets')
     da=sub.add_parser('aot-dynamic-reachable',help='Translate one bounded dynamic NSO with automatic direct-flow code selection')
     da.add_argument('source',type=Path);da.add_argument('--out',type=Path,required=True);da.add_argument('--kernel-events',action='store_true');da.add_argument('--fast-dispatch',action='store_true')
     sm = sub.add_parser('smoke-ipa', help='Compile original ARM64 test into an iOS IPA; not a game')
@@ -142,8 +142,8 @@ def main():
             ranges=None
             if a.reachable:
                 from .aot_code_ranges import reachable_ranges
-                ranges=reachable_ranges(code,kernel=a.kernel_events)
-            generated=translate_region(code,kernel=a.kernel_events,code_ranges=ranges,fast_dispatch=a.fast_dispatch)
+                ranges=reachable_ranges(code,kernel=a.kernel_events,local_indirect=True)
+            generated=translate_region(code,kernel=a.kernel_events,code_ranges=ranges,fast_dispatch=a.fast_dispatch,local_indirect=a.reachable)
             with a.out.open('x',encoding='utf-8') as f:f.write(generated)
             print(f'Generated independent C++ region: {a.out}. Not a complete game.')
         elif a.command=='aot-dynamic-reachable':
