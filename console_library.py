@@ -218,5 +218,7 @@ class DesktopLibrary:
                 b=a.button(row,'Build',lambda g=g:a.select(g,True),True);b.pack(side='left')
                 if not g.get('module') or not Path(g['module']).exists():b.configure(state='disabled')
             a.button(row,'Details',lambda g=g:a.edit_game(g)).pack(side='right')
+            if has_build(g) and g['artifact'].lower().endswith('.ipa'):
+                a.button(card,'Export to iPhone',lambda g=g:a.export_phone(g)).pack(anchor='w',pady=(5,0))
             if has_build(g) and g.get('module') and Path(g['module']).exists():
                 a.button(card,'Rebuild',lambda g=g:a.select(g,True)).pack(anchor='w',pady=(5,0))

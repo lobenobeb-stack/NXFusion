@@ -12,6 +12,7 @@ class BuildQueue:
         self.pending=[]
         self.active=None
         self.history=[]
+        self.failed=None
     def add(self,label,work):
         if len(self.pending)>=64:raise ValueError('Queue limit is 64 pending builds')
         if not isinstance(label,str) or not label or not callable(work):raise ValueError('Invalid build')
@@ -28,6 +29,13 @@ class BuildQueue:
         return self.active
     def finish(self,success):
         if self.active is None:raise RuntimeError('No active queue job')
+        if not success:self.failed=self.active
         self.history.append((self.active.label,'Complete' if success else 'Failed'))
         self.history=self.history[-64:]
         self.active=None
+
+    def retry_failed(self):
+        if self.active is not None or self.failed is None or len(self.pending)>=64:return False
+        self.pending.insert(0,self.failed)
+        self.failed=None
+        return True

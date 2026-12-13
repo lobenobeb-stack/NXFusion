@@ -232,6 +232,7 @@ class Studio(AnalysisStudio):
         bar=tk.Frame(self.content,bg=panel,padx=14,pady=12);bar.pack(fill='x',padx=25,pady=(0,12))
         self.button(bar,'Start / resume',self.start_queue,True).pack(side='left')
         self.button(bar,'Pause after current',self.pause_queue).pack(side='left',padx=6)
+        self.button(bar,'Retry failed',self.retry_queue).pack(side='left',padx=4)
         self.button(bar,'Add a build',lambda:self.show('Build')).pack(side='right')
         self.label(self.content,'Queued jobs retain their confirmed settings in memory only. Closing Studio discards pending jobs; key files are never stored in queue history.',10,True,wraplength=650,justify='left').pack(anchor='w',padx=25,pady=(0,8))
         if self.build_queue.active:
@@ -250,6 +251,10 @@ class Studio(AnalysisStudio):
     def edit_queue(self,index,delta):
         if delta:self.build_queue.move(index,delta)
         else:self.build_queue.remove(index)
+        self.show('Queue')
+    def retry_queue(self):
+        if self.running:return
+        if not self.build_queue.retry_failed():return messagebox.showinfo('Build queue','No failed queued build to retry.')
         self.show('Queue')
     def pause_queue(self):
         self.queue_active=False;self.write('Queue paused; any running build continues.','info')
@@ -298,6 +303,18 @@ class Studio(AnalysisStudio):
         super().destroy()
     def set_selected(self,g):
         self.selected=g['id'];self.vars['Executable'].set(g['module']);self.vars['Title ID'].set(g['title_id']);self.vars['Game name'].set(g['name']);self.vars['Update version'].set(g.get('version') or 'Auto')
+    def export_phone(self,g):
+        if self.running:return
+        artifact=Path(g.get('artifact',''))
+        if not artifact.is_file() or artifact.suffix.lower()!='.ipa':
+            return messagebox.showinfo('iPhone export','Build an iPhone IPA first.')
+        out=filedialog.askdirectory(title='Export verified IPA for your iPhone')
+        if not out:return
+        from fusioncore.phone_export import export
+        def work():
+            folder=export(artifact,out,log=lambda line:self.events.put(('line',line)))
+            return ('IPA exported with integrity manifest. Sign/install separately; shared-shell import is not supported.',str(folder))
+        self.run('Preparing iPhone transfer package',work)
     def open_artifact(self,g):
         p=Path(g.get('artifact',''))
         if not g.get('artifact') or not p.exists():return messagebox.showinfo('Output','No existing build is linked to this game.')
@@ -383,7 +400,7 @@ class Studio(AnalysisStudio):
             self.label(f,'A14–A16: registered Switch 1 beta. A13: not enabled. Target selection is a compatibility gate, not proof of device support.',9,bg=self.palette[1],wraplength=680,justify='left').pack(anchor='w')
             self.label(f,'Exact registered game/update required. Newer engine is a validation candidate; an IPA must still be tested on the device.',9,bg=self.palette[1],wraplength=680,justify='left').pack(anchor='w',pady=3)
             tools=tk.Frame(f,bg=self.palette[1]);tools.pack(fill='x',pady=4)
-            self.button(tools,'Setup all tools',self.setup_next_tools,True).pack(side='left',padx=(0,6))
+            self.button(tools,'Guided setup',self.guided_setup,True).pack(side='left',padx=(0,6))
             self.button(tools,'Select SDK',lambda:self.configure_next('ios_sdk')).pack(side='left')
             self.button(tools,'Select Metal',lambda:self.configure_next('metal_dir')).pack(side='left',padx=4)
             imports=tk.Frame(f,bg=self.palette[1]);imports.pack(fill='x',pady=4)
@@ -414,6 +431,20 @@ class Studio(AnalysisStudio):
         import webbrowser
         from fusioncore.tool_setup import APPLE_DOWNLOADS
         webbrowser.open(APPLE_DOWNLOADS)
+    def guided_setup(self):
+        if self.running:return
+        if not messagebox.askyesno('Guided setup','Select your authorized iPhoneOS SDK and optional official Metal ZIP now? Choose No to check the existing configuration.'):return self.setup_next_tools()
+        sdk=filedialog.askdirectory(title='Choose authorized iPhoneOS SDK folder')
+        if not sdk:return
+        metal=None
+        if messagebox.askyesno('Metal tools','Import an official Apple Metal ZIP? Choose No to keep the existing Metal tools.'):
+            metal=filedialog.askopenfilename(title='Choose official Apple Metal ZIP',filetypes=[('ZIP archive','*.zip')])
+            if not metal:return
+        from fusioncore.tool_setup import setup
+        def work():
+            job=setup(self.base,sdk=sdk,metal_zip=metal,log=lambda line:self.events.put(('line',line)))
+            return ('Toolchain compile, link and Metal checks passed.',str(job))
+        self.run('Guided tool setup',work)
     def setup_next_tools(self,import_zip=False):
         if self.running:return
         from fusioncore.tool_setup import setup
@@ -453,7 +484,6 @@ class Studio(AnalysisStudio):
         try: is_package=package_input(args[0])
         except (OSError,ValueError,RuntimeError) as e:return messagebox.showerror('Game source',str(e))
         if is_package:
-            if not args[1] or args[2].lower() in ('','auto'):return messagebox.showerror('Game profile','For NSP/XCI packages, enter the actual base title ID and exact update in Advanced options.')
             keys=filedialog.askopenfilename(title='Select authorized local key file')
             if not keys:return
         if not messagebox.askyesno('NXFusion 0.76 Build IPA','Build this registered game using the newer pinned backend? First use downloads the reviewed source and dependencies. Close any older NXFusion build first. The new upstream revision is not yet a merged release. Existing games and settings remain.'):return
@@ -493,7 +523,6 @@ class Studio(AnalysisStudio):
         except Exception as e:return messagebox.showerror('NXFusion Mac build',str(e))
         keys=None
         if is_package:
-            if not args[1] or args[2].lower() in ('','auto'):return messagebox.showerror('Game profile','Enter actual title ID and exact update for NSP/XCI in Advanced options.')
             keys=filedialog.askopenfilename(title='Select authorized local key file')
             if not keys:return
         target=self.mac_target.get()

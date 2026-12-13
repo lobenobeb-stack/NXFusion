@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from .build import BuildError, validate_ipa, dump_json
 from .engine import git
 from .auto_input import detect
+from . import package_identity, mac_reliability as reliability
 from .game_compat import profile, audit, module_check, npdm_id
 from .windows_build import env_for, input_fingerprint, run_stream
 
@@ -300,11 +301,13 @@ def build(base, source, title, version, out, chip='auto', log=print, *, keys=Non
     if sys.platform!='win32':raise BuildError('Updated Windows backend requires Windows.')
     if allow_experimental:raise BuildError('The registered-profile build route does not generate provisional profiles.')
     source=Path(source).resolve(strict=True);out=Path(out).resolve()
+    if package_input(source):source=package_identity.package_folder(source)
     if source.is_dir() and out.is_relative_to(source):raise BuildError('Output must be outside game input.')
     if chip=='a13':device_policy(Path('.'),'0100000000000000',chip)
     out.mkdir(parents=True,exist_ok=True)
     job=Path(tempfile.mkdtemp(prefix='fusion076-',dir=out));ipa=job/'game.pending.ipa'; final_ipa=job/'game.ipa'
     report={'schema':1,'status':'started','adapter_pin':PIN,'upstream_pin':UPSTREAM,'adapter_channel':'reviewed_unmerged_pr_1901','playable_verified':False}
+    cache=None;shared_cache=False
     with (job/'build.log').open('w',encoding='utf-8',buffering=1) as f:
         mutex=threading.Lock()
         def emit(s):
@@ -331,16 +334,16 @@ def build(base, source, title, version, out, chip='auto', log=print, *, keys=Non
                 slot,checkout,python,root,env=prepare(base,emit)
                 report['engine_head']=git(root,'rev-parse','HEAD')
                 stage('Reading game identity and version metadata')
-                # Package files require explicit user-supplied identity; no guessed filenames.
                 if package_input(source):
-                    title=title.upper().strip();version=version.strip().lower()
-                    if not re.fullmatch(r'0100[0-9A-F]{12}',title) or not re.fullmatch(r'v\d+',version):raise BuildError('For Switch 1 package input enter base title ID and exact version in Advanced options.')
-                    p=profile(root,title)
-                    report.update(title_id=title,version=version)
-                    emit(f'[Input] Requested package title {title}; version {version}')
-                    select_profile({'title':title,'version':version,'versions':[version]},p,allow_experimental=allow_experimental,chip=chip)
                     if not keys or not Path(keys).is_file():raise BuildError('Select your authorized local key file for this package.')
-                    d={'source':source,'title':title,'version':version}
+                    stage('Compiler, linker and Metal preflight')
+                    report['toolchain']=preflight(checkout,python,env,emit)
+                    stage('Reading game identity and version metadata')
+                    d=package_identity.identify(root,python,env,source,keys,title,version,checkout=checkout,log=emit)
+                    source=d['source'];title=d['title'];p=profile(root,title)
+                    version=select_profile(d,p,chip=chip)
+                    report.update(title_id=title,input_versions=d['versions'])
+                    emit(f'[Input] Detected package title {title}; selected registered version {version}')
                 else:
                     d=detect(source,title,version)
                     source=d['source'];title=d['title']
@@ -365,7 +368,7 @@ def build(base, source, title, version, out, chip='auto', log=print, *, keys=Non
                     report['known_ios_blockers']=[note];emit('[Compatibility] '+note)
                 emit('[Profile] Registered build; device gameplay not established.')
                 stage('Compiler, linker and Metal preflight')
-                report['toolchain']=preflight(checkout,python,env,emit)
+                if 'toolchain' not in report:report['toolchain']=preflight(checkout,python,env,emit)
                 stage('Hashing game input for safe cache reuse')
                 manifest=input_fingerprint(source,progress=hash_progress);report['input_manifest']=manifest
                 emit('[Integrity] Initial input hash complete')
@@ -377,7 +380,8 @@ def build(base, source, title, version, out, chip='auto', log=print, *, keys=Non
                     config=slot/'toolchain.json'
                     identity=json.dumps([manifest,report['engine_head'],chip,version,report['toolchain'],config.read_text(encoding='utf-8') if config.exists() else ''],sort_keys=True)
                     identity += '|registered-v076|' + title
-                    cache=slot/'work-cache'/hashlib.sha256(identity.encode()).hexdigest()
+                    cache_identity=hashlib.sha256(identity.encode()).hexdigest()
+                    cache=reliability.begin_cache(slot/'work-cache',cache_identity,emit);shared_cache=True
                 cache.mkdir(parents=True,exist_ok=True)
                 report['work_cache']=str(cache)
                 emit('[Work] '+str(cache))
@@ -394,11 +398,15 @@ def build(base, source, title, version, out, chip='auto', log=print, *, keys=Non
                 report['extracted_module_checks']=verify_built_modules(root,cache,title,version,p,experimental)
                 result=validate_ipa(ipa)
                 verify_bundle(result,title)
+                if shared_cache:reliability.finish_cache(cache,cache_identity)
                 os.replace(ipa,final_ipa)
                 report['ipa']=result;report['status']='ipa_structurally_valid'
                 emit('[Output] '+str(final_ipa)+' — IPA structure verified; signing and gameplay untested.')
         except Exception as e:
-            report['status']='failed';report['error']=str(e);emit('[ERROR] '+str(e));raise BuildError(f'{e}. Report: {job}') from e
+            if shared_cache:
+                try:(cache/reliability.MARKER).unlink(missing_ok=True)
+                except OSError:emit('[Warning] Could not clear cache validation marker')
+            report['status']='failed';report['error']=reliability.redact(e,keys);emit('[ERROR] '+report['error']);raise BuildError(f"{report['error']}. Report: {job}") from None
         finally:
             stop.set();thread.join()
             dump_json(job/'build-report.json',report)
