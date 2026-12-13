@@ -1,6 +1,7 @@
 #import "metal_cache091.h"
 #import <CommonCrypto/CommonDigest.h>
 #include <cstdio>
+#include "pipeline_cache.hpp"
 
 namespace {
 constexpr NSUInteger limit = 32u * 1024u * 1024u;
@@ -32,15 +33,23 @@ id<MTLComputePipelineState> make(id<MTLDevice> dev, MTLComputePipelineDescriptor
                                 MTLPipelineOption opt, NSError** error) {
     return [dev newComputePipelineStateWithDescriptor:desc options:opt reflection:nullptr error:error];
 }
-}
-extern "C" id<MTLComputePipelineState> fx_cached_compute091(id<MTLDevice> dev, NSString* source,
-    NSString* entry, NSURL* dir, unsigned* route, NSError** error) {
-    if (route) *route = 0;
-    if (error) *error = nil;
-    if (!dev || !source.length || !entry.length || source.length > limit || entry.length > 1024) {
-        if (error) *error = [NSError errorWithDomain:@"NXFusion.Cache" code:1 userInfo:nil];
-        return nil;
+struct PipelineKey {
+    id<MTLDevice> device;
+    NSString* hash;
+    NSString* directory;
+    bool operator==(const PipelineKey& other) const {
+        return device == other.device && [hash isEqualToString:other.hash] &&
+               [directory isEqualToString:other.directory];
     }
+};
+struct Pipeline {
+    id<MTLComputePipelineState> state;
+    explicit operator bool() const { return state != nil; }
+};
+fusion::PipelineCache<PipelineKey, Pipeline, 8> resident;
+
+id<MTLComputePipelineState> compile(id<MTLDevice> dev, NSString* source, NSString* entry,
+    NSURL* dir, NSString* key, unsigned* route, NSError** error) {
     id<MTLLibrary> lib = [dev newLibraryWithSource:source options:nil error:error];
     if (!lib) return nil;
     id<MTLFunction> fn = [lib newFunctionWithName:entry];
@@ -50,7 +59,6 @@ extern "C" id<MTLComputePipelineState> fx_cached_compute091(id<MTLDevice> dev, N
     }
     MTLComputePipelineDescriptor* desc = [MTLComputePipelineDescriptor new];
     desc.computeFunction = fn;
-    NSString* key = digest(source, entry, dev);
     NSFileManager* fm = NSFileManager.defaultManager;
     if (!dir.isFileURL || !key || ![fm createDirectoryAtURL:dir withIntermediateDirectories:YES
                                     attributes:@{NSFilePosixPermissions:@0700} error:nullptr])
@@ -81,4 +89,35 @@ extern "C" id<MTLComputePipelineState> fx_cached_compute091(id<MTLDevice> dev, N
     }
     [fm removeItemAtURL:temp error:nullptr];
     return pipeline;
+}
+}
+
+extern "C" void fx_clear_compute_cache(void) { resident.clear(); }
+
+extern "C" id<MTLComputePipelineState> fx_cached_compute091(id<MTLDevice> dev, NSString* source,
+    NSString* entry, NSURL* dir, unsigned* route, NSError** error) {
+    if (route) *route = 0;
+    if (error) *error = nil;
+    if (!dev || !source.length || !entry.length || source.length > limit || entry.length > 1024) {
+        if (error) *error = [NSError errorWithDomain:@"NXFusion.Cache" code:1 userInfo:nil];
+        return nil;
+    }
+    // Snapshot mutable strings before hashing. A hit never calls newLibraryWithSource.
+    NSString* text = [source copy];
+    NSString* function = [entry copy];
+    NSString* key = digest(text, function, dev);
+    if (!key) return compile(dev, text, function, dir, nil, route, error);
+    try {
+        bool hit = false;
+        Pipeline result = resident.get({dev, key, dir.absoluteString ?: @""}, hit, [&] {
+            return Pipeline{compile(dev, text, function, dir, key, route, error)};
+        });
+        if (hit && route) *route = 3;
+        if (!result && error && !*error)
+            *error = [NSError errorWithDomain:@"NXFusion.Cache" code:3 userInfo:nil];
+        return result.state;
+    } catch (const std::exception&) {
+        // Cache bookkeeping is optional even under memory pressure.
+        return compile(dev, text, function, dir, key, route, error);
+    }
 }

@@ -3,6 +3,7 @@
 #include "metal_upload.hpp"
 #import "runtime_metal.h"
 #import "metal_cached_texture092.h"
+#import "metal_cache091.h"
 #include <iostream>
 #include <simd/simd.h>
 static void require(bool b,const char* msg){if(!b)throw std::runtime_error(msg);}
@@ -63,7 +64,8 @@ int main(int argc,char** argv){@autoreleasepool{try{
         // A fresh private directory per format makes cold/warm assertions repeatable.
         NSURL* cacheDir=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString] isDirectory:YES];
         unsigned cacheRoute=0;
-        for(unsigned expected:{1u,2u}){
+        for(unsigned expected:{1u,3u,2u}){
+            if (expected == 2) fx_clear_compute_cache();
             auto cached=fx_cached_texture092(dev,q,fusedSource,cacheDir,padded.data(),padded.size(),code,paddedLevels.data(),paddedLevels.size(),1024,1024,NO,2,YES,NO,&route,&cacheRoute,&bridgeError);
             require(cached!=nil&&route==2&&cacheRoute==expected,"cached ASTC route or archive hit failed");
             require(sample_error(dev,q,pipe,cached,rgba)<=2,"cached ASTC sampling mismatch");
