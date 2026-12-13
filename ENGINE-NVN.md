@@ -158,3 +158,22 @@ combinations, including branches, calls, memory faults, sparse ranges and
 kernel events. The Apple-target fixture checks ARM64 object generation.
 No speedup is claimed until measured, and linked-image translation and the
 working commercial-game backend remain unchanged.
+
+### Linked-image dispatch and depth tests
+
+Fast dispatch is now available in the bounded NSO linker and dynamic
+reachable-code route, not only raw instruction regions. The CLI exposes
+`--fast-dispatch` alongside `--reachable`. The linker still checks each
+module's exact dispatch addresses; fallthrough is never emitted across
+module boundaries or metadata gaps. Differential execution tests compare
+both implementations on a relocated cross-module call and its return,
+with different instruction budgets.
+
+The independent indexed Metal bridge also supports a separate initialized
+Depth32Float attachment, uniform normalized depth per draw, less,
+less-equal, greater, greater-equal and always comparisons, and optional
+depth writes. It retains blending and scissor validation. Immutable depth
+pipelines and states are reused; the GPU fixture verifies that farther
+geometry cannot overwrite a nearer depth-writing draw. This is not a
+general per-vertex depth, stencil, guest command-stream or NVN2 shader
+implementation. Existing production game backends are not replaced.

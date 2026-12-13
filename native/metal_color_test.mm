@@ -143,6 +143,40 @@ int main(int argc, char** argv) {
                 } else CHECK(std::memcmp(pixel,bg,4)==0);
             }
         }
+        // Depth test: nearer green writes depth; farther red must fail.
+        auto depthDesc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float width:4 height:4 mipmapped:NO];
+        depthDesc.storageMode=MTLStorageModePrivate;
+        depthDesc.usage=MTLTextureUsageRenderTarget;
+        auto depth=[device newTextureWithDescriptor:depthDesc];
+        CHECK(depth);
+        auto depthCmd=[queue commandBuffer];
+        auto clear=[MTLRenderPassDescriptor renderPassDescriptor];
+        clear.depthAttachment.texture=depth;
+        clear.depthAttachment.loadAction=MTLLoadActionClear;
+        clear.depthAttachment.clearDepth=1;
+        clear.depthAttachment.storeAction=MTLStoreActionStore;
+        clear.colorAttachments[0].texture=target;
+        clear.colorAttachments[0].loadAction=MTLLoadActionClear;
+        clear.colorAttachments[0].clearColor=MTLClearColorMake(0,0,1,1);
+        clear.colorAttachments[0].storeAction=MTLStoreActionStore;
+        auto clearEncoder=[depthCmd renderCommandEncoderWithDescriptor:clear];
+        CHECK(clearEncoder);[clearEncoder endEncoding];
+        CHECK(![pass drawIndexed:depthCmd source:green destination:target vertices:quad vertexCount:4
+              indices:ix indexCount:6 level:0 scissor:clip channels:identity blend:FXNvnBlendReplace
+              depth:target value:0.2f compare:MTLCompareFunctionLess write:YES error:&error] && error);
+        CHECK([pass drawIndexed:depthCmd source:green destination:target vertices:quad vertexCount:4
+              indices:ix indexCount:6 level:0 scissor:clip channels:identity blend:FXNvnBlendReplace
+              depth:depth value:0.2f compare:MTLCompareFunctionLess write:YES error:&error] && !error);
+        CHECK([pass drawIndexed:depthCmd source:layer destination:target vertices:quad vertexCount:4
+              indices:ix indexCount:6 level:0 scissor:clip channels:identity blend:FXNvnBlendReplace
+              depth:depth value:0.8f compare:MTLCompareFunctionLess write:YES error:&error] && !error);
+        [depthCmd commit];[depthCmd waitUntilCompleted];
+        CHECK(depthCmd.status==MTLCommandBufferStatusCompleted);
+        [target getBytes:canvas bytesPerRow:16 fromRegion:MTLRegionMake2D(0,0,4,4) mipmapLevel:0];
+        for (unsigned y=0;y<4;++y) for (unsigned x=0;x<4;++x) {
+            const uint8_t* expected=(x>=1&&x<=2&&y>=1&&y<=2)?greenPixel:bg;
+            CHECK(std::memcmp(canvas+4*(y*4+x),expected,4)==0);
+        }
     }
     return 0;
 }
