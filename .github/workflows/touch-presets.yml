@@ -1,0 +1,29 @@
+name: NXFusion touchscreen presets
+on:
+  pull_request:
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/touch-presets.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  controller-geometry:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Prepare exact upstream editor and run overlay tests
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s mobile/tests -v
+          python3 mobile/prepare.py "$RUNNER_TEMP/nxfusion-touch-source"
+      - name: Compile and run Swift controller geometry fixtures
+        run: |
+          set -euo pipefail
+          lib="$RUNNER_TEMP/nxfusion-touch-source/ios-app/HyperCore/Library"
+          xcrun swiftc -frontend -parse "$lib/TouchLayoutEditor.swift"
+          xcrun swiftc "$lib/TouchLayoutLogic.swift" "$lib/NXFusionTouchPresets.swift" mobile/tests/TouchPresets.swift -o "$RUNNER_TEMP/touch-presets"
+          "$RUNNER_TEMP/touch-presets"

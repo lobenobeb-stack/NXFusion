@@ -15,6 +15,8 @@ EXACT = {
     'ios-app/HyperCore/Settings/SettingsHome.swift':'7ab657ab0a4063b97eb9808f0ca0e9881e06987c',
     'ios-app/HyperCore/Library/GameSettingsCard.swift':'907410bf7d5b3bffa285b347afdf81aafe13b336',
     'crates/ibuilder-pipeline/src/settings.rs':'5dbb2cb6bd14fbd19e1693e952e3bad1f83cb0df',
+    'ios-app/HyperCore/Library/TouchLayoutEditor.swift':'e60f1abc46c0b73929834faeeee05f40dd01aea6',
+    'ios-app/HyperCore/Library/TouchLayoutLogic.swift':'dad2fa718d3ed5dc53fcd8963fbe56aed93c81de',
 }
 
 def network_settings(swift, rust):
@@ -96,6 +98,45 @@ def modifications(root,tracked,verify=True):
     rust='crates/ibuilder-pipeline/src/settings.rs'
     if verify or swift in tracked or rust in tracked:
         updates[swift],updates[rust]=network_settings(get(swift),get(rust))
+    editor='ios-app/HyperCore/Library/TouchLayoutEditor.swift'
+    if verify or editor in tracked:
+        anchor='            sliderRow("Taille", value: Binding('
+        menu='''            HStack {
+            Menu {
+                ForEach(T.FusionPreset.allCases, id: \\.self) { preset in
+                    Button(preset.title) {
+                        guard let moves = T.fusionPreset(preset, screen: screen, scale: sizeScale, stick: stickPlace) else {
+                            error = "This preset does not fit the current screen."
+                            return
+                        }
+                        fusionPresetHistory.apply(moves, to: &layout, set: set)
+                        selected = nil
+                        error = nil
+                    }
+                }
+            } label: {
+                Label("Controller presets", systemImage: "gamecontroller")
+                    .font(Theme.body(13, .semibold)).foregroundStyle(accent)
+            }
+            .disabled(interacting)
+            .accessibilityIdentifier("nxfusion-touch-presets")
+            Spacer()
+            Button("Undo preset") {
+                fusionPresetHistory.undo(&layout, set: set)
+                selected = nil
+                error = nil
+            }
+            .font(Theme.body(13, .semibold)).foregroundStyle(accent)
+            .disabled(interacting || !fusionPresetHistory.canUndo(set))
+            .accessibilityIdentifier("nxfusion-touch-preset-undo")
+            }
+'''
+        source=once(get(editor),'    @State private var padOpacity = 1.0',
+                    '    @State private var padOpacity = 1.0\n    @State private var fusionPresetHistory = TouchLayoutLogic.FusionPresetHistory()')
+        updates[editor]=once(source,anchor,menu+anchor).encode()
+        new='ios-app/HyperCore/Library/NXFusionTouchPresets.swift'
+        if (root/new).exists():raise ValueError('Controller preset source already exists')
+        updates[new]=(HERE/'NXFusionTouchPresets.swift').read_bytes()
     return updates
 
 def prepare(dest):
