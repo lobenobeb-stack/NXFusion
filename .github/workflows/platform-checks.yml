@@ -1,0 +1,59 @@
+name: NXFusion platform candidates
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  windows:
+    name: Windows Studio installer
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - shell: pwsh
+        run: |
+          $env:Path = "C:\Program Files\LLVM\bin;$env:Path"
+          python -m ci.package_release --windows --out dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Expand-Archive dist/NXFusion-v077-Full-Studio-Source.zip "$env:RUNNER_TEMP\Studio"
+          Set-Location "$env:RUNNER_TEMP\Studio"
+          python -m unittest tests.test_studio_network.StudioNetwork -v
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NXFusion-Windows-installer
+          path: dist/NXFusion-v077-Windows-Setup.zip
+          if-no-files-found: error
+  apple:
+    name: Studio DMG, phone client and device diagnostic
+    runs-on: xcode-27
+    timeout-minutes: 18
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - name: Test Swift pairing with the Studio host and type-check both views for iPhone
+        run: |
+          set -euo pipefail
+          python -m unittest discover -s mobile/tests -v
+          python -m unittest tests.test_studio_network -v
+          xcrun --sdk iphoneos swiftc -swift-version 5 -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -typecheck mobile/*.swift
+      - run: python -m ci.mac_release --out dist
+      - run: python -m ci.ios_gpu_diagnostic --out dist/ios-gpu
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NXFusion-macOS-and-GPU-diagnostic
+          path: |
+            dist/*.dmg
+            dist/ios-gpu/
+          if-no-files-found: error

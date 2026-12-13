@@ -47,3 +47,26 @@ def export_lan(root,dest,enabled,peers=""):
         f.write('DM_NETWORK='+('lan' if enabled else 'off')+'\n')
         if addresses:f.write('DM_LAN_PEERS='+','.join(addresses)+'\n')
     return dest
+
+
+def internet_supported(root):
+    """Check the reviewed Apple socket backend itself, including its mode reader."""
+    import hashlib
+    p = Path(root) / 'dm/host/hle_net_backend.c'
+    if not p.is_file() or p.stat().st_size > 256 * 1024:
+        return False
+    data = p.read_bytes().replace(b'\r\n', b'\n')
+    digest = hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest()
+    return digest == 'aa5e51db406a18c8bd9eb26f4201024587687b69'
+
+
+def export_game_network(root, dest, mode, peers=''):
+    if mode in ('off', 'lan'):
+        return export_lan(root, dest, mode == 'lan', peers)
+    if mode != 'online' or peers.strip() or Path(dest).name != 'env.txt':
+        raise ValueError('Internet mode takes no LAN peers. Choose a new env.txt.')
+    if not internet_supported(root):
+        raise ValueError('Internet mode needs the reviewed NXNative Apple socket backend.')
+    with Path(dest).open('x', encoding='ascii', newline='\n') as stream:
+        stream.write('DM_NETWORK=online\n')
+    return Path(dest)

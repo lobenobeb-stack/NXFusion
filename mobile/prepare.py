@@ -89,6 +89,9 @@ def modifications(root,tracked,verify=True):
     new='ios-app/HyperCore/Settings/NXFusionCompatibilityCard.swift'
     if (root/new).exists():raise ValueError('Compatibility source already exists')
     updates[new]=(HERE/'NXFusionCompatibilityCard.swift').read_bytes()
+    online="ios-app/HyperCore/Settings/NXFusionOnline.swift"
+    if (root/online).exists():raise ValueError("Online source already exists")
+    updates[online]=(HERE/"NXFusionOnline.swift").read_bytes()
     swift='ios-app/HyperCore/Library/GameSettingsCard.swift'
     rust='crates/ibuilder-pipeline/src/settings.rs'
     if verify or swift in tracked or rust in tracked:

@@ -88,6 +88,9 @@ jobs:
           python -m unittest ci.test_production_graphics ci.test_nvn_benchmark
           python -m ci.production_graphics_check --engine "$root" --out comparison
           python -m ci.nvn_benchmark --engine "$root" --out comparison/cpu-frames.json
+      - name: Run actual NXNative host socket, LAN, DNS, TLS and local wireless tests
+        if: runner.os == 'macOS'
+        run: python -m ci.network_check "$RUNNER_TEMP/nxnative"
       - uses: actions/upload-artifact@v4
         with:
           name: nvn-comparison-${{ runner.os }}

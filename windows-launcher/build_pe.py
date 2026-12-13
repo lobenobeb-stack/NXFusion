@@ -30,7 +30,7 @@ def build(root,out,installer=None,clang='clang++',linker='lld-link'):
         d=Path(t);libpaths=[]
         for dll,exports in libs.items():
             f=d/(dll+'.def');f.write_text('LIBRARY '+dll+'.dll\nEXPORTS\n'+'\n'.join(exports)+'\n');lib=d/(dll+'.lib');run([linker,'/lib','/def:'+str(f),'/machine:x64','/out:'+str(lib)]);libpaths.append(lib)
-        src=root/'windows-launcher'/('installer.cpp' if installer else 'launcher.cpp');obj=d/'launcher.obj';resource=d/'icon.res';resource.write_bytes(res(root/'assets/NXFusion.ico',installer))
+        src=root/'windows-launcher'/('installer.cpp' if installer else 'launcher.cpp');obj=d/'launcher.obj';resource=d/'icon.res';resource.write_bytes(res(root/'assets/nxfusion.ico',installer))
         run([clang,'--target=x86_64-pc-windows-msvc','-O2','-ffreestanding','-fno-exceptions','-fno-rtti','-fno-stack-protector','-c',src,'-o',obj]);run([linker,'/entry:entry','/subsystem:windows','/machine:x64','/nodefaultlib','/dynamicbase','/nxcompat','/out:'+str(out),obj,resource,*libpaths]);return out
 
 if __name__=='__main__':
