@@ -177,6 +177,57 @@ int main(int argc, char** argv) {
             const uint8_t* expected=(x>=1&&x<=2&&y>=1&&y<=2)?greenPixel:bg;
             CHECK(std::memcmp(canvas+4*(y*4+x),expected,4)==0);
         }
+        // Batch resource binding, ordering, state changes and rejection
+        // before any encoding. First draw is green; second alpha blends red.
+        for (unsigned i=0;i<16;++i) std::memcpy(canvas+4*i,bg,4);
+        [target replaceRegion:MTLRegionMake2D(0,0,4,4) mipmapLevel:0 withBytes:canvas bytesPerRow:16];
+        NSArray<id<MTLTexture>>* sources=@[green,layer];
+        FXNvnDrawCommand batch[]={
+            {0,quad,4,ix,6,0,clip,identity,FXNvnBlendReplace,0,MTLCompareFunctionAlways,NO},
+            {1,quad,4,ix,6,0,clip,identity,FXNvnBlendStraightAlpha,0,MTLCompareFunctionAlways,NO}
+        };
+        auto rejected=[queue commandBuffer];
+        batch[1].sourceIndex=2;
+        CHECK(![pass drawBatch:rejected sources:sources destination:target depth:nil
+                     draws:batch count:2 error:&error] && error);
+        batch[1].sourceIndex=1;
+        CHECK(![pass drawBatch:rejected sources:sources destination:target depth:nil
+                     draws:batch count:17 error:&error] && error);
+        batch[1].indices=bad;batch[1].indexCount=3;
+        CHECK(![pass drawBatch:rejected sources:sources destination:target depth:nil
+                     draws:batch count:2 error:&error] && error);
+        batch[1].indices=ix;batch[1].indexCount=6;
+        [rejected commit];[rejected waitUntilCompleted];
+        CHECK(rejected.status==MTLCommandBufferStatusCompleted);
+        [target getBytes:canvas bytesPerRow:16 fromRegion:MTLRegionMake2D(0,0,4,4) mipmapLevel:0];
+        for (unsigned i=0;i<16;++i) CHECK(std::memcmp(canvas+4*i,bg,4)==0);
+        auto batched=[queue commandBuffer];
+        CHECK([pass drawBatch:batched sources:sources destination:target depth:nil
+                    draws:batch count:2 error:&error] && !error);
+        [batched commit];[batched waitUntilCompleted];
+        CHECK(batched.status==MTLCommandBufferStatusCompleted);
+        [target getBytes:canvas bytesPerRow:16 fromRegion:MTLRegionMake2D(0,0,4,4) mipmapLevel:0];
+        for (unsigned y=0;y<4;++y) for (unsigned x=0;x<4;++x) {
+            const uint8_t* pixel=canvas+4*(y*4+x);
+            if (x>=1&&x<=2&&y>=1&&y<=2)
+                CHECK(pixel[0]>=127 && pixel[0]<=129 && pixel[1]>=126 && pixel[1]<=128 && pixel[2]==0 && pixel[3]==255);
+            else CHECK(std::memcmp(pixel,bg,4)==0);
+        }
+        // Reuse depth from the earlier fixture: first draw behind green
+        // is rejected by depth; second closer draw overwrites the clipped area.
+        batch[0].sourceIndex=0;batch[0].depthValue=0.8f;batch[0].compare=MTLCompareFunctionLess;batch[0].depthWrite=YES;
+        batch[1].sourceIndex=1;batch[1].depthValue=0.1f;batch[1].compare=MTLCompareFunctionLess;batch[1].depthWrite=YES;
+        batch[1].blend=FXNvnBlendReplace;
+        auto depthBatch=[queue commandBuffer];
+        CHECK([pass drawBatch:depthBatch sources:sources destination:target depth:depth
+                    draws:batch count:2 error:&error] && !error);
+        [depthBatch commit];[depthBatch waitUntilCompleted];
+        CHECK(depthBatch.status==MTLCommandBufferStatusCompleted);
+        [target getBytes:canvas bytesPerRow:16 fromRegion:MTLRegionMake2D(0,0,4,4) mipmapLevel:0];
+        for (unsigned y=0;y<4;++y) for (unsigned x=0;x<4;++x) {
+            const uint8_t* expected=(x>=1&&x<=2&&y>=1&&y<=2)?fg:bg;
+            CHECK(std::memcmp(canvas+4*(y*4+x),expected,4)==0);
+        }
     }
     return 0;
 }

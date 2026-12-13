@@ -22,6 +22,18 @@ bool supported(MTLPixelFormat format) {
         default: return false;
     }
 }
+// Store only validated host inputs. The batch is capped at 16 * 3072
+// vertex bytes; no guest memory addresses or persistent pointers are stored.
+struct PreparedDraw {
+    id<MTLRenderPipelineState> pipeline=nil;
+    id<MTLDepthStencilState> depthState=nil;
+    id<MTLTexture> source=nil;
+    MTLScissorRect scissor{};
+    NSUInteger indexCount=0;
+    float value=0;
+    uint32_t params[2]{};
+    std::array<FXNvnVertex,192> expanded{};
+};
 }
 
 @implementation FXNvnColorPass {
@@ -186,7 +198,26 @@ bool supported(MTLPixelFormat format) {
         channels:(const uint8_t*)rgba blend:(FXNvnBlendMode)blend
         depth:(id<MTLTexture>)depth value:(float)value
         compare:(MTLCompareFunction)compare write:(BOOL)write error:(NSError**)error {
-    if (error) *error = nil;
+    if (!src) return reject(error, @"Missing indexed source texture");
+    FXNvnDrawCommand item{0,vertices,vertexCount,indices,indexCount,mip,scissor,rgba,blend,value,compare,write};
+    return [self drawBatch:command sources:@[src] destination:dst depth:depth draws:&item count:1 error:error];
+}
+
+- (BOOL)prepareIndexed:(id<MTLCommandBuffer>)command
+        source:(id<MTLTexture>)src destination:(id<MTLTexture>)dst
+        depth:(id<MTLTexture>)depth item:(const FXNvnDrawCommand&)item
+        output:(PreparedDraw&)prepared error:(NSError**)error {
+    const auto blend=item.blend;
+    const auto value=item.depthValue;
+    const auto compare=item.compare;
+    const auto write=item.depthWrite;
+    const auto vertices=item.vertices;
+    const auto vertexCount=item.vertexCount;
+    const auto indices=item.indices;
+    const auto indexCount=item.indexCount;
+    const auto mip=item.level;
+    const auto scissor=item.scissor;
+    const auto rgba=item.channels;
     id<MTLRenderPipelineState> pipeline = nil;
     switch (blend) {
         case FXNvnBlendReplace: pipeline = _indexed; break;
@@ -242,7 +273,6 @@ bool supported(MTLPixelFormat format) {
     // Bounded expansion avoids GPU allocation or unsafe index fetches.
     // 192 * 16 = 3072 bytes, below Metal's 4 KiB setVertexBytes limit.
     static_assert(sizeof(FXNvnVertex)==16, "Unexpected vertex ABI");
-    std::array<FXNvnVertex,192> expanded{};
     for (NSUInteger i=0;i<indexCount;++i) {
         if (indices[i]>=vertexCount) return reject(error, @"Index outside vertex list");
         const auto v = vertices[indices[i]];
@@ -251,8 +281,39 @@ bool supported(MTLPixelFormat format) {
             std::fabs(v.x)>16 || std::fabs(v.y)>16 ||
             std::fabs(v.u)>16 || std::fabs(v.v)>16)
             return reject(error, @"Nonfinite or out-of-range vertex");
-        expanded[i]=v;
+        prepared.expanded[i]=v;
     }
+    prepared.pipeline=pipeline;
+    prepared.depthState=depthState;
+    prepared.source=src;
+    prepared.scissor=scissor;
+    prepared.indexCount=indexCount;
+    prepared.value=value;
+    prepared.params[0]=data[0];
+    prepared.params[1]=data[1];
+    return YES;
+}
+
+- (BOOL)drawBatch:(id<MTLCommandBuffer>)command
+        sources:(NSArray<id<MTLTexture>>*)sources
+        destination:(id<MTLTexture>)dst depth:(id<MTLTexture>)depth
+        draws:(const FXNvnDrawCommand*)draws count:(NSUInteger)count
+        error:(NSError**)error {
+    if (error) *error=nil;
+    if (!draws || count==0 || count>16 || sources.count==0 || sources.count>16)
+        return reject(error, @"Invalid indexed command batch size");
+    std::array<PreparedDraw,16> prepared{};
+    for (NSUInteger i=0;i<count;++i) {
+        if (draws[i].sourceIndex>=sources.count)
+            return reject(error, @"Source binding outside texture table");
+        id src=sources[draws[i].sourceIndex];
+        if (![src conformsToProtocol:@protocol(MTLTexture)])
+            return reject(error, @"Invalid texture resource binding");
+        if (![self prepareIndexed:command source:src destination:dst depth:depth
+                             item:draws[i] output:prepared[i] error:error])
+            return NO;
+    }
+    // Every draw is validated before the first render command is emitted.
     MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
     pass.colorAttachments[0].texture=dst;
     pass.colorAttachments[0].loadAction=MTLLoadActionLoad;
@@ -264,16 +325,31 @@ bool supported(MTLPixelFormat format) {
     }
     id<MTLRenderCommandEncoder> encoder=[command renderCommandEncoderWithDescriptor:pass];
     if (!encoder) return reject(error, @"Unable to create indexed render encoder");
-    [encoder setRenderPipelineState:pipeline];
-    if (depthState) [encoder setDepthStencilState:depthState];
-    [encoder setVertexBytes:&value length:sizeof(value) atIndex:1];
     [encoder setCullMode:MTLCullModeNone];
-    [encoder setScissorRect:scissor];
-    [encoder setVertexBytes:expanded.data() length:indexCount*sizeof(FXNvnVertex) atIndex:0];
-    [encoder setFragmentTexture:src atIndex:0];
     [encoder setFragmentSamplerState:_sampler atIndex:0];
-    [encoder setFragmentBytes:data length:sizeof(data) atIndex:0];
-    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:indexCount];
+    id<MTLRenderPipelineState> previousPipeline=nil;
+    id<MTLDepthStencilState> previousDepth=nil;
+    id<MTLTexture> previousSource=nil;
+    for (NSUInteger i=0;i<count;++i) {
+        const auto& draw=prepared[i];
+        if (draw.pipeline!=previousPipeline) {
+            [encoder setRenderPipelineState:draw.pipeline];
+            previousPipeline=draw.pipeline;
+        }
+        if (draw.depthState && draw.depthState!=previousDepth) {
+            [encoder setDepthStencilState:draw.depthState];
+            previousDepth=draw.depthState;
+        }
+        if (draw.source!=previousSource) {
+            [encoder setFragmentTexture:draw.source atIndex:0];
+            previousSource=draw.source;
+        }
+        [encoder setVertexBytes:&draw.value length:sizeof(draw.value) atIndex:1];
+        [encoder setScissorRect:draw.scissor];
+        [encoder setVertexBytes:draw.expanded.data() length:draw.indexCount*sizeof(FXNvnVertex) atIndex:0];
+        [encoder setFragmentBytes:draw.params length:sizeof(draw.params) atIndex:0];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:draw.indexCount];
+    }
     [encoder endEncoding];
     return YES;
 }
