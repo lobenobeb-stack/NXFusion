@@ -205,3 +205,17 @@ pixel values. Existing fixed and compute APIs remain available.
 CLI: `python -m fusioncore shader-ir input.json --stage fragment --out shader.metal`.
 This is original programmable IR lowering, not NVN/NVN2 binary instruction
 decoding or commercial game boot.
+
+### Automatic imported-call linking
+
+The independent bounded NSO linker can now discover reachable code and
+relocation-backed ADRP/LDR/BR or BLR sequences across one or two modules
+without hand-written code ranges. Imported destinations must be validated
+JUMP_SLOT relocations and selected aligned text addresses. The generated
+runtime compares the actual loaded target against the link-time address
+before dispatch; modifying the slot cannot silently call another target.
+The existing two-module test IPA now uses automatic linking with fast
+dispatch. Pull requests touching the AOT path run the host execution and
+iOS SDK packaging workflow. CLI: `python -m fusioncore aot-auto-link main --provider sdk --out linked.cpp --fast-dispatch`.
+Still bounded to the existing 64 KiB arena, 4096 instructions, two modules
+and limited MOD0 relocations. No commercial boot or general rtld support.

@@ -213,7 +213,7 @@ def fast_dispatch_runtime(runtime):
     return runtime.replace(anchor,'for(;;){switch(pc){',1)
 
 
-def translate_region(code, *, kernel=False, paged_memory=False, _image=None, code_ranges=None, fast_dispatch=False, local_indirect=False):
+def translate_region(code, *, kernel=False, paged_memory=False, _image=None, code_ranges=None, fast_dispatch=False, local_indirect=False, _import_targets=None):
     if not code or len(code)%4 or len(code)>16384:
         raise TranslationError('Expected 1–4096 aligned A64 instructions')
     base=0 if _image is None else _image.base
@@ -238,7 +238,12 @@ def translate_region(code, *, kernel=False, paged_memory=False, _image=None, cod
             s=f'pc=s.read({reg});'
             if op==0xd65f0000:s+='if(pc==UINT64_MAX){*out=s.r[0];return 0;}'
             else:
-                if local_indirect:
+                if _import_targets is not None and i*4 in _import_targets:
+                    target=_import_targets[i*4]
+                    if i*4-4 not in selected or i*4-8 not in selected:
+                        raise TranslationError('Imported call predecessor is not selected code')
+                    s+=f'if(pc!={target})return 3;'
+                elif local_indirect:
                     target=local_adr_target(code,i*4,w)
                     if i*4-4 not in selected or target not in selected:
                         raise TranslationError('Local indirect branch target/predecessor is not selected code')

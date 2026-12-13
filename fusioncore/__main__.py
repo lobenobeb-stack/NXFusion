@@ -85,6 +85,7 @@ def main():
     aot.add_argument('--fast-dispatch',action='store_true',help='Use checked sequential instruction fallthrough')
     aot.add_argument('--reachable',action='store_true',help='Discover closed direct branches and guarded adjacent ADR indirect targets')
     da=sub.add_parser('aot-dynamic-reachable',help='Translate one bounded dynamic NSO with automatic direct-flow code selection')
+    au=sub.add_parser('aot-auto-link',help='Translate one/two bounded extracted MOD0 NSOs with guarded imported calls');au.add_argument('source',type=Path);au.add_argument('--provider',type=Path);au.add_argument('--out',type=Path,required=True);au.add_argument('--fast-dispatch',action='store_true')
     da.add_argument('source',type=Path);da.add_argument('--out',type=Path,required=True);da.add_argument('--kernel-events',action='store_true');da.add_argument('--fast-dispatch',action='store_true')
     sm = sub.add_parser('smoke-ipa', help='Compile original ARM64 test into an iOS IPA; not a game')
     for opt in ('clang','linker','sdk','out'):sm.add_argument('--'+opt,type=Path,required=True)
@@ -146,6 +147,17 @@ def main():
             generated=translate_region(code,kernel=a.kernel_events,code_ranges=ranges,fast_dispatch=a.fast_dispatch,local_indirect=a.reachable)
             with a.out.open('x',encoding='utf-8') as f:f.write(generated)
             print(f'Generated independent C++ region: {a.out}. Not a complete game.')
+        elif a.command=='aot-auto-link':
+            from .aot_dynamic_next import translate_dynamic_auto
+            from .aot_image import MAX_FILE
+            inputs=[]
+            for name,path in (('main',a.source),('sdk',a.provider)):
+                if path is None:continue
+                with path.open('rb') as f:raw=f.read(MAX_FILE+1)
+                inputs.append((name,raw))
+            source=translate_dynamic_auto(inputs,fast_dispatch=a.fast_dispatch)
+            with a.out.open('x',encoding='utf-8') as f:f.write(source)
+            print(f'C++ source: {a.out}')
         elif a.command=='aot-dynamic-reachable':
             from .aot_image import MAX_FILE
             from .aot_dynamic_next import translate_dynamic_reachable

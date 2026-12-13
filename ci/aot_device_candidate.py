@@ -41,13 +41,13 @@ def fixture_inputs():
 
 
 def generated_source():
-    from fusioncore.aot_dynamic_next import link_dynamic, translate_dynamic
+    from fusioncore.aot_dynamic_next import link_dynamic, translate_dynamic_auto
     inputs = fixture_inputs()
     linked = link_dynamic(inputs)
     target = dict(linked.symbols)['increment']
     if target != linked.images[1].base+8 or struct.unpack_from('<Q', linked.images[0].segments[2].data)[0] != target:
         raise RuntimeError('Unexpected resolved import')
-    source = translate_dynamic(inputs, [[(0,4),(8,4*len(MAIN))],[(0,4),(8,4*len(PROVIDER))]])
+    source = translate_dynamic_auto(inputs,fast_dispatch=True)
     return source
 
 
