@@ -23,7 +23,10 @@ class Tests(unittest.TestCase):
         d=plistlib.loads(changes['ios-app/HyperCore/Support/Info.plist']);self.assertEqual(d['CFBundleDisplayName'],'NXFusion Mobile');self.assertEqual(d['IBNXReportEmail'],'');self.assertEqual(d['BGTaskSchedulerPermittedIdentifiers'],['org.nxfusion.mobile.build.*'])
         self.assertIn(b'org.nxfusion.mobile',changes['ios-app/HyperCore/Engine/BackgroundTaskIDs.swift'])
         self.assertIn(b'NXFusionCompatibilityCard()',changes['ios-app/HyperCore/Settings/SettingsHome.swift'])
-        self.assertIn(b'0.3.0',changes['ios-app/project.yml'])
+        self.assertIn(prepare.PINS['mobile_version'].encode(),changes['ios-app/project.yml'])
+        self.assertEqual(d['NXFusionEngineInfo']['mobile_chain'],prepare.PINS['mobile_chain'])
+        self.assertEqual(d['NXFusionEngineInfo']['reviewed_latest_chain'],prepare.PINS['reviewed_latest_chain'])
+        self.assertIn(b'UpstreamProfilesCard()',changes['ios-app/HyperCore/Settings/SettingsHome.swift'])
     def test_controller_presets_are_integrated(self):
         f=self.fixture()
         editor='ios-app/HyperCore/Library/TouchLayoutEditor.swift'
