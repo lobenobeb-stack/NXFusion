@@ -114,6 +114,10 @@ def theme_art(theme,size,accent=None):
 
 class Studio(AnalysisStudio):
     def __init__(self,base=BASE):
+        # A previous workspace may still be referenced by a cycle of callbacks.
+        # Finalize abandoned Tcl interpreters here before starting any workers.
+        import gc
+        gc.collect()
         tk.Tk.__init__(self);self.base=Path(base);self.path=self.base/'library.json';self.data=load_state(self.path)
         self.title('NXFusion | Core Studio 0.78');self.geometry('1200x820');self.minsize(900,650)
         try:
@@ -128,7 +132,10 @@ class Studio(AnalysisStudio):
             self.build_queue = BuildQueue()
             self.queue_error = str(exc)
         self.vars={k:tk.StringVar(value=v) for k,v in [('Executable',''),('Title ID',''),('Game name',''),('Update version','Auto'),('Output directory',str(Path.home()/'Downloads'/'NXFusion-Profiles'))]}
-        self.selected=None;self.page='Home';self.photos=[];self.fav_only=False;self.fullscreen=False;self.library_view=None;self.search=tk.StringVar();self.search.trace_add('write',lambda *_:self.refresh_cards() if self.page in ('Library','Console') else None)
+        # One executor for the entire window. Page switches only cancel queued art.
+        self.art_loader=desktop.art_loader()
+        self.selected=None;self.page='Home';self.photos=[];self.fav_only=False;self.fullscreen=False;self.library_view=None;self.search=tk.StringVar()
+        self.search_trace=self.search.trace_add('write',lambda *_:self.refresh_cards() if self.page in ('Library','Console') else None)
         self.shell=tk.Frame(self);self.shell.pack(fill='both',expand=True)
         self.sidebar=tk.Frame(self.shell,width=192);self.sidebar.pack(side='left',fill='y');self.sidebar.pack_propagate(False)
         self.main=tk.Frame(self.shell);self.main.pack(side='left',fill='both',expand=True)
@@ -1229,10 +1236,21 @@ class Studio(AnalysisStudio):
         self.poll_id=self.after(100,self.poll)
     def destroy(self):
         self.after_cancel(self.poll_id)
+        self.search.trace_remove('write',self.search_trace)
+        self.art_loader.shutdown(wait=True,cancel_futures=True)
         if self.library_view is not None and self.library_view.pending is not None:
             self.library_view.canvas.after_cancel(self.library_view.pending)
         self.build_queue.close()
         if self.companion:
-            network_ui.stop(self)
+            self.companion.stop()
+            self.companion=None
         super().destroy()
+        # Tcl interpreters, images and variables must be finalized on this thread.
+        # Widgets and variables both hold their parent, even after Tcl destroys them.
+        self.library_view=None
+        self.vars.clear()
+        self.photos.clear()
+        for key,value in list(vars(self).items()):
+            if isinstance(value,(tk.Misc,tk.Variable,ttk.Style,ImageTk.PhotoImage,tk.PhotoImage)):
+                setattr(self,key,None)
 if __name__=='__main__':Studio().mainloop()

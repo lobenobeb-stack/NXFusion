@@ -69,11 +69,14 @@ def prepare(base, run=subprocess.run):
 
 def prepare_window(base, run=subprocess.run):
     """Display actual preparation stages. Only the main thread touches Tk."""
+    import gc
     import queue
     import threading
     import tkinter as tk
     from tkinter import ttk
 
+    # Dispose previous Tk callback cycles on the UI thread.
+    gc.collect()
     root = tk.Tk()
     root.title('NXFusion Studio')
     root.resizable(False, False)
@@ -139,11 +142,14 @@ def prepare_window(base, run=subprocess.run):
     finally:
         root.destroy()
         worker.join()
+        # Break the recursive polling closure before another worker can run GC.
+        check = None
     if not outcome:
         raise RuntimeError('Studio setup was interrupted.')
-    if isinstance(outcome[0], Exception):
-        raise outcome[0]
-    return outcome[0]
+    result = outcome.pop()
+    if isinstance(result, Exception):
+        raise result.with_traceback(None)
+    return result
 
 
 def main():

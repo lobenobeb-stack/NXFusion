@@ -16,6 +16,10 @@ FILTERS = ('All games', 'Favorites', 'Built games', 'Not built')
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def art_loader():
+    return ThreadPoolExecutor(max_workers=2,thread_name_prefix='Studio-art')
+
+
 def face(size, bold=False):
     return (FAMILY, -size, 'bold' if bold else 'normal')
 
@@ -65,6 +69,10 @@ class Action(tk.Canvas):
         self.bind('<FocusOut>',lambda _:self.itemconfigure(self.body,outline=''))
         self.bind('<Enter>',lambda _:self.itemconfigure(self.body,outline=accent,fill=self.hover))
         self.bind('<Leave>',lambda _:self.itemconfigure(self.body,outline=fg if self.focus_get() is self else '',fill=self.normal))
+
+    def destroy(self):
+        self.fn=None
+        super().destroy()
 
     def invoke(self):
         self.fn()
@@ -145,7 +153,7 @@ class Library:
         self.failed_art=set()
         self.visible={}
         self.jobs={}
-        self.loader=ThreadPoolExecutor(max_workers=2,thread_name_prefix='Studio-art')
+        self.loader=app.art_loader
         self.toolbar=tk.Frame(self.frame,bg=self.bg)
         self.toolbar.pack(fill='x',padx=26,pady=(15,13))
         self.canvas=tk.Canvas(self.frame,bg=self.bg,highlightthickness=0,takefocus=True,yscrollincrement=1)
@@ -177,7 +185,8 @@ class Library:
         for token in (self.paint_id,self.loader_id):
             if token is not None:
                 self.app.after_cancel(token)
-        self.loader.shutdown(wait=False,cancel_futures=True)
+        for job in self.jobs.values():
+            job.cancel()
         self.jobs.clear()
         self.cache.clear()
         self.visible.clear()

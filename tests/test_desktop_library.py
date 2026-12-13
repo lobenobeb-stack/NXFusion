@@ -219,3 +219,16 @@ class Startup(unittest.TestCase):
             with self.assertRaisesRegex(OSError,'dependency unavailable'):
                 bootstrap.prepare_window(base,fail)
             self.assertFalse((base/'studio-requirements.sha256').exists())
+
+    def test_closing_releases_tk_on_owner_thread(self):
+        import weakref
+        with tempfile.TemporaryDirectory() as tmp:
+            window=Studio(Path(tmp))
+            window.update()
+            window.show('Network')
+            window.update()
+            references=[weakref.ref(item) for item in (window,window.search,window.status)]
+            window.destroy()
+            del window
+            # Waiting for a later collection risks finalization by an art worker.
+            self.assertTrue(all(ref() is None for ref in references))
