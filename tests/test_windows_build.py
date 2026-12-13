@@ -23,12 +23,13 @@ class WindowsBuildTests(unittest.TestCase):
         with patch.dict(os.environ,{'DM_SKIP':'1','ALLOW_DAMAGED':'1','PYTHONPATH':'untrusted','J':'99','NXW_SPLIT_DATA':'1'}):
             e=w.env_for(1);self.assertNotIn('DM_SKIP',e);self.assertNotIn('ALLOW_DAMAGED',e);self.assertNotIn('PYTHONPATH',e);self.assertEqual(e['J'],'1');self.assertEqual(e['NXW_SPLIT_DATA'],'0')
         with self.assertRaises(BuildError):w.env_for(0)
-    def run_build(self,title='040091C0232EE000',version='v262144',experimental=False,doctor=0,exitcode=0,valid=True,gpu_astc=None,copy_setting=True):
+    def run_build(self,title='040091C0232EE000',version='v262144',experimental=False,doctor=0,exitcode=0,valid=True,gpu_astc=None,copy_setting=True,linked_hook=True):
         self.cmd=None
         def runner(cmd,root,env,emit):
             self.cmd=list(map(str,cmd));p=Path(self.cmd[self.cmd.index('-o')+1]);
             if valid:
-                test_ipa_guard.IPA().fixture(p)
+                marker=b'DM_FUSION_GPU_ASTC\0NXFusion ASTC pipeline unavailable: %s\0'
+                test_ipa_guard.IPA().fixture(p,extra_executable=marker if linked_hook and '--env-file' in self.cmd else b'')
                 if copy_setting and '--env-file' in self.cmd:
                     setting=Path(self.cmd[self.cmd.index('--env-file')+1])
                     with zipfile.ZipFile(p,'a') as z:
@@ -98,14 +99,25 @@ class WindowsBuildTests(unittest.TestCase):
             self.assertIn('--env-file',self.cmd)
             report=json.loads((job/'build-report.json').read_text())
             self.assertTrue(report['gpu_texture']['bundled_setting_verified'])
+            self.assertTrue(report['gpu_texture']['linked_marker_verified'])
             self.assertFalse(report['gpu_texture']['device_execution_verified'])
             self.assertEqual(report['cache_policy'],'isolated_gpu_build')
             self.run_build(gpu_astc=False)
             self.assertNotIn('--env-file',self.cmd)
             with self.assertRaisesRegex(BuildError,'GPU texture setting missing'):
                 self.run_build(copy_setting=False)
+            with self.assertRaisesRegex(BuildError,'GPU renderer markers missing'):
+                self.run_build(linked_hook=False)
 
     def test_unverified_gpu_request_refused(self):
         with self.assertRaisesRegex(BuildError,'reviewed source hook'):
             self.run_build(gpu_astc=True)
         self.assertIsNone(self.cmd)
+
+    def test_gpu_source_change_during_build_rejected(self):
+        before={'status':'reviewed_gpu_hook_present','opt_in_gpu_hook_source_present':True,
+                'files':[{'path':'renderer','actual_git_blob':'old'}]}
+        after=dict(before,files=[{'path':'renderer','actual_git_blob':'new'}])
+        with patch('fusioncore.renderer_audit.audit',side_effect=[before,after]):
+            with self.assertRaisesRegex(BuildError,'Reviewed renderer changed'):
+                self.run_build()

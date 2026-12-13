@@ -713,7 +713,7 @@ class Studio(AnalysisStudio):
         from fusioncore.nvn_gpu_patch import install
         root=self.choose_windows_engine()
         if not root:return
-        if not messagebox.askyesno('GPU renderer source','Restore the original renderer source?' if remove else 'Install the opt-in GPU hook into the exact reviewed source? It is disabled by default, and Apple compilation and gameplay are unverified. Rebuild is required.'):
+        if not messagebox.askyesno('GPU renderer source','Restore the original renderer source?' if remove else 'Install the reviewed GPU hook into this source checkout? Subsequent local Windows builds automatically request GPU conversion; CPU fallback remains available. Rebuild and device testing are required.'):
             return
         def work():
             result=install(root,remove);self.events.put(('line',str(result)))

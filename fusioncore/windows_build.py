@@ -130,7 +130,7 @@ def cache_path(out,source,title,version,info,manifest,job,toolchain=None,keys=Fa
 
 def verify_gpu_setting(ipa):
     """Check the bundled setting rather than assuming the driver copied it."""
-    import zipfile
+    import plistlib, zipfile
     with zipfile.ZipFile(ipa) as z:
         files=[i for i in z.infolist() if re.fullmatch(r'Payload/[^/]+\.app/dm/env\.txt',i.filename)]
         if len(files)!=1 or files[0].file_size>65536:
@@ -143,6 +143,26 @@ def verify_gpu_setting(ipa):
                 values.append(value.strip())
         if values!=['1']:
             raise BuildError('GPU texture setting missing or conflicting in IPA')
+        # The pinned Windows builder statically links the renderer into the
+        # primary iOS executable. Check both retained C strings, not merely
+        # the environment file. This is linkage evidence, not execution proof.
+        app=files[0].filename.rsplit('/dm/env.txt',1)[0]
+        info=z.getinfo(app+'/Info.plist')
+        if info.file_size>1024*1024:
+            raise BuildError('Oversized GPU package metadata')
+        exe=plistlib.loads(z.read(info)).get('CFBundleExecutable')
+        if not isinstance(exe,str) or not re.fullmatch(r'[^/\\:]+',exe) or exe in ('.','..'):
+            raise BuildError('Invalid GPU package executable')
+        markers={b'DM_FUSION_GPU_ASTC\0',b'NXFusion ASTC pipeline unavailable:'}
+        overlap=max(map(len,markers))-1
+        tail=b''
+        with z.open(app+'/'+exe) as stream:
+            for chunk in iter(lambda:stream.read(1024*1024),b''):
+                data=tail+chunk
+                markers={marker for marker in markers if marker not in data}
+                tail=data[-overlap:]
+        if markers:
+            raise BuildError('GPU renderer markers missing from executable; stale or unpatched build rejected')
 
 
 def build(root,source,title,version,out,keys=None,workers=1,experimental=False,log=print,*,gpu_astc=None):
@@ -162,7 +182,7 @@ def build(root,source,title,version,out,keys=None,workers=1,experimental=False,l
     reviewed_gpu=report['renderer_source'].get('opt_in_gpu_hook_source_present',False)
     enable_gpu=reviewed_gpu if gpu_astc is None else bool(gpu_astc)
     report['gpu_texture']={'requested':enable_gpu,'hook_verified':reviewed_gpu,
-                           'bundled_setting_verified':False,'device_execution_verified':False}
+                           'bundled_setting_verified':False,'linked_marker_verified':False,'device_execution_verified':False}
     env=env_for(workers)
     # Stable work cache per source, version and runtime revision.
     # Prevent concurrent writes to the same build cache.
@@ -234,8 +254,13 @@ def build(root,source,title,version,out,keys=None,workers=1,experimental=False,l
             if any(x['status']!='match' for x in report['extracted_module_checks']):raise BuildError('Extracted modules do not match registered profile; output not accepted.')
             report['ipa']=validate_ipa(ipa)
             if enable_gpu:
+                after=audit(root)
+                if (not after.get('opt_in_gpu_hook_source_present') or
+                        after.get('files')!=report['renderer_source'].get('files')):
+                    raise BuildError('Reviewed renderer changed during compilation; GPU output not accepted')
                 verify_gpu_setting(ipa)
                 report['gpu_texture']['bundled_setting_verified']=True
+                report['gpu_texture']['linked_marker_verified']=True
             report['status']='ipa_structurally_valid'
             from .artwork import export_build_icon
             report['library_icon']=export_build_icon(job,cache,version)

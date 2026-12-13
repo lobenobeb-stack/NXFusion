@@ -134,6 +134,6 @@ retains the stock runtime setting. Explicitly requesting the GPU route on an
 unrecognized checkout fails closed. GPU-enabled builds use isolated work
 directories and pass the setting through the pinned Windows driver's
 `--env-file` interface. NXFusion verifies that the produced IPA actually
-contains the requested setting before marking it structurally valid. This
+contains the requested setting and both linked renderer string markers before marking it structurally valid. A second source audit rejects changes to the reviewed files during compilation. Marker presence is limited linkage evidence, not a GPU execution test. This
 does not prove that the shader ran on the phone; runtime capability checks
 and the original CPU fallback remain in place.
