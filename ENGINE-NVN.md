@@ -230,3 +230,21 @@ were consulted for opcode field facts. The lowering and validation are
 original. No guest shader binaries or upstream implementation copied.
 This is a narrow shader-machine-code front end, not commercial-game
 support or exact GPU emulation; production upstream shader routes remain.
+
+### Original NVN2 Ampere fragment instruction subset
+
+A separate 128-bit decoder now accepts a bounded extracted Switch 2
+fragment instruction region with explicitly supplied register bindings.
+It handles unpredicated MOV register/immediate, FADD/FMUL register and
+immediate forms, register FFMA, unconditional EXIT and NOP, with strict
+checks on modifiers, scale, register definitions, scheduling boundaries
+and unsupported instructions. Both architectures share the original
+register-to-SSA lowering. Each uses its own synthetic machine-code
+fixture to compile MSL with macOS and iOS SDKs and to exercise the
+existing GPU color readback test when a GPU runner is available.
+CLI: `python -m fusioncore shader-ampere-fragment block.bin --bindings registers.json --out program.metal`.
+Encoding field research: nxnative's pinned Ryujinx AmpereOp,
+InstEmitAmpere and InstEmitAmpereAlu at e8d2567d3dd701c332b00a2ec93dfd542aecb2df.
+This is a narrow original decoder, not complete NVN2 resource handling,
+shader containers, control flow, or standalone commercial game execution.
+The existing production backend remains unchanged.

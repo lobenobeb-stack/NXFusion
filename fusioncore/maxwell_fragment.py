@@ -6,9 +6,8 @@ word followed by three 64-bit instructions. Bindings are host-supplied
 fragment inputs/outputs; this does not infer the guest shader interface.
 No branches, memory, predication, special-register, or Ampere support.
 """
-import math
-import re
 import struct
+from .fragment_registers import registers, float_immediate
 from .shader import emit_fragment_msl
 
 PTRUE=7<<16
@@ -22,36 +21,11 @@ FMUL=0x5c68000000000000
 ARITH_FIELDS=0xff|(0xff<<8)|(7<<16)|(0xff<<20)
 MOVR_FIELDS=0xff|(7<<16)|(0xff<<20)|(15<<39)
 MOV32_FIELDS=0xff|(15<<12)|(7<<16)|(0xffffffff<<20)
-CHANNELS={'red':0,'green':1,'blue':2,'alpha':3}
 
 def decode_fragment(raw,bindings):
     if not isinstance(raw,bytes) or not raw or len(raw)%32 or len(raw)>4096:
         raise ValueError('Expected 1–128 complete Maxwell instruction bundles')
-    if not isinstance(bindings,dict) or set(bindings)!={'inputs','outputs'}:
-        raise ValueError('Explicit fragment register bindings are required')
-    inputs,outputs=bindings['inputs'],bindings['outputs']
-    if not isinstance(inputs,dict) or len(inputs)>32 or not isinstance(outputs,list) or len(outputs)!=4:
-        raise ValueError('Invalid fragment register bindings')
-    if any(type(r) is not int or not 0<=r<=255 for r in outputs):
-        raise ValueError('Invalid fragment output register')
-    ops=[]
-    regs={}
-    def emit(op,**fields):
-        name='v'+str(len(ops))
-        ops.append(dict(id=name,op=op,**fields))
-        return name
-    regs[255]=emit('const',value=0)
-    for key,value in inputs.items():
-        if not isinstance(key,str) or not re.fullmatch(r'0|[1-9][0-9]{0,2}',key) or int(key)>=255:
-            raise ValueError('Invalid fragment input register')
-        if not isinstance(value,str) or value not in ('u','v',*CHANNELS):
-            raise ValueError('Unsupported fragment input binding')
-        regs[int(key)]=value if value in ('u','v') else emit('texel',slot=0,channel=CHANNELS[value])
-    def read(r):
-        if r not in regs:raise ValueError(f'Uninitialized Maxwell register R{r}')
-        return regs[r]
-    def write(r,value):
-        if r!=255:regs[r]=value
+    ops,outputs,emit,read,write=registers(bindings)
     ended=False
     for offset in range(0,len(raw),32):
         _,*instructions=struct.unpack_from('<4Q',raw,offset)
@@ -67,12 +41,7 @@ def decode_fragment(raw,bindings):
             dst=w&255
             if w&~MOV32_FIELDS==MOV32 and (w>>12)&15==15:
                 bits=(w>>20)&0xffffffff
-                value=struct.unpack('<f',struct.pack('<I',bits))[0]
-                # Refuse NaNs, infinities and subnormals instead of silently
-                # changing their payload or flush-to-zero semantics.
-                if not math.isfinite(value) or (bits&0x7fffffff and (bits>>23)&255==0) or abs(value)>3.402823e38:
-                    raise ValueError('Unsupported Maxwell floating immediate')
-                write(dst,emit('const',value=value))
+                write(dst,emit('const',value=float_immediate(bits)))
             elif w&~MOVR_FIELDS==MOVR and (w>>39)&15==15:
                 write(dst,read((w>>20)&255))
             elif w&~ARITH_FIELDS in (FADD,FMUL):

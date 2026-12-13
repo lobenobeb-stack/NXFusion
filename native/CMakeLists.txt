@@ -65,16 +65,17 @@ if(FUSION_APPLE_METAL_TESTS)
   find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
   set(FUSION_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated-metal")
   add_custom_command(
-    OUTPUT "${FUSION_SHADER_DIR}/nvn.metal" "${FUSION_SHADER_DIR}/scalar.metal" "${FUSION_SHADER_DIR}/fragment.metal"
+    OUTPUT "${FUSION_SHADER_DIR}/nvn.metal" "${FUSION_SHADER_DIR}/scalar.metal" "${FUSION_SHADER_DIR}/fragment.metal" "${FUSION_SHADER_DIR}/ampere_fragment.metal"
     BYPRODUCTS "${FUSION_SHADER_DIR}/nvn-hook.m"
     COMMAND "${Python3_EXECUTABLE}" -m ci.apple_graphics089 --sources-only --out "${FUSION_SHADER_DIR}"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.."
-    DEPENDS ../ci/apple_graphics089.py ../fusioncore/nvn_gpu_patch.py ../fusioncore/shader.py ../fusioncore/maxwell_fragment.py
+    DEPENDS ../ci/apple_graphics089.py ../fusioncore/nvn_gpu_patch.py ../fusioncore/shader.py ../fusioncore/maxwell_fragment.py ../fusioncore/ampere_fragment.py ../fusioncore/fragment_registers.py
             astc_fast.metal nvn_bc7.hpp nvn_bc7.metal bc_strip.h metal_bc_dispatch.h nvn_gpu_hook.inc
     VERBATIM)
-  add_custom_target(fusion_generated_shaders DEPENDS "${FUSION_SHADER_DIR}/nvn.metal" "${FUSION_SHADER_DIR}/scalar.metal" "${FUSION_SHADER_DIR}/fragment.metal")
+  add_custom_target(fusion_generated_shaders DEPENDS "${FUSION_SHADER_DIR}/nvn.metal" "${FUSION_SHADER_DIR}/scalar.metal" "${FUSION_SHADER_DIR}/fragment.metal" "${FUSION_SHADER_DIR}/ampere_fragment.metal")
   add_dependencies(fusion_color_test fusion_generated_shaders)
   add_test(NAME metal_nvn_color COMMAND fusion_color_test ${CMAKE_CURRENT_SOURCE_DIR}/nvn_color.metal ${FUSION_SHADER_DIR}/fragment.metal)
+  add_test(NAME metal_nvn2_ampere_color COMMAND fusion_color_test ${CMAKE_CURRENT_SOURCE_DIR}/nvn_color.metal ${FUSION_SHADER_DIR}/ampere_fragment.metal)
   add_dependencies(fusion_metal_compute_test fusion_generated_shaders)
   add_test(NAME metal_fused_compute COMMAND fusion_metal_compute_test
     ${CMAKE_CURRENT_SOURCE_DIR}/bc_decode.metal ${CMAKE_CURRENT_SOURCE_DIR}/bc_astc_solid.metal
