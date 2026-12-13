@@ -447,7 +447,7 @@ class Studio(AnalysisStudio):
         webbrowser.open(APPLE_DOWNLOADS)
     def guided_setup(self):
         if self.running:return
-        if not messagebox.askyesno('Guided setup','Select your authorized iPhoneOS SDK and optional official Metal ZIP now? Choose No to check the existing configuration.'):return self.setup_next_tools()
+        if not messagebox.askyesno('Guided setup','Select your authorized iPhoneOS SDK and optional official Metal ZIP now? Choose No to automatically reuse existing NXFusion tool settings and check the compiler.'):return self.setup_next_tools()
         sdk=filedialog.askdirectory(title='Choose authorized iPhoneOS SDK folder')
         if not sdk:return
         metal=None
@@ -500,7 +500,7 @@ class Studio(AnalysisStudio):
         if is_package:
             keys=filedialog.askopenfilename(title='Select authorized local key file')
             if not keys:return
-        if not messagebox.askyesno('NXFusion 0.76 Build IPA','Build this registered game using the newer pinned backend? First use downloads the reviewed source and dependencies. Close any older NXFusion build first. The new upstream revision is not yet a merged release. Existing games and settings remain.'):return
+        if not messagebox.askyesno('NXFusion 0.76 Build IPA','Build this registered game? NXFusion will reuse previously configured SDK and Metal tools, prepare the pinned engine, validate dependencies and compile the IPA. Existing games and settings remain.'):return
         game_id=self.selected if any(g['id']==self.selected and g['module']==args[0] for g in self.data['games']) else None
         def work():
             job=build(self.base,*args,chip=chip,keys=keys,log=lambda line:self.events.put(('line',line)))

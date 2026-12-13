@@ -1,0 +1,3 @@
+# Windows engine setup: reusable tool preferences
+
+NXFusion now retains explicitly selected local iPhoneOS SDK and Metal tool paths in a user-local windows-tool-preferences.json. New pinned engine slots reuse valid paths without downloading Apple tools again. Existing slot-specific settings win. If no preference exists, unique valid paths from older NXFusion slots may be reused; ambiguous paths require a user choice. The preflight compile, link and Metal tests remain mandatory. Existing local configurations are not deleted. No game files, credentials, SDKs or Metal tools are copied into the application. The production adapter remains pinned pending matched upstream validation. This is an original NXFusion setup workflow, not an independent commercial game compiler.
