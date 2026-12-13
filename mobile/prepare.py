@@ -101,14 +101,15 @@ def modifications(root,tracked,verify=True):
     editor='ios-app/HyperCore/Library/TouchLayoutEditor.swift'
     if verify or editor in tracked:
         anchor='            sliderRow("Taille", value: Binding('
-        menu='''            Menu {
+        menu='''            HStack {
+            Menu {
                 ForEach(T.FusionPreset.allCases, id: \\.self) { preset in
                     Button(preset.title) {
                         guard let moves = T.fusionPreset(preset, screen: screen, scale: sizeScale, stick: stickPlace) else {
                             error = "This preset does not fit the current screen."
                             return
                         }
-                        layout.sets[set] = moves
+                        fusionPresetHistory.apply(moves, to: &layout, set: set)
                         selected = nil
                         error = nil
                     }
@@ -119,8 +120,20 @@ def modifications(root,tracked,verify=True):
             }
             .disabled(interacting)
             .accessibilityIdentifier("nxfusion-touch-presets")
+            Spacer()
+            Button("Undo preset") {
+                fusionPresetHistory.undo(&layout, set: set)
+                selected = nil
+                error = nil
+            }
+            .font(Theme.body(13, .semibold)).foregroundStyle(accent)
+            .disabled(interacting || !fusionPresetHistory.canUndo(set))
+            .accessibilityIdentifier("nxfusion-touch-preset-undo")
+            }
 '''
-        updates[editor]=once(get(editor),anchor,menu+anchor).encode()
+        source=once(get(editor),'    @State private var padOpacity = 1.0',
+                    '    @State private var padOpacity = 1.0\n    @State private var fusionPresetHistory = TouchLayoutLogic.FusionPresetHistory()')
+        updates[editor]=once(source,anchor,menu+anchor).encode()
         new='ios-app/HyperCore/Library/NXFusionTouchPresets.swift'
         if (root/new).exists():raise ValueError('Controller preset source already exists')
         updates[new]=(HERE/'NXFusionTouchPresets.swift').read_bytes()

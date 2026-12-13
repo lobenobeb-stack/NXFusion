@@ -24,5 +24,6 @@ jobs:
         run: |
           set -euo pipefail
           lib="$RUNNER_TEMP/nxfusion-touch-source/ios-app/HyperCore/Library"
+          xcrun swiftc -frontend -parse "$lib/TouchLayoutEditor.swift"
           xcrun swiftc "$lib/TouchLayoutLogic.swift" "$lib/NXFusionTouchPresets.swift" mobile/tests/TouchPresets.swift -o "$RUNNER_TEMP/touch-presets"
           "$RUNNER_TEMP/touch-presets"

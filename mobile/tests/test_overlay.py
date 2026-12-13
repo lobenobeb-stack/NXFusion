@@ -27,10 +27,11 @@ class Tests(unittest.TestCase):
     def test_controller_presets_are_integrated(self):
         f=self.fixture()
         editor='ios-app/HyperCore/Library/TouchLayoutEditor.swift'
-        self.write(editor,'            sliderRow("Taille", value: Binding(')
+        self.write(editor,'    @State private var padOpacity = 1.0\n            sliderRow("Taille", value: Binding(')
         changes=prepare.modifications(self.root,f+[editor],verify=False)
         self.assertIn(b'T.fusionPreset',changes[editor])
-        self.assertIn(b'layout.sets[set] = moves',changes[editor])
+        self.assertIn(b'fusionPresetHistory.apply(moves, to: &layout, set: set)',changes[editor])
+        self.assertIn(b'fusionPresetHistory.undo(&layout, set: set)',changes[editor])
         self.assertIn(b'nxfusion-touch-presets',changes[editor])
         self.assertIn(b'case standard, compact, fighting, racing',changes['ios-app/HyperCore/Library/NXFusionTouchPresets.swift'])
         self.write(editor,'unexpected upstream code')

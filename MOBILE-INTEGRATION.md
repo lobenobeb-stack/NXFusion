@@ -32,3 +32,15 @@ the same `touch_layout.json` schema at launch. No physical-controller mapping is
 changed. This does not add a second stick or alter the upstream input protocol.
 The mobile build workflow compiles and tests the real Swift geometry and JSON
 round-trip before packaging; physical-device touch response remains to be tested.
+
+### Controller layout safety and undo
+
+Presets now validate both editor geometry and the rounded coordinates that will
+be persisted to JSON. Nonfinite scale and invalid safe-area inputs are rejected.
+The preset editor keeps a one-step undo snapshot for each orientation separately,
+preserving the other orientation and opacity. Undo restores the layout from
+before the last successful preset selection in the current editor session.
+The Swift fixtures exercise additional small and large screen dimensions,
+round-trip fit, invalid inputs and orientation-specific undo. CI also parses
+the actual modified SwiftUI editor; this is not full iOS app type checking
+or physical-device input validation.
