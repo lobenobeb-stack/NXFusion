@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 # Explicit root allowlist: no user state, private input or build output can be swept in.
 DIRS=('.github','assets','ci','examples','fusioncore','native','tests','windows-launcher','mac-launcher')
-FILES=('analysis_studio.py','bootstrap.py','console_library.py','studio.py','requirements.txt','Start-NXFusion.cmd','Start-NXFusion.command','NXFusion.exe','TEST-RESULTS-077.txt','TEST-RESULTS-078.txt')
+FILES=('LICENSE','UPSTREAM-LICENSE.txt','analysis_studio.py','bootstrap.py','console_library.py','studio.py','requirements.txt','Start-NXFusion.cmd','Start-NXFusion.command','NXFusion.exe','TEST-RESULTS-077.txt','TEST-RESULTS-078.txt')
 
 def source_files(root=ROOT):
     root=Path(root)

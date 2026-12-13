@@ -6,6 +6,7 @@
 #import "metal_cache091.h"
 #include <iostream>
 #include <chrono>
+#include <cstring>
 #include <random>
 #include <simd/simd.h>
 static void require(bool b,const char* msg){if(!b)throw std::runtime_error(msg);}

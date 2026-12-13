@@ -63,6 +63,16 @@ def compare(a, b, width, height):
     return digest.hexdigest()
 
 
+def cpu_model():
+    if platform.system() == 'Darwin':
+        return subprocess.check_output(['sysctl','-n','machdep.cpu.brand_string'],text=True).strip()
+    if Path('/proc/cpuinfo').is_file():
+        for line in Path('/proc/cpuinfo').read_text().splitlines():
+            if line.startswith('model name'):
+                return line.partition(':')[2].strip()
+    return platform.processor() or platform.machine()
+
+
 def run(root, trials, frames):
     if not (2 <= trials <= 30 and 6 <= frames <= 2000):
         raise ValueError('Expected 2–30 trials and 6–2000 frames')
@@ -71,7 +81,8 @@ def run(root, trials, frames):
     report = dict(workload='Pinned untile and overlay with shared BC3 decoder, plus independent tiled BC3 stream',
                   gameplay_verified=False, reference=g.PIN, fusion=g.git(ROOT,'rev-parse','HEAD'),
                   dirty=bool(g.git(ROOT,'status','--porcelain','--untracked-files=no')),
-                  system=platform.platform(), flags=FLAGS, compiler=subprocess.check_output(
+                  system=platform.platform(), machine=platform.machine(), cpu=cpu_model(),
+                  trials=trials, frames_per_trial=frames, flags=FLAGS, compiler=subprocess.check_output(
                       ['clang++','--version'],text=True).splitlines()[0], cases=[])
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
@@ -104,7 +115,7 @@ def run(root, trials, frames):
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--engine', type=Path, required=True)
-    p.add_argument('--trials', type=int, default=4)
+    p.add_argument('--trials', type=int, default=6)
     p.add_argument('--frames', type=int, default=36)
     p.add_argument('--out', type=Path, required=True)
     args = p.parse_args()

@@ -22,11 +22,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Expand-Archive dist/NXFusion-v077-Full-Studio-Source.zip "$env:RUNNER_TEMP\Studio"
           Set-Location "$env:RUNNER_TEMP\Studio"
-          python -m unittest tests.test_studio_network.StudioNetwork -v
+          python -m unittest tests.test_studio_network.StudioNetwork tests.test_queue_recovery -v
+      - run: python -m ci.candidate_evidence windows
       - uses: actions/upload-artifact@v4
         with:
           name: NXFusion-Windows-installer
-          path: dist/NXFusion-v077-Windows-Setup.zip
+          path: dist/
           if-no-files-found: error
   apple:
     name: Studio DMG, phone client and device diagnostic
@@ -51,11 +52,9 @@ jobs:
       - run: python -m ci.mac_release --out dist
       - run: python -m ci.aot_device_candidate --out dist/aot-device
       - run: python -m ci.ios_gpu_diagnostic --out dist/ios-gpu
+      - run: python -m ci.candidate_evidence apple
       - uses: actions/upload-artifact@v4
         with:
           name: NXFusion-macOS-and-GPU-diagnostic
-          path: |
-            dist/*.dmg
-            dist/ios-gpu/
-            dist/aot-device/
+          path: dist/
           if-no-files-found: error
