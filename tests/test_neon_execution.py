@@ -5,11 +5,14 @@ from pathlib import Path
 import random
 import shutil
 import struct
+import subprocess
 import tempfile
 import unittest
 
 from capstone import Cs, CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN
 from fusioncore.a64 import TranslationError
+from fusioncore.aot import translate_region
+from fusioncore.iosbuild import verify_arm64_object
 from fusioncore.aot_simd_next import emit_simd, _LANES, _SELECT, _VECTOR_FP
 from tests.test_aot_simd_next import compile_lib
 
@@ -27,6 +30,20 @@ def cases():
 
 
 class Neon(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('clang++'), 'AArch64 cross-compiler required')
+    def test_region_to_ios_object(self):
+        # One 128-bit form of each operation, through the full region emitter.
+        words = [0x9e670001, 0x9e670002]
+        words.extend(op | 0x40020020 for op in (*_LANES, *_SELECT, *_VECTOR_FP))
+        words.extend((0x9e660000, 0xd65f03c0))
+        region = translate_region(struct.pack('<'+'I'*len(words), *words))
+        with tempfile.TemporaryDirectory() as d:
+            obj = Path(d)/'neon.o'
+            subprocess.run(['clang++','-target','arm64-apple-ios26.0','-ffreestanding',
+                            '-std=c++17','-fno-exceptions','-fno-rtti','-O2','-x','c++',
+                            '-c','-','-o',obj], input=region, text=True, check=True, timeout=60)
+            verify_arm64_object(obj)
+
     def test_encodings_and_reserved_forms(self):
         for word, name, width, lane, dest in cases():
             decoded = next(DECODER.disasm(struct.pack('<I', word), 0), None)

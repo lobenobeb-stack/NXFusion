@@ -59,6 +59,8 @@ bool supported(MTLPixelFormat format) {
         src.device != command.device || dst.device != command.device)
         return reject(error, @"Invalid command buffer or mismatched device");
     if (src == dst || src.parentTexture || dst.parentTexture || src.buffer || dst.buffer ||
+        src.hazardTrackingMode == MTLHazardTrackingModeUntracked ||
+        dst.hazardTrackingMode == MTLHazardTrackingModeUntracked ||
         src.textureType != MTLTextureType2D || dst.textureType != MTLTextureType2D ||
         src.storageMode == MTLStorageModeMemoryless || dst.storageMode == MTLStorageModeMemoryless ||
         !supported(src.pixelFormat) || dst.pixelFormat != MTLPixelFormatRGBA8Unorm ||

@@ -6,7 +6,7 @@ These changes are under development toward 1.0. Studio, Mobile and the default b
 
 The C++ entry point `fusion::unpack_nvn` accepts a single immutable 2D slice of BC1–5 data. Supply the NVN or NVN2 GOB ordering and each mip's actual width, height, byte offset, padded width in 64-byte GOBs and block height in GOBs. The mips must be in descending resolution with non-overlapping storage. Resolve arrays, sparse pages and host memory lifetime before calling it.
 
-The Objective-C++ entry point `fusion::metal_nvn_texture` in `native/runtime_metal.h` uses this layout. Its scratch budget includes the linearized compressed chain and optional GPU conversion buffers. Its output budget covers the destination payload. Allow for driver allocations and CPU fallback memory separately. Call from an upload worker outside render encoding. Each strip completes before the CPU reads results or reuses buffers. Route 0 indicates failure, 1 native BC or CPU decoding, and 2 GPU ASTC conversion.
+The Objective-C++ entry point `fusion::metal_nvn_texture` in `native/runtime_metal.h` uses this layout. Its scratch budget includes the linearized compressed chain and optional GPU conversion buffers. Its output budget covers the destination payload. Allow for driver allocations and CPU fallback memory separately. Call from an upload worker outside render encoding. Large transfers overlap two commands when two disjoint, 256-byte-aligned windows fit the same budget. Small uploads keep one window. Each command completes before the CPU reads or reuses its window. The API returns after all submitted work drains, including on error. Route 0 indicates failure, 1 native BC or CPU decoding, and 2 GPU ASTC conversion.
 
 ### Optional Windows-to-iPhone renderer hook
 
@@ -21,13 +21,45 @@ The first command tests installation and restoration in a temporary checkout. Th
 
 The patched renderer uses MetalFX rectangle offsets only when both the Apple SDK and the running OS support version 27. With SDK 26 or an older runtime, it uses the existing origin-based fallback and logs a warning for nonzero offsets.
 
-On eligible devices without native BC support the hook handles linear-color BC1–3 and BC7 uploads targeting ASTC 4×4, with at least 1,024 blocks per slice. Its three GPU scratch buffers share a 4 MiB limit per conversion. The renderer still needs its own staging buffer. The BC7 kernel handles modes 4, 5 and 6. The existing CPU decoder handles other modes and blocks above the error threshold of 8. An invalid command or missing result triggers a full CPU retry for the slice. A failed software decode cancels the texture's queued copies. Dynamic texture writes and the separate Apple build retain their existing paths.
+On eligible devices without native BC support the hook handles linear-color BC1–3 and BC7 uploads targeting ASTC 4×4, with at least 1,024 blocks per slice. Its three GPU scratch buffers share a 4 MiB limit per conversion. The renderer still needs its own staging buffer. The BC7 kernel handles modes 4, 5 and 6. The existing CPU decoder handles other modes and blocks above the error threshold of 8. An invalid command or missing result triggers a full CPU retry for the slice. A failed software decode cancels the texture's queued copies. Dynamic texture writes retain their existing path. The separate Apple build still selects its texture variant independently.
+
+## Metal pipeline and render pass
+
+`fx_cached_compute091` checks an eight-entry in-memory cache before compiling. Its key includes the actual device, source and entry digest, OS and private directory. Concurrent callers reuse an in-progress build for the same key. Failed builds are removed. A resident hit reports route 3, distinct from the verified binary archive hit at route 2. Call `fx_clear_compute_cache()` on memory pressure. Existing callers retain their pipelines.
+
+For a cropped color copy, create one `FXNvnColorPass` from a library compiled from `native/nvn_color.metal`. Supply a shader-readable 2D source such as the output of `metal_nvn_texture`, a separate linear RGBA8 render target, mip, top-left source origin and four selector bytes (R, G, B, A, zero and one use 0–5 respectively). The destination dimensions define the crop. The pass binds its texture, sampler and constants, then ends its encoder. The caller supplies a command buffer before enqueue, outside any active encoder, and owns submission, resource lifetime and completion. Use distinct tracked resources without aliased storage. This is a copy pass for the independent bridge. It does not implement arbitrary NVN draws, blending, depth or multisampling.
 
 ## Translation coverage
 
+The independent static recompiler now accepts NEON integer `MUL/MLA/MLS`, signed and unsigned min/max, `CMGT/CMEQ/CMHI/CMGE/CMHS/CMTST`, `BSL/BIT/BIF` and vector `FADD/FSUB/FMUL/FDIV`. It computes all lanes before writing the destination, including when the destination aliases a source. Unsupported floating-point lanes reject the operation as a whole. The registered-game build still uses its pinned backend.
+
 The independent ARM64 translator handles scalar single and double precision `FSQRT`, `FCMP` and `FCSEL`. Square root and comparison support normal finite inputs and signed zeros. Unsupported arithmetic inputs return status 6. Selection copies the chosen register bits. The translator does not emulate all FPCR modes or floating-point exceptions.
 
-`fusioncore.shader.emit_msl` translates the project's scalar SSA operations to Metal compute source. Guest shader binary decoding is outside this interface. Bind input and output float arrays at indices 0 and 1, a 32-bit element count at 2 and live read-only float arrays at indices 3–30. Each array must contain at least the requested element count.
+`fusioncore.shader.emit_msl` translates the project's scalar SSA operations to Metal compute source. Guest shader binary decoding is outside this interface. Bind input and output float arrays at indices 0 and 1, a 32-bit element count at 2 and live read-only float arrays at indices 3–30. Each array must contain at least the requested element count. For a `texel` operation, bind a float-compatible 2D texture at the specified texture slot (0–15) and choose a channel (0–3). The thread index traverses mip zero in row-major order. Reads past its last row return zero. Live reads from one slot share a single fetch.
+
+## Reproduce the CPU comparison
+
+Use a checkout of `seedds/nxnative` at `e8d2567d3dd701c332b00a2ec93dfd542aecb2df` on Linux or macOS with Clang. The commands operate on temporary clones.
+
+```sh
+python -m ci.production_graphics_check --engine /path/to/nxnative --out comparison
+python -m ci.nvn_benchmark --engine /path/to/nxnative --trials 6 --frames 50 --out comparison/cpu-frames.json
+```
+
+Both builds compile the same C++ harness and pinned C sources with `-O3 -DNDEBUG`. Only the second build applies NXFusion's production texture copy. Each trial uses a fresh process, and the execution order alternates. Three seeded BC3 images cycle through both NVN address layouts. Copy time measures only deswizzling. Synthetic CPU frames include deswizzling and the same software BC3 rasterizer in both builds. Startup measures entry to first decoded image, including fixture generation. Peak RSS is the benchmark process high-water mark before writing outputs. The test compares every output block and every RGBA byte across variants. CI publishes samples in the `nvn-comparison-Linux` and `nvn-comparison-macOS` artifacts and fails on incorrect output. Timing is descriptive and has no pass threshold.
+
+### Local results
+
+Linux x86-64, Clang 19.1.7, commit `0d0e374`, six trials of 50 frames per variant and case. Each pair shows NXNative followed by the NXFusion overlay. The upstream texture suite passed 7,474 checks for each variant. All 13,238,802 decoded pixels and the underlying BC3 blocks matched.
+
+| Layout and size | Median copy µs | CPU frames/s | Median frame ms | p95 frame ms | Median startup ms | Median peak RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| NVN 513×259 | 7.06 / 3.29 | 2934.1 / 2941.0 | 0.335 / 0.332 | 0.367 / 0.383 | 2.39 / 2.42 | 3.07 / 3.08 |
+| NVN 1920×1080 | 114.49 / 59.19 | 164.4 / 162.8 | 5.852 / 5.735 | 6.880 / 7.005 | 31.02 / 31.84 | 20.00 / 20.00 |
+| NVN2 513×259 | 7.71 / 2.93 | 2746.4 / 2786.5 | 0.344 / 0.341 | 0.501 / 0.474 | 2.73 / 2.56 | 3.07 / 3.08 |
+| NVN2 1920×1080 | 121.91 / 59.02 | 162.0 / 167.8 | 5.882 / 5.785 | 7.816 / 6.497 | 30.74 / 32.17 | 19.99 / 20.00 |
+
+The copy stage took less time in all four local cases. CPU frame rates and startup varied in both directions. These tests cover a single texture path. Game FPS, app launch time, GPU accuracy, power use and device stability still need matched physical-device runs.
 
 ## Reproduce validation
 
@@ -48,4 +80,4 @@ cmake --build metal-build --config Release --parallel 3
 ctest --test-dir metal-build -C Release --output-on-failure -R '^metal_' --no-tests=error
 ```
 
-The SDK job compiles the patched renderer, shaders and bridge. Run the GPU tests separately to check actual sampling, strip reuse, BC7 output and compute bindings. Device stability, frame rates and game compatibility require separate measurements.
+The SDK job compiles the patched renderer, shaders and bridge. It probes the runner for an Apple family 3+ GPU and explicitly reports a skip if absent. The GPU tests check sampling, overlapping strips, BC7 output, compute bindings and the color pass. Device stability, frame rates and game compatibility require separate measurements.

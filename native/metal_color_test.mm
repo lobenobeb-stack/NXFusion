@@ -36,6 +36,12 @@ int main(int argc, char** argv) {
         CHECK(![pass encode:cmd source:src destination:dst level:1 x:3 y:0 channels:map error:&error] && error);
         CHECK(![pass encode:cmd source:src destination:dst level:99 x:0 y:0 channels:map error:&error] && error);
         CHECK(![pass encode:cmd source:src destination:src level:0 x:0 y:0 channels:map error:&error] && error);
+        auto raw = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                                     width:3 height:2 mipmapped:NO];
+        raw.usage = MTLTextureUsageRenderTarget;
+        raw.hazardTrackingMode = MTLHazardTrackingModeUntracked;
+        auto untracked = [device newTextureWithDescriptor:raw];
+        CHECK(untracked && ![pass encode:cmd source:src destination:untracked level:0 x:0 y:0 channels:map error:&error] && error);
         CHECK(![pass encode:cmd source:src destination:dst level:0 x:0 y:0 channels:invalid error:&error] && error);
         CHECK([pass encode:cmd source:src destination:dst level:1 x:2 y:1 channels:map error:&error] && !error);
         CHECK([pass encode:cmd source:dst destination:second level:0 x:0 y:0 channels:identity error:&error]);
