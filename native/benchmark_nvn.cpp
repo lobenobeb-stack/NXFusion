@@ -1,5 +1,5 @@
 // Compile this harness twice with the same flags, changing only nvn_deswizzle.c.
-#include "texture.hpp"
+#include "nvn_stream.hpp"
 extern "C" {
 #include <nvn_deswizzle.h>
 }
@@ -15,7 +15,8 @@ static long long ns(Clock::time_point start) {
 
 int main(int argc, char** argv) {
     const auto begin = Clock::now();
-    if (argc != 6) return 2;
+    const bool streaming = argc == 7 && std::string(argv[6]) == "stream";
+    if (argc != 6 && !streaming) return 2;
     const unsigned order = std::stoul(argv[1]), frames = std::stoul(argv[2]);
     const unsigned w = std::stoul(argv[3]), h = std::stoul(argv[4]);
     if (order > 1 || frames < 6 || frames > 2000 || !w || !h || w > 4096 || h > 4096) return 2;
@@ -26,7 +27,7 @@ int main(int argc, char** argv) {
     nvn_tex_layout(&d, &storage);
     if (storage.bpb != 16 || !storage.size || storage.size > 64u*1024*1024) return 3;
     const auto layout = fusion::layout(w,h,fusion::BC::bc3);
-    std::vector<uint8_t> tiled(3 * storage.size), blocks(layout.compressed), image(layout.rgba);
+    std::vector<uint8_t> tiled(3 * storage.size), blocks(streaming ? 0 : layout.compressed), image(layout.rgba);
     std::mt19937 rng(0x145297);
     for (auto& v : tiled) v = uint8_t(rng());
     auto draw = [&](unsigned index) {
@@ -41,18 +42,35 @@ int main(int argc, char** argv) {
                 std::copy_n(pixels[4*y+x].begin(),4,image.data()+((by*4+y)*w+bx*4+x)*4);
         }
     };
-    draw(0); raster();
+    // Use the pinned descriptor calculator as the fixture generator only.
+    // A streamed frame traverses tiled memory directly and never allocates blocks.
+    unsigned th = 0, td = 0;
+    nvn_tex_level_tiles(&d, 0, &th, &td);
+    if (th > 5 || td) return 3;
+    const fusion::TiledMip mip{w, h, 0, nvn_tex_level_gobs(&d, 0), 1u << th};
+    const auto gob = order ? fusion::GobOrder::nvn2 : fusion::GobOrder::nvn;
+    size_t scratch = 0;
+    auto stream = [&](unsigned index, bool compressed) {
+        const fusion::NVNStream plan(storage.size, gob, FX_BC3, &mip, 1, compressed,
+                                    layout.rgba + layout.compressed, 1024*1024);
+        if (!compressed) scratch = plan.scratch_bytes();
+        plan.upload(tiled.data()+index*storage.size, storage.size,
+            [&](size_t, size_t y, size_t, size_t height, const uint8_t* data, size_t pitch) {
+                if (compressed) std::memcpy(blocks.data()+y/4*pitch, data, pitch*((height+3)/4));
+                else std::memcpy(image.data()+y*pitch, data, pitch*height);
+            });
+    };
+    auto render = [&](unsigned index) {
+        if (streaming) stream(index, false);
+        else { draw(index); raster(); }
+    };
+    render(0);
     const auto startup = ns(begin);
     std::vector<long long> untile, frame;
     untile.reserve(frames); frame.reserve(frames);
-    for(unsigned i=0;i<3;++i){draw(i);raster();}
-    // Separate the CPU copy from the end-to-end synthetic frame. Avoid measuring
-    // the extra timer or output serialization in the raster workload.
+    for(unsigned i=0;i<3;++i) render(i);
     for(unsigned i=0;i<frames;++i) {
-        auto start = Clock::now(); draw(i%3); untile.push_back(ns(start));
-    }
-    for(unsigned i=0;i<frames;++i) {
-        auto start = Clock::now(); draw(i%3); raster(); frame.push_back(ns(start));
+        auto start = Clock::now(); render(i%3); frame.push_back(ns(start));
     }
     // Linux getrusage can retain the launcher's pre-exec high water mark.
 #ifdef __linux__
@@ -72,14 +90,25 @@ int main(int argc, char** argv) {
 #else
 #error "The CPU benchmark needs Linux or macOS RSS accounting"
 #endif
+    // Collect the separate compressed-only timings after capturing the RSS
+    // for synthetic RGBA frames, before writing both outputs for comparison.
+    blocks.resize(layout.compressed);
+    auto copy = [&](unsigned index) {
+        if (streaming) stream(index, true);
+        else draw(index);
+    };
+    for(unsigned i=0;i<3;++i) copy(i);
+    for(unsigned i=0;i<frames;++i) {
+        auto start = Clock::now(); copy(i%3); untile.push_back(ns(start));
+    }
     std::ofstream output(argv[5],std::ios::binary);
     for(unsigned i=0;i<3;++i){
-        draw(i); raster();
+        copy(i); render(i);
         for(const auto* bytes:{&blocks,&image})
             output.write(reinterpret_cast<const char*>(bytes->data()),bytes->size());
     }
     output.close();
     if (!output) return 5;
-    std::cout << startup << ' ' << peak << '\n';
+    std::cout << startup << ' ' << peak << ' ' << (streaming ? scratch : layout.compressed) << '\n';
     for(unsigned i=0;i<frames;++i) std::cout << untile[i] << ' ' << frame[i] << '\n';
 }

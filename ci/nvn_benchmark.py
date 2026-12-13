@@ -12,7 +12,7 @@ import tempfile
 from fusioncore import production_graphics as g
 
 ROOT = Path(__file__).resolve().parents[1]
-CASES = ((513, 259), (1920, 1080))
+CASES = ((513, 259), (1280, 720), (1920, 1080), (2560, 1440))
 FLAGS = ['-O3', '-DNDEBUG']
 
 
@@ -27,15 +27,15 @@ def build(tree, dest):
                     ROOT/'native/benchmark_nvn.cpp', *objs, '-o', dest], check=True)
 
 
-def measure(exe, order, frames, w, h, file):
-    lines = subprocess.check_output([exe, str(order), str(frames), str(w), str(h), file],
+def measure(exe, order, frames, w, h, file, stream=False):
+    lines = subprocess.check_output([exe, str(order), str(frames), str(w), str(h), file] + (['stream'] if stream else []),
                                     timeout=300, text=True).splitlines()
-    startup, peak = map(int, lines[0].split())
+    startup, peak, scratch = map(int, lines[0].split())
     data = [list(map(int, line.split())) for line in lines[1:]]
-    if (len(data) != frames or min(startup, peak) <= 0 or
+    if (len(data) != frames or min(startup, peak, scratch) <= 0 or
             any(len(row) != 2 or min(row) <= 0 for row in data)):
         raise ValueError('Invalid benchmark samples')
-    return dict(startup_ns=startup, peak_rss_bytes=peak, samples_ns=data)
+    return dict(frame_staging_bytes=scratch, startup_ns=startup, peak_rss_bytes=peak, samples_ns=data)
 
 
 def summary(runs):
@@ -68,7 +68,7 @@ def run(root, trials, frames):
         raise ValueError('Expected 2–30 trials and 6–2000 frames')
     if g.git(root, 'rev-parse', 'HEAD') != g.PIN:
         raise ValueError('Wrong NXNative commit')
-    report = dict(workload='CPU deswizzle + shared BC3 rasterizer, three deterministic textures',
+    report = dict(workload='Pinned untile and overlay with shared BC3 decoder, plus independent tiled BC3 stream',
                   gameplay_verified=False, reference=g.PIN, fusion=g.git(ROOT,'rev-parse','HEAD'),
                   dirty=bool(g.git(ROOT,'status','--porcelain','--untracked-files=no')),
                   system=platform.platform(), flags=FLAGS, compiler=subprocess.check_output(
@@ -83,18 +83,21 @@ def run(root, trials, frames):
         build(tree,path/'fusion')
         for order in (0,1):
             for w,h in CASES:
-                modes = ['baseline','fusion']
+                modes = ['baseline','fusion','stream']
                 runs = {key: [] for key in modes}
                 hashes = set()
                 for trial in range(trials):
                     for key in modes:
-                        runs[key].append(measure(path/key,order,frames,w,h,path/(key+'.raw')))
+                        exe = path / ('baseline' if key == 'stream' else key)
+                        runs[key].append(measure(exe,order,frames,w,h,path/(key+'.raw'),key=='stream'))
                     hashes.add(compare(path/'baseline.raw', path/'fusion.raw',w,h))
-                    modes.reverse()
+                    hashes.add(compare(path/'baseline.raw', path/'stream.raw',w,h))
+                    modes = modes[1:] + modes[:1]
                 if len(hashes) != 1:
                     raise ValueError('Output differs across trials')
                 report['cases'].append(dict(order=['NVN','NVN2'][order],width=w,height=h,output_sha256=hashes.pop(),
-                    matched_pixels=3*w*h, summary={k:summary(v) for k,v in runs.items()}, runs=runs))
+                    matched_pixels=3*w*h, frame_staging_bytes={k:v[0]['frame_staging_bytes'] for k,v in runs.items()},
+                    summary={k:summary(v) for k,v in runs.items()}, runs=runs))
     return report
 
 
@@ -108,4 +111,4 @@ if __name__ == '__main__':
     result = run(args.engine.resolve(strict=True), args.trials, args.frames)
     args.out.write_text(json.dumps(result, indent=2)+'\n')
     for case in result['cases']:
-        print(case['order'],case['width'],case['height'],case['summary'])
+        print(case['order'],case['width'],case['height'],case['summary'],case['output_sha256'])

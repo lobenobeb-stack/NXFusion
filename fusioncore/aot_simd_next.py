@@ -8,6 +8,10 @@ _LANES = {
     0x0e203c00: 'cmge', 0x2e203c00: 'cmhs', 0x0e208c00: 'cmtst',
 }
 _SELECT = {0x2e601c00: 'bsl', 0x2ea01c00: 'bit', 0x2ee01c00: 'bif'}
+_PERMUTE = {
+    0x0e003800: 'zip1', 0x0e007800: 'zip2', 0x0e001800: 'uzp1',
+    0x0e005800: 'uzp2', 0x0e002800: 'trn1', 0x0e006800: 'trn2',
+}
 _VECTOR_FP = {0x0e20d400: 0, 0x0ea0d400: 1, 0x2e20dc00: 2, 0x2e20fc00: 3}
 
 def emit_simd(w):
@@ -40,6 +44,17 @@ def emit_simd(w):
             return f'if(!fusion_simd::floating(s.vec,{rd},{rn},{rm},{n},{op}))return 6;'
     logic=w&0xbfe0fc00
     width = 16 if w & (1 << 30) else 8
+    permutation = _PERMUTE.get(w & 0xbf20fc00)
+    if permutation is not None:
+        lane = 1 << ((w >> 22) & 3)
+        if width == lane:
+            raise TranslationError('Reserved single-lane permutation')
+        return f'fusion_simd::permute<fusion_simd::Order::{permutation},{width},{lane}>(s.vec,{rd},{rn},{rm});'
+    if w & 0xbfe08400 == 0x2e000000:
+        offset = (w >> 11) & 15
+        if offset >= width:
+            raise TranslationError('Reserved vector extract index')
+        return f'fusion_simd::extract<{width},{offset}>(s.vec,{rd},{rn},{rm});'
     if logic in _SELECT:
         # Bit selection operates on whole 64-bit words, independent of lane type.
         return f'fusion_simd::neon<fusion_simd::Neon::{_SELECT[logic]},{width},8>(s.vec,{rd},{rn},{rm});'
