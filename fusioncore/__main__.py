@@ -128,6 +128,10 @@ def main():
     gd.add_argument('device_report',type=Path);gd.add_argument('--build-report',type=Path,required=True);gd.add_argument('--ipa',type=Path,required=True)
     va=sub.add_parser('verify-build',help='Check an IPA against its build report and read every ZIP member')
     va.add_argument('ipa',type=Path);va.add_argument('--report',type=Path,required=True)
+    gp=sub.add_parser('gameplay-profile',help='Analyze actual NVN frame telemetry from a supplied capture')
+    gp.add_argument('trace',type=Path);gp.add_argument('--metadata',type=Path,required=True);gp.add_argument('--log',type=Path);gp.add_argument('--warmup',type=int,default=120);gp.add_argument('--out',type=Path,required=True)
+    gc2=sub.add_parser('gameplay-compare',help='Compare two matched NVN frame captures')
+    gc2.add_argument('baseline',type=Path);gc2.add_argument('candidate',type=Path);gc2.add_argument('--baseline-metadata',type=Path,required=True);gc2.add_argument('--candidate-metadata',type=Path,required=True);gc2.add_argument('--warmup',type=int,default=120);gc2.add_argument('--out',type=Path,required=True)
     a = p.parse_args()
     try:
         if a.command=='aot-source':
@@ -156,6 +160,14 @@ def main():
         elif a.command=='verify-build':
             from .build import verify_build_artifact
             print(json.dumps(verify_build_artifact(a.ipa,a.report),indent=2))
+        elif a.command in ('gameplay-profile','gameplay-compare'):
+            from .gameplay_profile import profile,compare,load_metadata
+            if a.command=='gameplay-profile':
+                report=profile(a.trace,load_metadata(a.metadata),warmup=a.warmup,log=a.log)
+            else:
+                report=compare(a.baseline,load_metadata(a.baseline_metadata),a.candidate,load_metadata(a.candidate_metadata),warmup=a.warmup)
+            with a.out.open('x',encoding='utf-8') as f:json.dump(report,f,indent=2,allow_nan=False)
+            print('Gameplay capture report:',a.out)
         elif a.command=='renderer-validate':
             from .renderer_validate import validate
             job,report=validate(a.engine,a.out,a.compiler,'mesa' if a.mesa else a.decoder)

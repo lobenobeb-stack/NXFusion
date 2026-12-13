@@ -38,4 +38,11 @@ typedef struct FXNvnVertex { float x, y, u, v; } FXNvnVertex;
         indices:(const uint16_t*)indices indexCount:(NSUInteger)indexCount
         level:(uint32_t)level scissor:(MTLScissorRect)scissor
         channels:(const uint8_t*)rgba error:(NSError**)error;
+// Indexed geometry with the same source-over blend semantics as encode.
+- (BOOL)drawIndexed:(id<MTLCommandBuffer>)command
+        source:(id<MTLTexture>)source destination:(id<MTLTexture>)destination
+        vertices:(const FXNvnVertex*)vertices vertexCount:(NSUInteger)vertexCount
+        indices:(const uint16_t*)indices indexCount:(NSUInteger)indexCount
+        level:(uint32_t)level scissor:(MTLScissorRect)scissor
+        channels:(const uint8_t*)rgba blend:(FXNvnBlendMode)blend error:(NSError**)error;
 @end
