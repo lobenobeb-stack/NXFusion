@@ -17,6 +17,19 @@ static inline void move_bl_row(uint8_t *bl, uint8_t *lin, uint32_t bytes, uint64
     fusion_gob_row(bl, lin, bytes, block, x, to_linear);
 }
 '''
+ROWS = b'        for (uint32_t y = 0; y < rows; y++) {'
+UNPACK = b'''        if (to_linear) {
+            for (uint32_t y = 0; y < rows; ) {
+                const uint32_t n = rows - y < 8 ? rows - y : 8;
+                const uint64_t offset = (uint64_t)(y >> (3 + th)) * gobs_x * block +
+                                        (uint64_t)((y / 8) & (bh - 1)) * 512;
+                fusion_gob_unpack(bl + zb + offset, lin + ((size_t)z * rows + y) * pitch,
+                                  row_bytes, pitch, block, n, gob->x, gob->y);
+                y += n;
+            }
+            continue;
+        }
+'''
 
 
 def git(root, *args):
@@ -33,7 +46,10 @@ def patch_source(raw, *, expected=BLOB):
     start=raw.index(START); end=raw.index(END)
     if end<=start or b'fusion_gob_row.h' in raw:
         raise ValueError('Unexpected texture source layout')
-    return raw[:start]+REPLACEMENT+raw[end:]
+    move, sep, rest = raw[end:].partition(b'\nint nvn_deswizzle(')
+    if not sep or move.count(ROWS) != 1:
+        raise ValueError('Unexpected texture copy loop')
+    return raw[:start]+REPLACEMENT+move.replace(ROWS, UNPACK+ROWS)+sep+rest
 
 
 def header_bytes():
@@ -46,7 +62,7 @@ def variant(env=None):
     if mode not in ('baseline','fusion'):
         raise ValueError('NXFUSION_TEXTURE_ENGINE must be baseline or fusion')
     return {'mode':mode,'pin':PIN,'source_blob':BLOB,'header_sha256':hashlib.sha256(header_bytes()).hexdigest() if mode=='fusion' else None,
-            'overlay_sha256':hashlib.sha256(REPLACEMENT).hexdigest() if mode=='fusion' else None}
+            'overlay_sha256':hashlib.sha256(REPLACEMENT + UNPACK).hexdigest() if mode=='fusion' else None}
 
 
 def install(root, *, expected=BLOB):

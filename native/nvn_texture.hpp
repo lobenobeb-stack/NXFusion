@@ -63,15 +63,16 @@ inline LinearBC unpack_nvn(const uint8_t* source, size_t size, GobOrder order, f
         const auto& in = levels[i];
         const auto& out = result.levels[i];
         const size_t stride = 512 * in.block_height;
-        for (size_t row = 0; row < (in.height + 3) / 4; ++row) {
+        const size_t rows = (in.height + 3) / 4;
+        for (size_t row = 0; row < rows; row += 8) {
             const auto gob = row / 8;
             const auto group = gob / in.block_height;
             const auto offset = in.offset + group * in.gobs_per_row * stride +
-                                (gob % in.block_height) * 512 + y[layout_index][row % 8];
-            // The bidirectional production helper reads bl in the to_linear direction.
-            fusion_gob_row(const_cast<uint8_t*>(source + offset),
-                           result.bytes.data() + out.offset + row * out.row_pitch,
-                           static_cast<uint32_t>(out.row_pitch), stride, x[layout_index], 1);
+                                (gob % in.block_height) * 512;
+            fusion_gob_unpack(source + offset, result.bytes.data() + out.offset + row * out.row_pitch,
+                              static_cast<uint32_t>(out.row_pitch), out.row_pitch, stride,
+                              static_cast<uint32_t>(std::min<size_t>(8, rows - row)),
+                              x[layout_index], y[layout_index]);
         }
     }
     return result;

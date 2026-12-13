@@ -30,4 +30,31 @@ static inline void fusion_gob_row(uint8_t *bl, uint8_t *lin, uint32_t bytes,
         if (remain%16) memcpy(b+x[remain/16],l+(remain/16)*16,remain%16);
     }
 }
+/* A validated GOB contains up to eight output rows. Visit each tile once,
+ * including all visible rows, before stepping to the next (often distant)
+ * column. No scratch and no speculative reads of clipped columns. */
+static inline void fusion_gob_unpack(const uint8_t *src, uint8_t *dst, uint32_t bytes,
+                                     size_t pitch, uint64_t stride, uint32_t rows,
+                                     const uint16_t x[4], const uint16_t y[8]) {
+    const uint32_t full = bytes / 64;
+    for (uint32_t col = 0; col < full; ++col) {
+        const uint8_t *tile = src + (uint64_t)col * stride;
+        for (uint32_t r = 0; r < rows; ++r) {
+            const uint8_t *s = tile + y[r];
+            uint8_t *d = dst + r * pitch + col * 64;
+            memcpy(d, s + x[0], 16);
+            memcpy(d + 16, s + x[1], 16);
+            memcpy(d + 32, s + x[2], 16);
+            memcpy(d + 48, s + x[3], 16);
+        }
+    }
+    const uint32_t tail = bytes % 64;
+    if (!tail) return;
+    for (uint32_t r = 0; r < rows; ++r) {
+        const uint8_t *s = src + (uint64_t)full * stride + y[r];
+        uint8_t *d = dst + r * pitch + full * 64;
+        for (uint32_t i = 0; i < tail / 16; ++i) memcpy(d + i*16, s + x[i], 16);
+        if (tail % 16) memcpy(d + (tail/16)*16, s + x[tail/16], tail % 16);
+    }
+}
 #endif

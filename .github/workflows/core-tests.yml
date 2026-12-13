@@ -63,6 +63,33 @@ jobs:
           cmake --build checked --parallel 3
           UBSAN_OPTIONS=halt_on_error=1 ctest --test-dir checked --output-on-failure
 
+  nvn-comparison:
+    name: Pinned NXNative texture comparison
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify both production variants and compare synthetic frames
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/nxnative"
+          git init -q "$root"
+          git -C "$root" fetch --no-tags --depth=1 https://github.com/seedds/nxnative.git e8d2567d3dd701c332b00a2ec93dfd542aecb2df
+          git -C "$root" checkout --detach FETCH_HEAD
+          python -m unittest ci.test_production_graphics ci.test_nvn_benchmark
+          python -m ci.production_graphics_check --engine "$root" --out comparison
+          python -m ci.nvn_benchmark --engine "$root" --out comparison/cpu-frames.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nvn-comparison
+          path: comparison/
+          if-no-files-found: error
+
   apple-sdk:
     name: macOS and iOS Metal compilation
     runs-on: macos-26
