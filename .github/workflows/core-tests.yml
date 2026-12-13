@@ -116,4 +116,17 @@ jobs:
           python -m ci.nvn_validation "$root" --apple-sdk
           cmake -S native -B metal-build -DCMAKE_BUILD_TYPE=Release -DFUSION_APPLE_METAL_TESTS=ON
           cmake --build metal-build --parallel 3
-          ctest --test-dir metal-build --output-on-failure -E '^metal_'
+          ctest --test-dir metal-build --output-on-failure -E '^metal_(upload_sample|nvn_color|fused_compute)$'
+      - name: Run GPU fixtures when the runner exposes an Apple GPU
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun --sdk macosx clang++ -std=c++17 -fobjc-arc native/metal_probe.mm -framework Metal -framework Foundation -o metal-build/probe
+          if metal-build/probe --require-apple3; then
+            ctest --test-dir metal-build --output-on-failure -R '^metal_(upload_sample|nvn_color|fused_compute)$' --no-tests=error
+          else
+            code=$?
+            if [ "$code" != 2 ]; then exit "$code"; fi
+            echo '::notice::GPU execution skipped. This runner exposes no Apple family 3+ Metal device.'
+            echo 'Metal GPU tests skipped because this runner has no compatible GPU.' >> "$GITHUB_STEP_SUMMARY"
+          fi

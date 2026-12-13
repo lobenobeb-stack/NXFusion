@@ -103,7 +103,16 @@ int main(int argc,const char** argv){@autoreleasepool{try{
         auto compute = pipeline(dev, argv[5], @"fusion_compute");
         const float values[] = {-4.0f, -0.25f, 0.25f, 4.0f};
         const float factors[] = {1.0f, 1.0f, 0.5f, 1.0f};
-        const float expected[] = {0.0f, 0.25f, 0.5f, 1.0f};
+        // Last two threads are inside count but beyond the bound texture.
+        const float expected[] = {0.125f, 0.5f, 0.5f, 1.0f};
+        const float red[] = {0.125f,0.25f};
+        auto descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Float
+                                                                            width:1 height:2 mipmapped:NO];
+        descriptor.storageMode = MTLStorageModeShared;
+        descriptor.usage = MTLTextureUsageShaderRead;
+        auto channel = [dev newTextureWithDescriptor:descriptor];
+        require(channel != nil, "compute texture allocation failed");
+        [channel replaceRegion:MTLRegionMake2D(0,0,1,2) mipmapLevel:0 withBytes:red bytesPerRow:sizeof(float)];
         const uint32_t count = 4;
         std::memcpy(in.contents, values, sizeof(values));
         id<MTLBuffer> weights = [dev newBufferWithBytes:factors length:sizeof(factors) options:shared];
@@ -114,6 +123,7 @@ int main(int argc,const char** argv){@autoreleasepool{try{
             [e setBuffer:out offset:0 atIndex:1];
             [e setBytes:&count length:sizeof(count) atIndex:2];
             [e setBuffer:weights offset:0 atIndex:3];
+            [e setTexture:channel atIndex:0];
         });
         require(std::memcmp(expected, out.contents, sizeof(expected)) == 0 &&
                 static_cast<uint8_t*>(out.contents)[sizeof(expected)] == 0xab, "compute binding or count mismatch");

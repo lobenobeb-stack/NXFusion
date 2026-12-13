@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SHADERS = ('bc_decode.metal', 'bc_astc_solid.metal', 'astc_fast.metal')
+SHADERS = ('bc_decode.metal', 'bc_astc_solid.metal', 'astc_fast.metal', 'nvn_color.metal')
 TARGETS = {'macosx': 'arm64-apple-macos26.6', 'iphoneos': 'arm64-apple-ios26.0'}
 
 
@@ -46,7 +46,9 @@ def generate_sources(dest):
         {'id': 'v2', 'op': 'abs', 'a': 'input'},
         {'id': 'v3', 'op': 'sqrt', 'a': 'v2'},
         {'id': 'v4', 'op': 'fma', 'a': 'v3', 'b': 'v1', 'c': 'input'},
-        {'id': 'v5', 'op': 'saturate', 'a': 'v4'}], 'result': 'v5'}), encoding='utf-8')
+        {'id': 'v5', 'op': 'saturate', 'a': 'v4'},
+        {'id': 'v6', 'op': 'texel', 'slot': 0, 'channel': 0},
+        {'id': 'v7', 'op': 'add', 'a': 'v5', 'b': 'v6'}], 'result': 'v7'}), encoding='utf-8')
     # Compile the inserted Objective-C code with the upstream C ABI. This
     # checks the hook independently of the game's profile and Metal 4 host.
     hook = dest / 'nvn-hook.m'
@@ -103,7 +105,7 @@ def validate(out):
             lib.unlink(missing_ok=True)
             run('xcrun', '--sdk', sdk, 'clang++', '-target', triple, '-isysroot', sysroot,
                 '-std=c++17', '-O2', '-fobjc-arc', '-dynamiclib',
-                ROOT / 'native/runtime_metal.mm', ROOT / 'native/runtime_texture.cpp',
+                ROOT / 'native/runtime_metal.mm', ROOT / 'native/runtime_texture.cpp', ROOT / 'native/nvn_color.mm',
                 ROOT / 'native/metal_cache091.mm', ROOT / 'native/metal_cached_texture092.mm',
                 '-framework', 'Foundation', '-framework', 'Metal',
                 '-Wl,-undefined,error', '-o', lib)
