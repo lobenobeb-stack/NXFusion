@@ -14,6 +14,13 @@ static long long ns(Clock::time_point start) {
 }
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string(argv[1]) == "--bc3-decoder") {
+#if defined(__x86_64__) || defined(_M_X64)
+        if (fusion::bc3_has_ssse3()) { std::cout << "ssse3\n"; return 0; }
+#endif
+        std::cout << "scalar\n";
+        return 0;
+    }
     const auto begin = Clock::now();
     const bool streaming = argc == 7 && std::string(argv[6]) == "stream";
     if (argc != 6 && !streaming) return 2;

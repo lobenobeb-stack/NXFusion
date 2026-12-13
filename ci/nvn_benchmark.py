@@ -90,6 +90,9 @@ def run(root, trials, frames):
         subprocess.run(['git','clone','--quiet','--shared','--no-checkout',root,tree],check=True)
         g.git(tree,'-c','core.autocrlf=false','checkout','--detach',g.PIN)
         build(tree,path/'baseline')
+        report['stream_decoder'] = subprocess.check_output([path/'baseline','--bc3-decoder'], text=True).strip()
+        if report['stream_decoder'] not in ('ssse3','scalar'):
+            raise ValueError('Unexpected BC3 implementation')
         report['overlay'] = g.install(tree)
         build(tree,path/'fusion')
         for order in (0,1):

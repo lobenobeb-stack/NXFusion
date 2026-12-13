@@ -35,7 +35,9 @@ synchronization and validation. See DEVICE-GPU-VERIFY.md to check a phone report
 
 The CPU comparison runs six balanced trials per case against the pinned
 NXNative untile routine, the NXFusion overlay and independent strip decoding.
-Both full-frame paths use the same scalar BC3 decoder. Synthetic startup
+Both full-frame paths use the same scalar BC3 decoder. The streaming path
+uses SSSE3 for complete BC3 blocks on supported x64 processors and portable
+C++ for partial blocks and other CPUs. See `stream_decoder`. Synthetic startup
 includes input generation and the first decode. Staging excludes the input
 and destination buffers. Compare hardware and compiler fields before
 interpreting timings. These measurements do not predict game FPS.
