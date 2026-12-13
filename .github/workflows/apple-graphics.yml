@@ -10,6 +10,8 @@ on:
     paths:
       - 'native/**'
       - 'fusioncore/shader.py'
+      - 'fusioncore/maxwell_fragment.py'
+      - 'tests/test_maxwell_fragment.py'
       - 'ci/apple_graphics089.py'
       - '.github/workflows/apple-graphics.yml'
   push:
@@ -17,6 +19,8 @@ on:
     paths:
       - 'native/**'
       - 'fusioncore/shader.py'
+      - 'fusioncore/maxwell_fragment.py'
+      - 'tests/test_maxwell_fragment.py'
       - 'ci/apple_graphics089.py'
       - '.github/workflows/apple-graphics.yml'
 permissions:

@@ -69,7 +69,7 @@ if(FUSION_APPLE_METAL_TESTS)
     BYPRODUCTS "${FUSION_SHADER_DIR}/nvn-hook.m"
     COMMAND "${Python3_EXECUTABLE}" -m ci.apple_graphics089 --sources-only --out "${FUSION_SHADER_DIR}"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.."
-    DEPENDS ../ci/apple_graphics089.py ../fusioncore/nvn_gpu_patch.py ../fusioncore/shader.py
+    DEPENDS ../ci/apple_graphics089.py ../fusioncore/nvn_gpu_patch.py ../fusioncore/shader.py ../fusioncore/maxwell_fragment.py
             astc_fast.metal nvn_bc7.hpp nvn_bc7.metal bc_strip.h metal_bc_dispatch.h nvn_gpu_hook.inc
     VERBATIM)
   add_custom_target(fusion_generated_shaders DEPENDS "${FUSION_SHADER_DIR}/nvn.metal" "${FUSION_SHADER_DIR}/scalar.metal" "${FUSION_SHADER_DIR}/fragment.metal")

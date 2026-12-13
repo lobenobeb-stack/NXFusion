@@ -205,3 +205,28 @@ pixel values. Existing fixed and compute APIs remain available.
 CLI: `python -m fusioncore shader-ir input.json --stage fragment --out shader.metal`.
 This is original programmable IR lowering, not NVN/NVN2 binary instruction
 decoding or commercial game boot.
+
+### Original Maxwell fragment instruction decoding
+
+An independent front end now translates bounded raw Switch 1 Maxwell
+instruction bundles to the existing programmable Metal fragment shader
+ABI. The supported subset is unconditional full-quad register MOV,
+finite normal/zero MOV32I, unmodified FP32 register FADD and FMUL,
+unconditional EXIT and canonical NOP. The host supplies explicit
+register bindings to UV/one sampled texture and four output registers.
+The decoder skips scheduling words, validates all instructions including
+padding after EXIT, tracks register definition/aliasing and refuses
+unsupported predication, modifiers, undefined registers and malformed
+blocks. It does not decode the shader program header, control section,
+attribute instructions, texture instructions, memory, branches, FP
+exception semantics or Switch 2 Ampere shaders. The original synthetic
+encoded block now feeds the existing Apple Metal SDK and pixel readback
+fixture instead of a hand-authored fragment SSA graph.
+CLI: `python -m fusioncore shader-maxwell-fragment block.bin --bindings registers.json --out program.metal`.
+Encoding research: the reviewed MIT-licensed Ryujinx instruction tables
+and operand descriptions bundled by nxnative at
+https://github.com/seedds/nxnative/tree/e8d2567d3dd701c332b00a2ec93dfd542aecb2df/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader
+were consulted for opcode field facts. The lowering and validation are
+original. No guest shader binaries or upstream implementation copied.
+This is a narrow shader-machine-code front end, not commercial-game
+support or exact GPU emulation; production upstream shader routes remain.
