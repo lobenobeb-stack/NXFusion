@@ -33,6 +33,37 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def generate_sources(dest):
+    from fusioncore.nvn_gpu_patch import hook_source, shader_source
+    from fusioncore.shader import emit_msl
+    # Build exactly the MSL embedded in the pinned renderer, including its
+    # BC interpolation rounding and the single-subset BC7 entry point.
+    nvn = dest / 'nvn.metal'
+    nvn.write_text(shader_source(), encoding='utf-8')
+    compute = dest / 'scalar.metal'
+    compute.write_text(emit_msl({'ops': [
+        {'id': 'v1', 'op': 'load', 'slot': 3},
+        {'id': 'v2', 'op': 'abs', 'a': 'input'},
+        {'id': 'v3', 'op': 'sqrt', 'a': 'v2'},
+        {'id': 'v4', 'op': 'fma', 'a': 'v3', 'b': 'v1', 'c': 'input'},
+        {'id': 'v5', 'op': 'saturate', 'a': 'v4'}], 'result': 'v5'}), encoding='utf-8')
+    # Compile the inserted Objective-C code with the upstream C ABI. This
+    # checks the hook independently of the game's profile and Metal 4 host.
+    hook = dest / 'nvn-hook.m'
+    hook.write_text("""#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#import <dispatch/dispatch.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+extern id<MTLDevice> g_dev;
+extern uint32_t bc_soft_target(uint32_t, int *);
+extern int bc_soft_out_block(uint32_t, const uint8_t *, uint8_t *, size_t);
+#define MLOG(...) fprintf(stderr, __VA_ARGS__)
+""" + hook_source(), encoding='utf-8')
+    return nvn, compute, hook
+
+
 def validate(out):
     if sys.platform != 'darwin' or platform.machine() != 'arm64':
         raise RuntimeError('Apple Silicon macOS runner required')
@@ -53,8 +84,8 @@ def validate(out):
                     'metal_version': capture('xcrun', '--sdk', sdk, 'metal', '--version'), 'outputs': {}}
             report['sdks'][sdk] = info
             save()
-            for name in SHADERS:
-                source = ROOT / 'native' / name
+            nvn, compute, hook = generate_sources(dest)
+            for source in [*(ROOT / 'native' / name for name in SHADERS), nvn, compute]:
                 air = dest / (source.stem + '.air')
                 library = dest / (source.stem + '.metallib')
                 for stale in (air, library):
@@ -65,6 +96,9 @@ def validate(out):
                 info['outputs'][library.name] = digest(library)
             # Compile AND link the original renderer-facing bridge, not just a dummy kernel.
             sysroot = capture('xcrun', '--sdk', sdk, '--show-sdk-path')
+            run('xcrun', '--sdk', sdk, 'clang', '-target', triple, '-isysroot', sysroot,
+                '-std=gnu11', '-fobjc-arc', '-fblocks', '-fsyntax-only', hook)
+            info['nvn_hook_syntax_checked'] = True
             lib = dest / 'libfusion_graphics.dylib'
             lib.unlink(missing_ok=True)
             run('xcrun', '--sdk', sdk, 'clang++', '-target', triple, '-isysroot', sysroot,
@@ -88,4 +122,11 @@ def validate(out):
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--out', default='dist/apple-graphics089')
-    validate(p.parse_args().out)
+    p.add_argument('--sources-only', action='store_true', help='Generate inputs for Metal execution tests')
+    args = p.parse_args()
+    if args.sources_only:
+        directory = Path(args.out)
+        directory.mkdir(parents=True, exist_ok=True)
+        generate_sources(directory)
+    else:
+        validate(args.out)

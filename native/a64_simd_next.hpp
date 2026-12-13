@@ -1,5 +1,8 @@
 #pragma once
 #include <stdint.h>
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <cmath>
+#endif
 #ifdef __FAST_MATH__
 #error "NXFusion bounded floating-point translation requires strict floating-point compilation"
 #endif
@@ -34,14 +37,53 @@ inline bool normal_zero(uint64_t x,unsigned n){
     const uint64_t sign=UINT64_C(1)<<(n*8-1),exp=n==4?UINT64_C(0x7f800000):UINT64_C(0x7ff0000000000000);
     uint64_t a=x&~sign;return a==0||((a&exp)!=0&&(a&exp)!=exp);
 }
+// Also used in freestanding iOS object builds, where the C++ library headers
+// need not be available. Copying the representation avoids aliasing UB.
+template<class To, class From> inline To copy_bits(From value) {
+    static_assert(sizeof(To) == sizeof(From), "float width");
+    To result{};
+    for (unsigned i = 0; i < sizeof(To); ++i)
+        reinterpret_cast<unsigned char*>(&result)[i] = reinterpret_cast<const unsigned char*>(&value)[i];
+    return result;
+}
+
+template<class F, class U> inline bool square_root(File& file, unsigned rd, unsigned rn) {
+    const U raw = U(file.get(rn, sizeof(U)));
+    if (!normal_zero(raw, sizeof(U))) return false;
+    const F x = copy_bits<F>(raw);
+    if (x < F(0)) return false;
+    F result;
+#if defined(_MSC_VER) && !defined(__clang__)
+    result = std::sqrt(x);
+#else
+    if constexpr (sizeof(F) == 4) result = __builtin_sqrtf(x);
+    else result = __builtin_sqrt(x);
+#endif
+    file.scalar(rd, sizeof(U), copy_bits<U>(result));
+    return true;
+}
+
+// A rejected FCMP must preserve the previous NZCV state.
+template<class F, class U> inline bool compare(const File& file, unsigned rn, unsigned rm,
+                                               bool zero, bool& n, bool& z, bool& c, bool& v) {
+    const U a = U(file.get(rn, sizeof(U))), b = zero ? U(0) : U(file.get(rm, sizeof(U)));
+    if (!normal_zero(a, sizeof(U)) || !normal_zero(b, sizeof(U))) return false;
+    const F x = copy_bits<F>(a), y = copy_bits<F>(b);
+    n = x < y;
+    z = x == y;
+    c = !n;
+    v = false;
+    return true;
+}
+
 template<class F,class U> inline bool binary(U a,U b,unsigned op,U& out){
     static_assert(sizeof(F)==sizeof(U),"float width");
     if(!normal_zero(a,sizeof(U))||!normal_zero(b,sizeof(U)))return false;
-    F x{},y{},z{}; // copy the object representation without type punning
-    for(unsigned i=0;i<sizeof(U);++i){reinterpret_cast<unsigned char*>(&x)[i]=reinterpret_cast<const unsigned char*>(&a)[i];reinterpret_cast<unsigned char*>(&y)[i]=reinterpret_cast<const unsigned char*>(&b)[i];}
+    const F x=copy_bits<F>(a),y=copy_bits<F>(b);
+    F z{};
     if(op==3&&y==F(0))return false;
     switch(op){case 0:z=x+y;break;case 1:z=x-y;break;case 2:z=x*y;break;default:z=x/y;break;}
-    U bits{};for(unsigned i=0;i<sizeof(U);++i)reinterpret_cast<unsigned char*>(&bits)[i]=reinterpret_cast<const unsigned char*>(&z)[i];
+    const U bits=copy_bits<U>(z);
     if(!normal_zero(bits,sizeof(U)))return false;
     if(op>=2&&x!=F(0)&&y!=F(0)&&z==F(0))return false;
     out=bits;return true;

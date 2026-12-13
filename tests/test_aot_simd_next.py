@@ -16,7 +16,7 @@ class Decode(unittest.TestCase):
         words=[0x1e270000,0x1e260000,0x9e670021,0x9e660021,0x1e204020,0x1e604020,0x1e20c020,0x1e614020,0x4e221c20,0x0ea21c20,0x6e221c20,0x4e228420,0x4ea28420,0x6ee28420,0x2e628420,0x3dc00420,0x3d800420,0xfd400420,0xbd000420,0x1e222820,0x1e223820,0x1e220820,0x1e221820,0x1e622820]
         for w in words:
             with self.subTest(word=hex(w)):self.assertIsNotNone(emit_simd(w))
-        for w in [RET,0x1e202000,0x91000400,0x0e201c00|0x00400000]:
+        for w in [RET,0x1e202010,0x91000400,0x0e201c00|0x00400000]:
             self.assertIsNone(emit_simd(w))
         with self.assertRaises(TranslationError):emit_simd(0x0ee08400)
 

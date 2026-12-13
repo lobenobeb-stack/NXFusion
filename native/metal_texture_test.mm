@@ -4,6 +4,9 @@
 #import <Metal/Metal.h>
 #include "texture_chain.hpp"
 #include "astc_fast.hpp"
+#include "nvn_bc7.hpp"
+#include "bc_strip.h"
+#include "metal_bc_dispatch.h"
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
@@ -26,7 +29,7 @@ static void submit(id<MTLCommandQueue> q,id<MTLComputePipelineState> p,NSUIntege
     require(cmd.status==MTLCommandBufferStatusCompleted,"GPU dispatch failed");
 }
 int main(int argc,const char** argv){@autoreleasepool{try{
-    require(argc==3||argc==4,"usage: metal_texture_test bc_decode.metal bc_astc_solid.metal [astc_fast.metal]");
+    require(argc==3||argc==4||argc==6,"usage: metal_texture_test bc_decode.metal bc_astc_solid.metal [astc_fast.metal]");
     id<MTLDevice> dev=MTLCreateSystemDefaultDevice();require(dev!=nil,"no Metal GPU");id<MTLCommandQueue> q=[dev newCommandQueue];require(q!=nil,"no Metal queue");
     auto dp=pipeline(dev,argv[1],@"fusion_bc_decode");auto ap=pipeline(dev,argv[2],@"fusion_astc_solid");
     const simd_uint2 size={5,7};const size_t bytes=5*7*4;const NSUInteger shared=MTLResourceStorageModeShared;
@@ -45,7 +48,7 @@ int main(int argc,const char** argv){@autoreleasepool{try{
     auto run_astc=^{submit(q,ap,2,2,^(id<MTLComputeCommandEncoder> e){[e setBuffer:in offset:0 atIndex:0];[e setBuffer:out offset:0 atIndex:1];[e setBuffer:flags offset:0 atIndex:2];[e setBytes:&size length:sizeof(size) atIndex:3];});};
     std::memset(flags.contents,0,4*sizeof(uint32_t));run_astc();auto f=static_cast<uint32_t*>(flags.contents);for(int i=0;i<4;i++)require(f[i]==1,"valid ASTC block rejected");require(std::memcmp(reference->data(),out.contents,reference->size())==0,"GPU ASTC bytes differ from CPU reference");
     static_cast<uint8_t*>(in.contents)[4]=0;run_astc();require(f[0]==0,"mixed-color block accepted incorrectly");
-    if(argc==4){
+    if(argc>=4){
         auto fp=pipeline(dev,argv[3],@"fusion_astc_fast");
         for(size_t i=0;i<bytes;i++)rgba[i]=uint8_t(i*29+7);
         std::memcpy(in.contents,rgba.data(),bytes);
@@ -72,6 +75,48 @@ int main(int argc,const char** argv){@autoreleasepool{try{
         }
         std::cout<<"Experimental fused BC1-BC3 to ASTC CPU/GPU comparison passed\n";
 
+    }
+    if (argc == 6) {
+        auto bc7 = pipeline(dev, argv[4], @"fusion_nvn_bc7");
+        uint8_t source[64];
+        for (size_t i = 0; i < sizeof(source); ++i) source[i] = uint8_t(i * 53 + 37);
+        // Three single-subset modes and a partitioned mode requesting CPU repair.
+        source[0] = 0x90; source[16] = 0x60; source[32] = 0xc0; source[48] = 0x80;
+        FusionBCPlan plan{};
+        require(fusion_bc_plan(&plan, 5, 7, 16, 32, 64, 32, 64, 144, dev.maxBufferLength),
+                "BC7 fixture layout invalid");
+        require(fusion_bc_dispatch(q, bc7, in, out, flags, plan, 5, 7, 0, 7, source, 32),
+                "BC7 conversion dispatch failed");
+        for (unsigned i = 0; i < 3; ++i) {
+            fusion::Block pixels{};
+            require(fusion::bc7_single_subset(source + 16*i, pixels.data()), "BC7 fixture rejected");
+            for (unsigned y = 0; y < 4; ++y)
+                for (unsigned x = 0; x < 4; ++x)
+                    pixels[4*y+x] = pixels[4*std::min(y, i == 2 ? 2u : 3u) + (i == 1 ? 0 : x)];
+            const auto ref = fusion::encode_fast(pixels);
+            require(f[i] == ref.max_error &&
+                    std::memcmp(ref.bytes.data(), static_cast<uint8_t*>(out.contents) + i*16, 16) == 0,
+                    "BC7 Metal output differs from the C++ encoder");
+        }
+        require(f[3] == 256, "partitioned BC7 must request CPU repair");
+
+        auto compute = pipeline(dev, argv[5], @"fusion_compute");
+        const float values[] = {-4.0f, -0.25f, 0.25f, 4.0f};
+        const float factors[] = {1.0f, 1.0f, 0.5f, 1.0f};
+        const float expected[] = {0.0f, 0.25f, 0.5f, 1.0f};
+        const uint32_t count = 4;
+        std::memcpy(in.contents, values, sizeof(values));
+        id<MTLBuffer> weights = [dev newBufferWithBytes:factors length:sizeof(factors) options:shared];
+        require(weights != nil, "compute binding allocation failed");
+        std::memset(out.contents, 0xab, out.length);
+        submit(q, compute, 8, 1, ^(id<MTLComputeCommandEncoder> e) {
+            [e setBuffer:in offset:0 atIndex:0];
+            [e setBuffer:out offset:0 atIndex:1];
+            [e setBytes:&count length:sizeof(count) atIndex:2];
+            [e setBuffer:weights offset:0 atIndex:3];
+        });
+        require(std::memcmp(expected, out.contents, sizeof(expected)) == 0 &&
+                static_cast<uint8_t*>(out.contents)[sizeof(expected)] == 0xab, "compute binding or count mismatch");
     }
     std::cout<<"Metal BC1/BC3 and solid ASTC fixtures passed (not game runtime)\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 2;}}}

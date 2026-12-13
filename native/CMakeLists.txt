@@ -59,7 +59,21 @@ if(FUSION_APPLE_METAL_TESTS)
   add_executable(fusion_metal_compute_test metal_texture_test.mm)
   target_compile_options(fusion_metal_compute_test PRIVATE -fobjc-arc -fblocks)
   target_link_libraries(fusion_metal_compute_test PRIVATE ${FUSION_METAL} ${FUSION_FOUNDATION})
-  add_test(NAME metal_fused_compute COMMAND fusion_metal_compute_test ${CMAKE_CURRENT_SOURCE_DIR}/bc_decode.metal ${CMAKE_CURRENT_SOURCE_DIR}/bc_astc_solid.metal ${CMAKE_CURRENT_SOURCE_DIR}/astc_fast.metal)
+  find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
+  set(FUSION_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated-metal")
+  add_custom_command(
+    OUTPUT "${FUSION_SHADER_DIR}/nvn.metal" "${FUSION_SHADER_DIR}/scalar.metal"
+    BYPRODUCTS "${FUSION_SHADER_DIR}/nvn-hook.m"
+    COMMAND "${Python3_EXECUTABLE}" -m ci.apple_graphics089 --sources-only --out "${FUSION_SHADER_DIR}"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.."
+    DEPENDS ../ci/apple_graphics089.py ../fusioncore/nvn_gpu_patch.py ../fusioncore/shader.py
+            astc_fast.metal nvn_bc7.hpp nvn_bc7.metal bc_strip.h metal_bc_dispatch.h nvn_gpu_hook.inc
+    VERBATIM)
+  add_custom_target(fusion_generated_shaders DEPENDS "${FUSION_SHADER_DIR}/nvn.metal" "${FUSION_SHADER_DIR}/scalar.metal")
+  add_dependencies(fusion_metal_compute_test fusion_generated_shaders)
+  add_test(NAME metal_fused_compute COMMAND fusion_metal_compute_test
+    ${CMAKE_CURRENT_SOURCE_DIR}/bc_decode.metal ${CMAKE_CURRENT_SOURCE_DIR}/bc_astc_solid.metal
+    ${CMAKE_CURRENT_SOURCE_DIR}/astc_fast.metal ${FUSION_SHADER_DIR}/nvn.metal ${FUSION_SHADER_DIR}/scalar.metal)
 endif()
 add_executable(fusion_channel_texture_test test_channel_texture.c)
 set_target_properties(fusion_channel_texture_test PROPERTIES LINKER_LANGUAGE CXX C_STANDARD 99 C_STANDARD_REQUIRED ON)
@@ -176,3 +190,25 @@ add_test(NAME texture_fallback098 COMMAND fusion_texture_fallback098_test)
 # Bounded decoded CPU texture staging.
 add_executable(fusion_legacy_strip_test test_legacy_strip.cpp)
 add_test(NAME legacy_strip_plan COMMAND fusion_legacy_strip_test)
+
+add_executable(fusion_gpu_strips_test test_gpu_strips.cpp)
+if(MSVC)
+  target_compile_options(fusion_gpu_strips_test PRIVATE /W4 /UNDEBUG)
+else()
+  target_compile_options(fusion_gpu_strips_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+endif()
+if(FUSION_WINDOWS_SOURCE)
+  add_library(fusion_bc_reference STATIC "${BC_DIR}/bc_soft.c")
+  target_include_directories(fusion_bc_reference PUBLIC "${BC_DIR}")
+  target_compile_definitions(fusion_gpu_strips_test PRIVATE FUSION_COMPARE_BC7)
+  target_link_libraries(fusion_gpu_strips_test PRIVATE fusion_bc_reference)
+endif()
+add_test(NAME gpu_strips_bc7 COMMAND fusion_gpu_strips_test)
+
+add_executable(fusion_nvn_texture_test test_nvn_texture.cpp)
+if(MSVC)
+  target_compile_options(fusion_nvn_texture_test PRIVATE /W4 /UNDEBUG)
+else()
+  target_compile_options(fusion_nvn_texture_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+endif()
+add_test(NAME nvn_texture COMMAND fusion_nvn_texture_test)

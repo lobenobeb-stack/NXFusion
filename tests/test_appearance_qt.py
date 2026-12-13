@@ -1,35 +1,70 @@
-"""Desktop CI exercises real Qt wallpaper import, theme controls and persistence."""
-import os,sys,tempfile,unittest
+"""Exercise the Qt backdrop independently from the Tk Studio controller."""
+import os
+import sys
+import tempfile
+import unittest
 from pathlib import Path
-os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 try:
     from PySide6.QtWidgets import QApplication
-    from PySide6.QtGui import QImage,QColor
+    from PySide6.QtGui import QImage, QColor
 except ImportError:
-    if __name__=="__main__": raise
-    raise unittest.SkipTest("PySide6 unavailable; run desktop CI for Qt tests")
-from appearance import THEMES,DEFAULT,background_path
-from appearance_qt import import_background,read_image
-from studio import Studio
+    if __name__ == '__main__':
+        raise
+    raise unittest.SkipTest('PySide6 unavailable; run desktop CI for Qt tests')
+
+from appearance import THEMES, DEFAULT, background_path
+from appearance_qt import Backdrop, import_background
 from library_store import Library
+
 
 class AppearanceQtTests(unittest.TestCase):
     @classmethod
-    def setUpClass(cls):cls.app=QApplication.instance() or QApplication([])
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
     def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.root=Path(self.tmp.name);self.window=Studio(Library(self.root/'lib'));self.addCleanup(self.window.close)
-    def fixture(self):
-        p=self.root/'sample.png';image=QImage(100,80,QImage.Format_RGB32);image.fill(QColor('#178caa'));self.assertTrue(image.save(str(p)));return p
-    def test_theme_navigation(self):
-        self.window.show();self.window.show_page('Appearance')
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.store = Library(self.root / 'lib')
+        self.backdrop = Backdrop(self.store.root)
+        self.addCleanup(self.backdrop.close)
+
+    def test_theme_persistence(self):
         for name in THEMES:
-            self.window.theme_buttons[name].click();self.app.processEvents();self.assertEqual(self.window.appearance['theme'],name);self.assertTrue(self.window.theme_buttons[name].isChecked());self.assertEqual(Library(self.root/'lib').settings['appearance']['theme'],name)
-        self.window.reset_appearance();self.assertEqual(self.window.appearance,DEFAULT)
+            self.backdrop.set_appearance({'theme': name})
+            self.store.settings['appearance'] = self.backdrop.prefs
+            self.store.save()
+            self.assertEqual(Library(self.store.root).settings['appearance']['theme'], name)
+        self.backdrop.set_appearance(DEFAULT)
+        self.assertEqual(self.backdrop.prefs, DEFAULT)
+
     def test_background_copy_and_remove(self):
-        p=self.fixture();target=import_background(self.window.store.root,p);p.unlink();self.assertTrue(target.is_file());self.window.change_appearance(background=True);self.assertFalse(self.window.backdrop.original.isNull());self.window.appearance_sliders['blur'].setValue(20);self.app.processEvents();self.assertLess(self.window.backdrop.soft.width(),self.window.backdrop.original.width());self.window.remove_background();self.assertFalse(target.exists());self.assertFalse(self.window.appearance['background'])
+        path = self.root / 'sample.png'
+        image = QImage(100, 80, QImage.Format_RGB32)
+        image.fill(QColor('#178caa'))
+        self.assertTrue(image.save(str(path)))
+        target = import_background(self.store.root, path)
+        path.unlink()
+        self.assertTrue(target.is_file())
+        self.backdrop.set_appearance({'background': True, 'blur': 20})
+        self.assertFalse(self.backdrop.original.isNull())
+        self.assertLess(self.backdrop.soft.width(), self.backdrop.original.width())
+        target.unlink()
+        self.backdrop.set_appearance({'background': False})
+        self.assertTrue(self.backdrop.original.isNull())
+        self.assertFalse(self.backdrop.prefs['background'])
+
     def test_invalid_image(self):
-        p=self.root/'bad.png';p.write_bytes(b'not an image')
-        with self.assertRaises(ValueError):import_background(self.window.store.root,p)
-        self.assertFalse(background_path(self.window.store.root).exists())
-if __name__=='__main__':unittest.main()
+        path = self.root / 'bad.png'
+        path.write_bytes(b'not an image')
+        with self.assertRaises(ValueError):
+            import_background(self.store.root, path)
+        self.assertFalse(background_path(self.store.root).exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

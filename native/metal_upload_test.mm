@@ -74,6 +74,39 @@ int main(int argc,char** argv){@autoreleasepool{try{
         require([NSFileManager.defaultManager removeItemAtURL:cacheDir error:nullptr],"cache fixture cleanup failed");
         auto astc=fusion::adaptive_texture(src,5,7,fmt,3,1024,2);require(astc.storage==fusion::TextureStorage::astc4x4,"fixture did not encode ASTC");auto at=fusion::upload_linear_texture(dev,astc,1024,true);unsigned errorValue=sample_error(dev,q,pipe,at,rgba);std::cout<<"ASTC mip-chain actual GPU sample max error: "<<errorValue<<'\n';require(errorValue<=2,"ASTC sampling exceeded threshold");
     }
+    // A non-uniform, single-GOB BC1 fixture with a partial last row. Force
+    // one-row GPU dispatches, then reduce the budget by one byte to exercise
+    // the exact CPU fallback on the same tiled input.
+    for (auto order : {fusion::GobOrder::nvn, fusion::GobOrder::nvn2}) {
+        const fusion::TiledMip level{21,27,0,1,1};
+        std::vector<uint8_t> storage(512, 0xcd), packed(6 * 7 * 8, 0);
+        for (size_t y = 0; y < 7; ++y) {
+            for (size_t x = 0; x < 6; ++x) {
+                const size_t byte = x * 8;
+                const size_t offset = (byte & 32) * 8 + (byte & 15) +
+                    (order == fusion::GobOrder::nvn2 ?
+                        (byte & 16) * 4 + (y & 4) * 32 + (y & 3) * 16 :
+                        (byte & 16) * 2 + (y & 6) * 32 + (y & 1) * 16);
+                const uint16_t colors[] = {0xf800, 0x07e0, 0x001f};
+                const auto color = colors[(x + y) % 3];
+                auto* block = packed.data() + y * 48 + byte;
+                block[0] = uint8_t(color);
+                block[1] = uint8_t(color >> 8);
+                std::copy_n(block, 8, storage.data() + offset);
+            }
+        }
+        auto rgba = fusion::exact_rgba_texture(packed, 21, 27, fusion::BC::bc1, 1, 4096);
+        for (size_t row_budget : {168u, 167u}) {
+            unsigned route = 0;
+            NSError* uploadError = nil;
+            auto texture = fusion::metal_nvn_texture(dev, q, fused, storage.data(), storage.size(),
+                order, FX_BC1, &level, 1, 4096, packed.size() + row_budget, NO, 1, YES, NO,
+                &route, &uploadError);
+            require(texture && !uploadError && route == (row_budget == 168 ? 2u : 1u),
+                    "unexpected NVN strip route");
+            require(sample_error(dev,q,pipe,texture,rgba) <= 1, "tiled texture sampling mismatch");
+        }
+    }
     // Multi-strip, odd-sized and padded BC1-5 mip chains: sample the exact fallback
     // on a real GPU, including compact R8 and RG8 and the last clipped strip.
     for(auto fmt:{fusion::BC::bc1,fusion::BC::bc2,fusion::BC::bc3,fusion::BC::bc4,fusion::BC::bc5}){

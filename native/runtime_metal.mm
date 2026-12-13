@@ -83,43 +83,43 @@ extern "C" id<MTLTexture> fx_metal_texture(id<MTLDevice> dev,const uint8_t* sour
     return fx_metal_texture_policy(dev,source,source_size,format,levels,count,output_budget,staging_budget,srgb,allow_experimental_astc,max_error,NO,error);
 }
 
-#include "gpu_texture_plan.hpp"
-#include "metal_scratch093.hpp"
-#include <cstring>
+#include "gpu_strip_plan.hpp"
+#include "metal_bc_dispatch.h"
 static id<MTLTexture> try_gpu_astc(id<MTLDevice> dev,id<MTLCommandQueue> q,id<MTLComputePipelineState> pipe,const uint8_t* src,size_t size,fx_format fmt,const fx_input_level* levels,size_t count,size_t output_budget,size_t scratch_budget,unsigned max_error){
     if(!src||!q||!pipe||q.device!=dev||pipe.device!=dev||pipe.maxTotalThreadsPerThreadgroup<1||max_error>255)return nil;
     try{
-        const auto p=fusion::gpu_plan(size,fmt,levels,count,output_budget,scratch_budget);
+        const auto plan = fusion::gpu_strip_plan(size, fmt, levels, count, output_budget,
+                                                 scratch_budget, dev.maxBufferLength);
+        const auto& p = plan.chain;
         MTLTextureDescriptor* desc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatASTC_4x4_LDR width:p.levels[0].w height:p.levels[0].h mipmapped:count>1];
         desc.mipmapLevelCount=count;desc.storageMode=MTLStorageModeShared;desc.usage=MTLTextureUsageShaderRead;
         id<MTLTexture> tex=[dev newTextureWithDescriptor:desc];if(!tex)return nil;
         // Reuse one validated scratch set after each synchronous GPU completion.
-        fusion::MetalScratch093 scratch;
-        for(const auto& m:p.levels)scratch.include(m.input_bytes,m.astc_bytes,m.error_bytes);
-        scratch.checked_total(scratch_budget,dev.maxBufferLength);
+        const auto& scratch = plan.scratch;
         id<MTLBuffer> input=[dev newBufferWithLength:scratch.input options:MTLResourceStorageModeShared];
         id<MTLBuffer> output=[dev newBufferWithLength:scratch.output options:MTLResourceStorageModeShared];
         id<MTLBuffer> errors=[dev newBufferWithLength:scratch.errors options:MTLResourceStorageModeShared];
         if(!input||!output||!errors)return nil;
         // Do not expose the texture until every level has passed the error limit.
-        for(size_t i=0;i<count;i++){@autoreleasepool{
-            const auto& m=p.levels[i];
-            auto* dst=static_cast<uint8_t*>(input.contents);
-            if(!dst||!output.contents||!errors.contents)return nil;
-            for(size_t y=0;y<m.rows;y++)std::memcpy(dst+y*m.source_row,src+m.source_offset+y*m.source_pitch,m.source_row);
-            std::memset(errors.contents,0xff,m.error_bytes);
-            uint32_t dims[2]={m.w,m.h},format=static_cast<uint32_t>(fmt);
-            id<MTLCommandBuffer> cmd=[q commandBuffer];if(!cmd)return nil;
-            id<MTLComputeCommandEncoder> enc=[cmd computeCommandEncoder];if(!enc)return nil;
-            [enc setComputePipelineState:pipe];[enc setBuffer:input offset:0 atIndex:0];[enc setBuffer:output offset:0 atIndex:1];[enc setBuffer:errors offset:0 atIndex:2];
-            [enc setBytes:dims length:sizeof(dims) atIndex:3];[enc setBytes:&format length:sizeof(format) atIndex:4];
-            NSUInteger tw=MIN(pipe.maxTotalThreadsPerThreadgroup,pipe.threadExecutionWidth);if(!tw){[enc endEncoding];return nil;}
-            [enc dispatchThreads:MTLSizeMake((m.w+3)/4,(m.h+3)/4,1) threadsPerThreadgroup:MTLSizeMake(tw,1,1)];
-            [enc endEncoding];[cmd commit];[cmd waitUntilCompleted];if(cmd.status!=MTLCommandBufferStatusCompleted)return nil;
-            auto* flags=static_cast<const uint32_t*>(errors.contents);
-            for(size_t j=0;j<m.error_bytes/sizeof(uint32_t);j++)if(flags[j]>max_error)return nil;
-            [tex replaceRegion:MTLRegionMake2D(0,0,m.w,m.h) mipmapLevel:i withBytes:output.contents bytesPerRow:((m.w+3)/4)*16];
-        }}
+        for (size_t i = 0; i < count; ++i) {
+            const auto& m = p.levels[i];
+            const auto& strip = plan.strips[i];
+            for (size_t first = 0; first < strip.rows; first += strip.rows_per_strip) {
+                @autoreleasepool {
+                    const auto rows = fusion_bc_rows(strip, first);
+                    if (!fusion_bc_dispatch(q, pipe, input, output, errors, strip, m.w, m.h, first,
+                                            static_cast<uint32_t>(fmt), src + m.source_offset, m.source_pitch))
+                        return nil;
+                    if (!fusion_bc_validate(static_cast<const uint32_t*>(errors.contents),
+                                            rows * strip.columns, max_error, 0, 0, nullptr, nullptr, nullptr))
+                        return nil;
+                    const size_t y = first * 4;
+                    const size_t height = std::min<size_t>(rows * 4, m.h - y);
+                    [tex replaceRegion:MTLRegionMake2D(0, y, m.w, height) mipmapLevel:i
+                             withBytes:output.contents bytesPerRow:strip.output_row];
+                }
+            }
+        }
         return tex;
     }catch(const std::exception&){return nil;}
 }
@@ -139,4 +139,23 @@ extern "C" id<MTLTexture> fx_metal_texture_gpu_policy(id<MTLDevice> dev,id<MTLCo
 
 extern "C" id<MTLTexture> fx_metal_texture_gpu(id<MTLDevice> dev,id<MTLCommandQueue> q,id<MTLComputePipelineState> pipe,const uint8_t* src,size_t size,fx_format fmt,const fx_input_level* levels,size_t count,size_t output_budget,size_t scratch_budget,BOOL srgb,unsigned max_error,BOOL enable_gpu,unsigned* route,NSError** error){
     return fx_metal_texture_gpu_policy(dev,q,pipe,src,size,fmt,levels,count,output_budget,scratch_budget,srgb,max_error,enable_gpu,YES,route,error);
+}
+
+id<MTLTexture> fusion::metal_nvn_texture(id<MTLDevice> device, id<MTLCommandQueue> queue,
+    id<MTLComputePipelineState> pipeline, const uint8_t* source, size_t size,
+    GobOrder order, fx_format format, const TiledMip* levels, size_t count,
+    size_t output_budget, size_t scratch_budget, BOOL srgb, unsigned max_error,
+    BOOL enable_gpu, BOOL allow_native_bc, unsigned* route, NSError** error) {
+    if (route) *route = 0;
+    if (error) *error = nil;
+    if (!device || !output_budget || max_error > 255)
+        return failure(error, @"Invalid NVN texture policy");
+    try {
+        const auto image = unpack_nvn(source, size, order, format, levels, count, scratch_budget);
+        return fx_metal_texture_gpu_policy(device, queue, pipeline, image.bytes.data(), image.bytes.size(),
+            format, image.levels.data(), count, output_budget, scratch_budget - image.bytes.size(),
+            srgb, max_error, enable_gpu, allow_native_bc, route, error);
+    } catch (const std::exception& e) {
+        return failure(error, [NSString stringWithUTF8String:e.what()] ?: @"NVN texture preparation failed");
+    }
 }

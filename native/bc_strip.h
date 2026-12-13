@@ -1,0 +1,65 @@
+#ifndef FUSION_BC_STRIP_H
+#define FUSION_BC_STRIP_H
+// Shared by the Objective-C++ bridge and the pinned renderer's Objective-C entry point.
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+
+typedef struct {
+    size_t columns, rows, rows_per_strip;
+    size_t input_row, output_row;
+} FusionBCPlan;
+
+// Accumulate a pitched 3D level, including all array slices. Leave the
+// previous total untouched when any factor or the final sum overflows.
+static inline int fusion_upload_size(size_t *total, size_t pitch, size_t rows,
+                                     size_t depth, size_t layers) {
+    if (!total || !pitch || !rows || !depth || !layers ||
+        pitch > (SIZE_MAX - *total) / layers / depth / rows) return 0;
+    *total += pitch * rows * depth * layers;
+    return 1;
+}
+
+static inline int fusion_bc_span(size_t pitch, size_t row, size_t rows, size_t available) {
+    return rows && pitch >= row && available >= row &&
+           (rows == 1 || pitch <= (available - row) / (rows - 1));
+}
+
+static inline int fusion_bc_plan(FusionBCPlan *p, uint32_t w, uint32_t h, size_t block_bytes,
+                                 size_t src_pitch, size_t src_size, size_t dst_pitch, size_t dst_size,
+                                 size_t budget, size_t max_buffer) {
+    if (!p || !w || !h || w > 8192 || h > 8192 || (block_bytes != 8 && block_bytes != 16)) return 0;
+    const size_t x = (w + 3) / 4, y = (h + 3) / 4;
+    const size_t in = x * block_bytes, out = x * 16;
+    if (!fusion_bc_span(src_pitch, in, y, src_size) || !fusion_bc_span(dst_pitch, out, y, dst_size)) return 0;
+    size_t rows = budget / (in + out + x * sizeof(uint32_t));
+    // The ASTC output is always the largest of the three bindings.
+    if (rows > max_buffer / out) rows = max_buffer / out;
+    if (rows > y) rows = y;
+    if (!rows) return 0;
+    const FusionBCPlan result = {x, y, rows, in, out};
+    *p = result;
+    return 1;
+}
+
+static inline size_t fusion_bc_rows(FusionBCPlan p, size_t first) {
+    if (first >= p.rows) return 0;
+    return p.rows - first < p.rows_per_strip ? p.rows - first : p.rows_per_strip;
+}
+
+// 256 is the BC7 kernel's explicit request for a CPU block. Unwritten flags
+// (UINT32_MAX) and impossible values instead invalidate the entire submission.
+typedef int (*FusionBCRepair)(uint32_t, const uint8_t *, uint8_t *, size_t);
+static inline int fusion_bc_validate(const uint32_t *flags, size_t blocks, uint32_t limit,
+                                     uint32_t pf, size_t block_bytes, const uint8_t *input,
+                                     uint8_t *output, FusionBCRepair repair) {
+    if (!flags || !blocks || limit > 255) return 0;
+    if (repair && (!input || !output || (block_bytes != 8 && block_bytes != 16))) return 0;
+    for (size_t i = 0; i < blocks; ++i) {
+        if (flags[i] <= limit) continue;
+        if (!repair || flags[i] > 256 || (flags[i] == 256 && pf != 152)) return 0;
+        if (repair(pf, input + i * block_bytes, output + i * 16, 16) != 0) return 0;
+    }
+    return 1;
+}
+#endif
