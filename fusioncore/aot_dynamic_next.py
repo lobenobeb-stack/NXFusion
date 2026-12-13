@@ -116,3 +116,53 @@ def translate_dynamic_reachable(name,raw,*,kernel=False,fast_dispatch=False):
     image=parse_nso(raw,_allow_dynamic=True)
     ranges=dynamic_reachable_ranges(module,image,kernel=kernel,local_indirect=True)
     return translate_linked((module,),kernel=kernel,code_ranges=(ranges,),fast_dispatch=fast_dispatch,local_indirect=True)
+
+
+def translate_dynamic_auto(inputs, *, kernel=False, fast_dispatch=False):
+    """Automatically select code for one/two bounded MOD0 modules.
+
+    Infer only ADRP Xn; LDR Xn,[Xn,#imm]; BR/BLR Xn with an actual
+    JUMP_SLOT relocation at the computed address. All other indirect
+    jumps require the existing adjacent ADR pattern. Runtime guards
+    reject any modification of the inferred destination.
+    """
+    from .aot_code_ranges import dynamic_reachable_ranges
+    from .aot_link_next import translate_linked
+    need(isinstance(inputs,(tuple,list)) and 1<=len(inputs)<=2,'Expected one or two modules')
+    modules=tuple(discover(name,raw) for name,raw in inputs)
+    linked=link(modules)
+    entries=[set() for _ in modules]
+    tables=[]
+    for m,image in zip(modules,linked.images):
+        data=image.segments[2]
+        slots={}
+        for offset,info,addend in RELA.iter_unpack(m.relocations):
+            if info&0xffffffff==JUMP_SLOT:
+                address=image.base+offset
+                slots[address]=struct.unpack_from('<Q',data.data,address-data.at)[0]
+        words=tuple(w for w, in struct.iter_unpack('<I',image.text))
+        targets={}
+        for index in range(2,len(words)):
+            page,load,call=words[index-2:index+1]
+            reg=(call>>5)&31
+            if reg==31 or call&0xfffffc1f not in (0xd61f0000,0xd63f0000):continue
+            if page&0x9f00001f!=0x90000000|reg or load&0xffc003ff!=0xf9400000|(reg<<5)|reg:continue
+            imm=((page>>5&0x7ffff)<<2)|(page>>29&3)
+            delta=(imm^(1<<20))-(1<<20)
+            address=((image.base+(index-2)*4)&~4095)+delta*4096+((load>>10)&4095)*8
+            if address not in slots:continue
+            target=slots[address]
+            for j,provider in enumerate(linked.images):
+                if provider.base<=target<provider.base+len(provider.text):
+                    entries[j].add(target-provider.base)
+                    targets[index*4]=target
+                    break
+            else:need(False,'Imported call target outside module text')
+        tables.append(targets)
+    ranges=tuple(dynamic_reachable_ranges(m,image,kernel=kernel,local_indirect=True,
+                    entries=tuple(sorted(entries[j])),imported=tables[j])
+                 for j,(m,image) in enumerate(zip(modules,linked.images)))
+    # Drop unreachable patterns, but keep every discovered call guard.
+    tables=tuple({at:target for at,target in t.items() if any(a<=at<b for a,b in ranges[j])} for j,t in enumerate(tables))
+    return translate_linked(modules,kernel=kernel,code_ranges=ranges,fast_dispatch=fast_dispatch,
+                            local_indirect=True,_import_targets=tables)

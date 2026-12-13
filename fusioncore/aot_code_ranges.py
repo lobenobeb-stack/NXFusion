@@ -58,7 +58,7 @@ def local_adr_target(code, at, branch_word):
     return target
 
 
-def reachable_ranges(code, *, forbidden=(), kernel=False, local_indirect=False):
+def reachable_ranges(code, *, forbidden=(), kernel=False, local_indirect=False, entries=(), imported=None):
     """Discover a conservative direct-control-flow closure from byte offset 0.
 
     Direct branch families are traversed. The opt-in local ADR pattern
@@ -77,7 +77,7 @@ def reachable_ranges(code, *, forbidden=(), kernel=False, local_indirect=False):
         blocked.update(range(a,min(b,len(code)),4))
     visited=set()
     indirect_sites=[]
-    todo=[0]
+    todo=[0,*entries]
 
     def signed(x,n):
         return (x^(1<<(n-1)))-(1<<(n-1))
@@ -97,9 +97,12 @@ def reachable_ranges(code, *, forbidden=(), kernel=False, local_indirect=False):
             continue
         if branch in (0xd61f0000,0xd63f0000):
             if not local_indirect:raise TranslationError('Indirect jump/call requires explicit code ranges')
-            target=local_adr_target(code,at,w)
-            indirect_sites.append(at)
-            todo.append(target)
+            if imported is not None and at in imported:
+                indirect_sites.append(at)
+            else:
+                target=local_adr_target(code,at,w)
+                indirect_sites.append(at)
+                todo.append(target)
             if branch==0xd63f0000:todo.append(at+4)
             continue
         if kernel and w&0xffe0001f==0xd4000001 and (w>>5)&0xffff==7:
@@ -116,6 +119,8 @@ def reachable_ranges(code, *, forbidden=(), kernel=False, local_indirect=False):
 
     if any(at-4 not in visited or at-4 in blocked for at in indirect_sites):
         raise TranslationError('Indirect ADR predecessor is not selected code')
+    if imported is not None and any(at in visited and at-8 not in visited for at in imported):
+        raise TranslationError('Imported call address predecessor is not selected code')
     runs=[]
     for at in sorted(visited):
         if runs and runs[-1][1]==at:
@@ -124,11 +129,11 @@ def reachable_ranges(code, *, forbidden=(), kernel=False, local_indirect=False):
     return tuple(runs)
 
 
-def dynamic_reachable_ranges(module,image,*,kernel=False,local_indirect=False):
+def dynamic_reachable_ranges(module,image,*,kernel=False,local_indirect=False,entries=(),imported=None):
     """Exclude the known MOD0 pointer and header before exploring code."""
     import struct
     if not module.dynamic_metadata:
-        return reachable_ranges(image.text,kernel=kernel,local_indirect=local_indirect)
+        return reachable_ranges(image.text,kernel=kernel,local_indirect=local_indirect,entries=entries,imported=imported)
     if len(image.text)<8:raise TranslationError('Missing MOD0 pointer')
     modoff=struct.unpack_from('<I',image.text,4)[0]
     # A MOD0 in rodata is outside text. Only exclude its overlap with text,
@@ -136,6 +141,6 @@ def dynamic_reachable_ranges(module,image,*,kernel=False,local_indirect=False):
     forbidden=[(4,8)]
     if modoff<len(image.text):
         forbidden.append((modoff&~3,(modoff+28+3)&~3))
-    ranges=reachable_ranges(image.text,forbidden=forbidden,kernel=kernel,local_indirect=local_indirect)
+    ranges=reachable_ranges(image.text,forbidden=forbidden,kernel=kernel,local_indirect=local_indirect,entries=entries,imported=imported)
     check_dynamic_ranges(module,image,ranges)
     return ranges

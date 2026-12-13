@@ -89,7 +89,7 @@ def link(modules):
     return Linked(tuple(results),tuple(sorted((name,address) for name,(_,address) in exports.items())))
 
 
-def translate_linked(modules, *, kernel=False, code_ranges=None, fast_dispatch=False, local_indirect=False):
+def translate_linked(modules, *, kernel=False, code_ranges=None, fast_dispatch=False, local_indirect=False, _import_targets=None):
     """Compile each closed text segment and combine checked dispatch cases.
     Direct branches remain intra-module; relocated indirect calls share State.
     Entry is the first instruction of the first module. Reject emitter drift.
@@ -98,6 +98,10 @@ def translate_linked(modules, *, kernel=False, code_ranges=None, fast_dispatch=F
     from .aot_code_ranges import check_dynamic_ranges
     linked=link(modules);blocks=[];prefix=None
     need(code_ranges is None or (isinstance(code_ranges,(tuple,list)) and len(code_ranges)==len(modules)),"Expected ranges for each module")
+    if _import_targets is not None:
+        need(len(_import_targets)==len(modules) and code_ranges is not None,'Expected imported call targets per module')
+        selected={linked.images[j].base+x for j,m in enumerate(modules) for x in check_dynamic_ranges(m,linked.view(j),code_ranges[j])}
+        need(all(target in selected for table in _import_targets for target in table.values()),'Imported call target not selected code')
     footer='\ndefault:return budget?3:1;}}}\n' if fast_dispatch else '\ndefault:return 3;}}}\n'
     for i in range(len(linked.images)):
         view=linked.view(i)
@@ -105,7 +109,7 @@ def translate_linked(modules, *, kernel=False, code_ranges=None, fast_dispatch=F
         if fast_dispatch:expected=fast_dispatch_runtime(expected)
         ranges=None if code_ranges is None else code_ranges[i]
         offsets=check_dynamic_ranges(modules[i],view,ranges)
-        source=translate_region(view.text,kernel=kernel,paged_memory=True,_image=view,code_ranges=ranges,fast_dispatch=fast_dispatch,local_indirect=local_indirect)
+        source=translate_region(view.text,kernel=kernel,paged_memory=True,_image=view,code_ranges=ranges,fast_dispatch=fast_dispatch,local_indirect=local_indirect,_import_targets=None if _import_targets is None else _import_targets[i])
         need(source.startswith(expected) and source.endswith(footer),'Unexpected AOT emitter layout')
         rows=source[len(expected):-len(footer)]
         # The compiler generates exactly one case per 4-byte instruction.
