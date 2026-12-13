@@ -13,8 +13,9 @@ class Reachable(unittest.TestCase):
         code=words(0x14000002,0xffffffff,0x91000400,0xd65f03c0)
         self.assertEqual(reachable_ranges(code),((0,4),(8,16)))
         out=translate_region(code,code_ranges=reachable_ranges(code))
-        self.assertNotIn('case 4:',out)
-        self.assertIn('case 8:',out)
+        # Match generated guest dispatch cases, not the helper runtime's switches.
+        import re
+        self.assertEqual([int(pc) for pc in re.findall(r'^case (\d+):\{',out,re.M)], [0,8,12])
         with self.assertRaises(TranslationError):translate_region(code)
     def test_branches_and_call_continuation(self):
         # BL to byte 12; caller's RET and callee's RET must be included.
