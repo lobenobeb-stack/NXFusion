@@ -45,4 +45,15 @@ typedef struct FXNvnVertex { float x, y, u, v; } FXNvnVertex;
         indices:(const uint16_t*)indices indexCount:(NSUInteger)indexCount
         level:(uint32_t)level scissor:(MTLScissorRect)scissor
         channels:(const uint8_t*)rgba blend:(FXNvnBlendMode)blend error:(NSError**)error;
+// Depth-tested indexed geometry. Depth is a uniform normalized [0,1]
+// value per draw; the caller initializes the separate Depth32Float texture.
+// Only less/less-equal/greater/greater-equal/always are supported here.
+- (BOOL)drawIndexed:(id<MTLCommandBuffer>)command
+        source:(id<MTLTexture>)source destination:(id<MTLTexture>)destination
+        vertices:(const FXNvnVertex*)vertices vertexCount:(NSUInteger)vertexCount
+        indices:(const uint16_t*)indices indexCount:(NSUInteger)indexCount
+        level:(uint32_t)level scissor:(MTLScissorRect)scissor
+        channels:(const uint8_t*)rgba blend:(FXNvnBlendMode)blend
+        depth:(id<MTLTexture>)depth value:(float)value
+        compare:(MTLCompareFunction)compare write:(BOOL)write error:(NSError**)error;
 @end

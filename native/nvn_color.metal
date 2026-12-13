@@ -30,10 +30,11 @@ struct FusionNvnVertexOut {
 };
 
 vertex FusionNvnVertexOut fusion_nvn_indexed_vertex(
-    uint id [[vertex_id]], constant float4* vertices [[buffer(0)]]) {
+    uint id [[vertex_id]], constant float4* vertices [[buffer(0)]],
+    constant float& depth [[buffer(1)]]) {
     float4 v=vertices[id];
     FusionNvnVertexOut out;
-    out.position=float4(v.xy,0.0f,1.0f);
+    out.position=float4(v.xy,depth,1.0f);
     out.uv=v.zw;
     return out;
 }

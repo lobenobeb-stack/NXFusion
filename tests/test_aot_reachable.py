@@ -50,7 +50,8 @@ class Reachable(unittest.TestCase):
         code=words(0x14000002,0xffffffff,0x91000400,0xd65f03c0)
         for src,arg,expected in [
             (translate_region(code,code_ranges=reachable_ranges(code)),41,42),
-            (translate_dynamic_reachable('sdk',entry_fixture(0x14000002)),42,42)]:
+            (translate_dynamic_reachable('sdk',entry_fixture(0x14000002)),42,42),
+            (translate_dynamic_reachable('sdk',entry_fixture(0x14000002),fast_dispatch=True),42,42)]:
             with tempfile.TemporaryDirectory() as d:
                 p=Path(d)/'fixture.cpp';p.write_text(src)
                 so=Path(d)/'fixture.so'

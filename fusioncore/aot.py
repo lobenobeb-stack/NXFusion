@@ -207,12 +207,17 @@ def decode_masks(n, imms, immr, bits, *, logical):
     top=(1<<(d+1))-1
     return (sum(element<<i for i in range(0,bits,size)),sum(top<<i for i in range(0,bits,size)))
 
+def fast_dispatch_runtime(runtime):
+    anchor='for(;;){if(!budget--)return 1;switch(pc){'
+    if runtime.count(anchor)!=1:raise TranslationError('Unexpected dispatch runtime layout')
+    return runtime.replace(anchor,'for(;;){switch(pc){',1)
+
+
 def translate_region(code, *, kernel=False, paged_memory=False, _image=None, code_ranges=None, fast_dispatch=False):
     if not code or len(code)%4 or len(code)>16384:
         raise TranslationError('Expected 1–4096 aligned A64 instructions')
     base=0 if _image is None else _image.base
     if _image is not None and (not paged_memory or code!=_image.text):raise TranslationError("Invalid image translation context")
-    if fast_dispatch and _image is not None:raise TranslationError('Fast dispatch currently supports raw regions only')
     selected=set(code_offsets(len(code),code_ranges))
     rows=[]
     def branch(pc,delta):
@@ -358,9 +363,7 @@ def translate_region(code, *, kernel=False, paged_memory=False, _image=None, cod
     runtime=RUNTIME if _image is None else image_runtime(RUNTIME,_image)
     footer='\ndefault:return 3;}}}\n'
     if fast_dispatch:
-        anchor='for(;;){if(!budget--)return 1;switch(pc){'
-        if runtime.count(anchor)!=1:raise TranslationError('Unexpected dispatch runtime layout')
-        runtime=runtime.replace(anchor,'for(;;){switch(pc){',1)
+        runtime=fast_dispatch_runtime(runtime)
         # The old loop checks the budget before rejecting an invalid PC.
         footer='\ndefault:return budget?3:1;}}}\n'
     return ('#define FUSION_GUEST_BYTES 65536\n' if paged_memory else '')+runtime+'\n'.join(rows)+footer

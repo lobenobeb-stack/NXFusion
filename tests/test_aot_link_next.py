@@ -40,6 +40,24 @@ class LinkTests(unittest.TestCase):
         ms=pair();raw=ms[0].raw;link(ms);self.assertEqual(ms[0].raw,raw);self.assertEqual(link(ms),link(ms))
 
 class IntegratedTests(unittest.TestCase):
+    def test_fast_linked_matches_original(self):
+        cc=shutil.which('clang++') or shutil.which('g++')
+        if not cc or os.name=='nt':self.skipTest('Unix host C++ compiler required')
+        with tempfile.TemporaryDirectory() as tmp:
+            funcs=[]
+            for fast in (False,True):
+                source=translate_linked(pair(),fast_dispatch=fast)
+                if fast:self.assertIn('[[fallthrough]];',source)
+                p=Path(tmp)/f'linked-{fast}.cpp';p.write_text(source);so=p.with_suffix('.so')
+                subprocess.run([cc,'-std=c++17','-O2','-Wall','-Wextra','-Werror','-shared','-fPIC',str(p),'-o',str(so)],check=True,capture_output=True,timeout=120)
+                f=ctypes.CDLL(str(so)).fusion_run;f.argtypes=[ctypes.c_uint64,ctypes.c_uint64,ctypes.POINTER(ctypes.c_uint64)];f.restype=ctypes.c_int
+                funcs.append(f)
+            for arg in (0,35,2**64-1):
+                for budget in range(25):
+                    results=[]
+                    for f in funcs:
+                        out=ctypes.c_uint64(1234);results.append((f(arg,budget,ctypes.byref(out)),out.value))
+                    self.assertEqual(*results,msg=f'arg={arg}, budget={budget}')
     def test_cross_module_execution(self):
         cc=shutil.which('clang++') or shutil.which('g++')
         if not cc or os.name=='nt':self.skipTest('Unix host C++ compiler required')

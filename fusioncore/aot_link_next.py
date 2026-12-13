@@ -89,22 +89,23 @@ def link(modules):
     return Linked(tuple(results),tuple(sorted((name,address) for name,(_,address) in exports.items())))
 
 
-def translate_linked(modules, *, kernel=False, code_ranges=None):
+def translate_linked(modules, *, kernel=False, code_ranges=None, fast_dispatch=False):
     """Compile each closed text segment and combine checked dispatch cases.
     Direct branches remain intra-module; relocated indirect calls share State.
     Entry is the first instruction of the first module. Reject emitter drift.
     """
-    from .aot import RUNTIME, translate_region
+    from .aot import RUNTIME, translate_region, fast_dispatch_runtime
     from .aot_code_ranges import check_dynamic_ranges
     linked=link(modules);blocks=[];prefix=None
     need(code_ranges is None or (isinstance(code_ranges,(tuple,list)) and len(code_ranges)==len(modules)),"Expected ranges for each module")
-    footer='\ndefault:return 3;}}}\n'
+    footer='\ndefault:return budget?3:1;}}}\n' if fast_dispatch else '\ndefault:return 3;}}}\n'
     for i in range(len(linked.images)):
         view=linked.view(i)
         expected='#define FUSION_GUEST_BYTES 65536\n'+image_runtime(RUNTIME,view)
+        if fast_dispatch:expected=fast_dispatch_runtime(expected)
         ranges=None if code_ranges is None else code_ranges[i]
         offsets=check_dynamic_ranges(modules[i],view,ranges)
-        source=translate_region(view.text,kernel=kernel,paged_memory=True,_image=view,code_ranges=ranges)
+        source=translate_region(view.text,kernel=kernel,paged_memory=True,_image=view,code_ranges=ranges,fast_dispatch=fast_dispatch)
         need(source.startswith(expected) and source.endswith(footer),'Unexpected AOT emitter layout')
         rows=source[len(expected):-len(footer)]
         # The compiler generates exactly one case per 4-byte instruction.
