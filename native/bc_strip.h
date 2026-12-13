@@ -47,6 +47,18 @@ static inline size_t fusion_bc_rows(FusionBCPlan p, size_t first) {
     return p.rows - first < p.rows_per_strip ? p.rows - first : p.rows_per_strip;
 }
 
+// Split a large transfer into disjoint windows within the original scratch
+// budget. All second bindings, including the four-byte flags, start at a
+// 256-byte boundary. Keep small or tightly budgeted transfers single-buffered.
+static inline unsigned fusion_bc_windows(FusionBCPlan *p) {
+    if (!p || !p->columns || !p->rows_per_strip || p->rows <= p->rows_per_strip) return 1;
+    size_t rows = p->rows_per_strip / 2;
+    while (rows && (rows * p->columns) % 64) --rows;
+    if (!rows || rows < p->rows_per_strip / 3) return 1;
+    p->rows_per_strip = rows;
+    return 2;
+}
+
 // 256 is the BC7 kernel's explicit request for a CPU block. Unwritten flags
 // (UINT32_MAX) and impossible values instead invalidate the entire submission.
 typedef int (*FusionBCRepair)(uint32_t, const uint8_t *, uint8_t *, size_t);

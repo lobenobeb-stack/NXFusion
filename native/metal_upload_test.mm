@@ -76,6 +76,24 @@ int main(int argc,char** argv){@autoreleasepool{try{
         require([NSFileManager.defaultManager removeItemAtURL:cacheDir error:nullptr],"cache fixture cleanup failed");
         auto astc=fusion::adaptive_texture(src,5,7,fmt,3,1024,2);require(astc.storage==fusion::TextureStorage::astc4x4,"fixture did not encode ASTC");auto at=fusion::upload_linear_texture(dev,astc,1024,true);unsigned errorValue=sample_error(dev,q,pipe,at,rgba);std::cout<<"ASTC mip-chain actual GPU sample max error: "<<errorValue<<'\n';require(errorValue<=2,"ASTC sampling exceeded threshold");
     }
+    // Two 64-block windows, nine submissions and a clipped last row.
+    {
+        constexpr unsigned w = 253, h = 35;
+        const fx_input_level level{w,h,0,512};
+        std::vector<uint8_t> bc(512*9,0);
+        for (size_t offset=0;offset<bc.size();offset+=8) {
+            const uint16_t colors[] = {0xf800,0x07e0,0x001f};
+            const auto color = colors[(offset/8)%3];
+            bc[offset]=uint8_t(color);
+            bc[offset+1]=uint8_t(color>>8);
+        }
+        auto expected = fusion::exact_rgba_texture(bc,w,h,fusion::BC::bc1,1,w*h*4);
+        unsigned route=0;
+        auto texture=fx_metal_texture_gpu_policy(dev,q,fused,bc.data(),bc.size(),FX_BC1,
+            &level,1,w*h*4,2*64*28,NO,1,YES,NO,&route,&error);
+        require(texture && route==2 && !error, "two-window GPU route failed");
+        require(sample_error(dev,q,pipe,texture,expected)<=1,"GPU strip window reuse mismatch");
+    }
     // A non-uniform, single-GOB BC1 fixture with a partial last row. Force
     // one-row GPU dispatches, then reduce the budget by one byte to exercise
     // the exact CPU fallback on the same tiled input.

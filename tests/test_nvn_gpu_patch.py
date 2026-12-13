@@ -44,7 +44,10 @@ class GPUHook(unittest.TestCase):
         self.assertIn('bc_soft_out_block', t)
         self.assertIn('4u * 1024u * 1024u', t)
         self.assertLess(t.index('[cmd waitUntilCompleted]'), t.index('cmd.status == MTLCommandBufferStatusCompleted'))
-        self.assertLess(t.index('!fusion_bc_validate(errors.contents'), t.index('memcpy(dst + (first + y)'))
+        self.assertLess(t.index('fusion_bc_completed(pending[slot])'), t.index('!fusion_bc_validate(flags'))
+        self.assertLess(t.index('!fusion_bc_validate(flags'), t.index('publish(out, first, rows)'))
+        self.assertIn('if (pending[slot]) [pending[slot] waitUntilCompleted]', t)
+        self.assertIn('memcpy(dst + (first + y)', t)
         self.assertIn('(2*x+y+1)/3',t)
     def test_incomplete_upload_rolls_back_just_its_blits(self):
         with patch.dict(p.BLOBS, {p.REL: blob_id(FIXTURE)}):

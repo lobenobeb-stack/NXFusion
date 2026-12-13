@@ -38,21 +38,16 @@ static int fusion_gpu_bc_upload(uint32_t pf, const uint8_t *src, size_t sp,
         id<MTLBuffer> output = [device newBufferWithLength:capacity * 16 options:MTLResourceStorageModeShared];
         id<MTLBuffer> errors = [device newBufferWithLength:capacity * sizeof(uint32_t) options:MTLResourceStorageModeShared];
         if (!input || !output || !errors) return 0;
-        for (size_t first = 0; first < plan.rows; first += plan.rows_per_strip) {
-            @autoreleasepool {
-                const size_t rows = fusion_bc_rows(plan, first);
-                if (!fusion_bc_dispatch(queue, pipe, input, output, errors, plan, w, h, first, fmt, src, sp) ||
-                    !fusion_bc_validate(errors.contents, rows * plan.columns, 8, pf, block_bytes,
-                                        input.contents, output.contents, bc_soft_out_block)) {
-                    static dispatch_once_t failed;
-                    dispatch_once(&failed, ^{
-                        MLOG("NXFusion ASTC command or output invalid at block row %zu (%ux%u, format %u), using CPU", first, w, h, pf);
-                    });
-                    return 0;
-                }
+        if (!fusion_bc_stream(queue, pipe, input, output, errors, plan, w, h, fmt, src, sp,
+                              8, pf, bc_soft_out_block, ^(const uint8_t *bytes, size_t first, size_t rows) {
                 for (size_t y = 0; y < rows; ++y)
-                    memcpy(dst + (first + y) * dp, (const uint8_t *)output.contents + y * plan.output_row, plan.output_row);
-            }
+                    memcpy(dst + (first + y) * dp, bytes + y * plan.output_row, plan.output_row);
+            })) {
+            static dispatch_once_t failed;
+            dispatch_once(&failed, ^{
+                MLOG("NXFusion ASTC conversion failed (%ux%u, format %u), using CPU", w, h, pf);
+            });
+            return 0;
         }
         static dispatch_once_t reported;
         dispatch_once(&reported, ^{ MLOG("NXFusion GPU ASTC: packaged upload succeeded; CPU fallback retained"); });

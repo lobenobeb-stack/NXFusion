@@ -38,10 +38,11 @@ NATIVE=Path(__file__).resolve().parent.parent/'native'
 # Only migrate byte-exact installs of 0.62 and the initial strip hook.
 LEGACY_SHA256 = 'f2f46a4a241740672f2a72c73d6c192b8c2458717515066bae9221d3c6fa617e'
 STRIP_SHA256 = '2e0a42bef78c81ea2f00a8b63b384e1c9aca14161abe2f6c7c08b3f44f35be6b'
+SDK_GUARD_SHA256 = 'd61818b3bf77ca3c086a2e505a1c36306515d549f5c38ebb0c2d87f8a49cb98a'
 
 
 def legacy_hook(data):
-    return hashlib.sha256(data).hexdigest() in (LEGACY_SHA256, STRIP_SHA256)
+    return hashlib.sha256(data).hexdigest() in (LEGACY_SHA256, STRIP_SHA256, SDK_GUARD_SHA256)
 
 
 def guard_metalfx_offsets(text):

@@ -94,7 +94,7 @@ static id<MTLTexture> try_gpu_astc(id<MTLDevice> dev,id<MTLCommandQueue> q,id<MT
         MTLTextureDescriptor* desc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatASTC_4x4_LDR width:p.levels[0].w height:p.levels[0].h mipmapped:count>1];
         desc.mipmapLevelCount=count;desc.storageMode=MTLStorageModeShared;desc.usage=MTLTextureUsageShaderRead;
         id<MTLTexture> tex=[dev newTextureWithDescriptor:desc];if(!tex)return nil;
-        // Reuse one validated scratch set after each synchronous GPU completion.
+        // Disjoint strip windows share the same bounded scratch allocation.
         const auto& scratch = plan.scratch;
         id<MTLBuffer> input=[dev newBufferWithLength:scratch.input options:MTLResourceStorageModeShared];
         id<MTLBuffer> output=[dev newBufferWithLength:scratch.output options:MTLResourceStorageModeShared];
@@ -104,21 +104,14 @@ static id<MTLTexture> try_gpu_astc(id<MTLDevice> dev,id<MTLCommandQueue> q,id<MT
         for (size_t i = 0; i < count; ++i) {
             const auto& m = p.levels[i];
             const auto& strip = plan.strips[i];
-            for (size_t first = 0; first < strip.rows; first += strip.rows_per_strip) {
-                @autoreleasepool {
-                    const auto rows = fusion_bc_rows(strip, first);
-                    if (!fusion_bc_dispatch(q, pipe, input, output, errors, strip, m.w, m.h, first,
-                                            static_cast<uint32_t>(fmt), src + m.source_offset, m.source_pitch))
-                        return nil;
-                    if (!fusion_bc_validate(static_cast<const uint32_t*>(errors.contents),
-                                            rows * strip.columns, max_error, 0, 0, nullptr, nullptr, nullptr))
-                        return nil;
+            if (!fusion_bc_stream(q, pipe, input, output, errors, strip, m.w, m.h,
+                                  static_cast<uint32_t>(fmt), src + m.source_offset, m.source_pitch,
+                                  max_error, 0, nullptr, ^(const uint8_t* data, size_t first, size_t rows) {
                     const size_t y = first * 4;
                     const size_t height = std::min<size_t>(rows * 4, m.h - y);
                     [tex replaceRegion:MTLRegionMake2D(0, y, m.w, height) mipmapLevel:i
-                             withBytes:output.contents bytesPerRow:strip.output_row];
-                }
-            }
+                             withBytes:data bytesPerRow:strip.output_row];
+                })) return nil;
         }
         return tex;
     }catch(const std::exception&){return nil;}
