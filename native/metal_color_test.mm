@@ -120,6 +120,29 @@ int main(int argc, char** argv) {
             const uint8_t* expected=(x>=1&&x<=2&&y>=1&&y<=2)?greenPixel:bg;
             CHECK(std::memcmp(canvas+4*(y*4+x),expected,4)==0);
         }
+        // Both alpha variants must blend inside the scissor and preserve its border.
+        for (unsigned mode=0;mode<2;++mode) {
+            for (unsigned i=0;i<16;++i) std::memcpy(canvas+4*i,bg,4);
+            [target replaceRegion:MTLRegionMake2D(0,0,4,4) mipmapLevel:0 withBytes:canvas bytesPerRow:16];
+            auto alphaCmd=[queue commandBuffer];
+            auto texture=mode==0?layer:premul;
+            FXNvnBlendMode blendMode=mode==0?FXNvnBlendStraightAlpha:FXNvnBlendPremultipliedAlpha;
+            CHECK(alphaCmd);
+            CHECK(![pass drawIndexed:alphaCmd source:texture destination:target vertices:quad vertexCount:4
+                        indices:ix indexCount:6 level:0 scissor:clip channels:identity
+                        blend:static_cast<FXNvnBlendMode>(99) error:&error] && error);
+            CHECK([pass drawIndexed:alphaCmd source:texture destination:target vertices:quad vertexCount:4
+                        indices:ix indexCount:6 level:0 scissor:clip channels:identity blend:blendMode error:&error] && !error);
+            [alphaCmd commit]; [alphaCmd waitUntilCompleted];
+            CHECK(alphaCmd.status==MTLCommandBufferStatusCompleted);
+            [target getBytes:canvas bytesPerRow:16 fromRegion:MTLRegionMake2D(0,0,4,4) mipmapLevel:0];
+            for (unsigned y=0;y<4;++y) for (unsigned x=0;x<4;++x) {
+                const uint8_t* pixel=canvas+4*(y*4+x);
+                if (x>=1&&x<=2&&y>=1&&y<=2) {
+                    CHECK(pixel[0]>=127 && pixel[0]<=129 && pixel[1]==0 && pixel[2]>=126 && pixel[2]<=128 && pixel[3]==255);
+                } else CHECK(std::memcmp(pixel,bg,4)==0);
+            }
+        }
     }
     return 0;
 }

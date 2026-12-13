@@ -137,3 +137,24 @@ directories and pass the setting through the pinned Windows driver's
 contains the requested setting and both linked renderer string markers before marking it structurally valid. A second source audit rejects changes to the reviewed files during compilation. Marker presence is limited linkage evidence, not a GPU execution test. This
 does not prove that the shader ran on the phone; runtime capability checks
 and the original CPU fallback remain in place.
+
+### Independent indexed alpha blending and CPU dispatch
+
+The indexed color pass accepts replace, straight-alpha and premultiplied-alpha
+modes, using immutable Metal pipelines and the existing scissor, mip, index
+and vertex checks. The old indexed API still selects replace. The readback
+fixture tests source-over compositing with an untouched border and rejects
+unsupported modes. Both copy and indexed paths now refuse heap-backed
+textures to avoid potential aliased storage. This is a fixed-shader subset,
+not full NVN/NVN2 graphics command compatibility.
+
+The independent raw ARM64 translator supports an optional
+`aot-source --fast-dispatch` path. Adjacent straight-line instructions
+fall through their dispatch cases instead of returning to the main loop.
+Every instruction still consumes budget, every valid PC remains a checked
+entry point, and control transfers or nonadjacent code return to dispatch.
+Differential tests compare the old and new paths for 1,968 argument/budget
+combinations, including branches, calls, memory faults, sparse ranges and
+kernel events. The Apple-target fixture checks ARM64 object generation.
+No speedup is claimed until measured, and linked-image translation and the
+working commercial-game backend remain unchanged.
