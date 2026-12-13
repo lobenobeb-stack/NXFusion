@@ -177,3 +177,19 @@ pipelines and states are reused; the GPU fixture verifies that farther
 geometry cannot overwrite a nearer depth-writing draw. This is not a
 general per-vertex depth, stencil, guest command-stream or NVN2 shader
 implementation. Existing production game backends are not replaced.
+
+### Validated indexed command batches
+
+The independent Metal color bridge accepts up to sixteen decoded draw
+descriptors and sixteen source texture bindings per batch. It validates
+every descriptor, resource reference, vertex/index, pipeline and depth
+state before opening one render encoder. It preserves draw order and
+the initialized attachments, reuses unchanged pipeline/depth/texture
+bindings, and copies bounded vertex data into the encoder. Existing
+single-draw calls use the same validation and submission path. Invalid
+later draws do not leave earlier draws encoded. The GPU readback fixture
+checks source binding, ordered alpha compositing, depth behavior, untouched
+borders and rejection of malformed later draws. The decoded descriptors
+are an original host API, not Nintendo's binary command format. This
+reduces render-pass setup by construction for a valid batch; measured
+gameplay speed, guest command decoding and full NVN/NVN2 are unverified.
