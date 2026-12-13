@@ -205,3 +205,17 @@ pixel values. Existing fixed and compute APIs remain available.
 CLI: `python -m fusioncore shader-ir input.json --stage fragment --out shader.metal`.
 This is original programmable IR lowering, not NVN/NVN2 binary instruction
 decoding or commercial game boot.
+
+### Independent SIMD memory translation
+
+The original A64 compiler now decodes S/D/Q register-pair stack saves and
+restores, B/H/S/D/Q immediate and register-offset memory transfers, and
+S/D/Q literal loads from initialized mapped NSO segments. The generated
+C++ checks complete guest memory spans, page permissions, register-offset
+scaling and SP alignment before changing memory or registers, then applies
+writeback. Narrow loads clear upper vector bytes. Both normal and fast
+dispatch use these helpers. The fixtures check original assembler-verified
+encodings, stack round trips, literal loads, rejected reserved forms, and
+atomic failure across unmapped/read-only pages. This extends the bounded
+independent compiler; it does not replace the mobile or commercial-game
+backend, establish general NSO support, or prove gameplay.

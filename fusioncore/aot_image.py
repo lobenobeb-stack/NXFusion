@@ -136,6 +136,13 @@ def emit_pc_relative(w,pc,image):
         page=bool(w&(1<<31));target=(pc&~4095)+imm*4096 if page else pc+imm
         need(image.contains(target), 'PC-relative target outside mapped image')
         return f's.write({rd},UINT64_C({target}),64);'
+    if w&0x3f000000==0x1c000000:
+        opc=w>>30;need(opc!=3,'Reserved SIMD literal width')
+        imm=w>>5&0x7ffff;imm=(imm^(1<<18))-(1<<18)
+        target=pc+imm*4;size=4<<opc
+        need(image.contains(target,size),'SIMD literal load outside initialized image')
+        return (f'if(!s.vm.allowed({target},{size},fusion_guest::read_access))return 2;'
+                f's.vec.load({rd},s.mem+{target},{size});')
     if w&0x3f000000==0x18000000:
         opc=w>>30;need(opc!=3,'Unsupported literal prefetch')
         imm=w>>5&0x7ffff;imm=(imm^(1<<18))-(1<<18)
