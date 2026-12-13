@@ -1,6 +1,6 @@
 """NXFusion Visual Studio: local library, appearance and independent Core tools."""
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox, colorchooser
+from tkinter import ttk, filedialog, messagebox, colorchooser, simpledialog
 from pathlib import Path
 import json, os, sys, shutil, queue, uuid, re, threading, time, platform, random
 from fusioncore import network_ui
@@ -303,6 +303,19 @@ class Studio(AnalysisStudio):
         super().destroy()
     def set_selected(self,g):
         self.selected=g['id'];self.vars['Executable'].set(g['module']);self.vars['Title ID'].set(g['title_id']);self.vars['Game name'].set(g['name']);self.vars['Update version'].set(g.get('version') or 'Auto')
+    def install_signed_ios(self):
+        if self.running:return
+        if sys.platform!='darwin':return messagebox.showinfo('Device installation','This route requires Xcode on a Mac.')
+        app=filedialog.askdirectory(title='Choose your signed iOS .app bundle',mustexist=True)
+        if not app:return
+        device=simpledialog.askstring('Connected device','Enter the paired device identifier from Xcode Device Hub / Devices and Simulators.',parent=self)
+        if not device:return
+        if not messagebox.askyesno('Install app','Install the selected signed app on this device? An existing app with the same bundle identifier may be updated. No signing or provisioning changes are made.'):return
+        from fusioncore.device_install import install
+        def work():
+            result=install(app,device,log=lambda line:self.events.put(('line',line)))
+            return ('Apple device tool reported installation success. Gameplay not verified.',str(Path(app).parent))
+        self.run('Installing signed iOS app',work)
     def export_phone(self,g):
         if self.running:return
         artifact=Path(g.get('artifact',''))
@@ -416,6 +429,7 @@ class Studio(AnalysisStudio):
             ttk.Combobox(targets,textvariable=self.mac_target,values=('ios','mac-app'),state='readonly',width=18).pack(side='left',padx=8)
             self.button(targets,'Setup Mac tools',self.setup_mac077,True).pack(side='left',padx=4)
             self.button(targets,'Game profiles',self.mac_catalog077).pack(side='left')
+            self.button(f,'Install signed iOS app',self.install_signed_ios).pack(anchor='w',pady=5)
             self.label(f,'ios = iPhone IPA · mac-app = native Mac game app. Requires Apple Silicon, Xcode and Metal; registered game versions only.',9,bg=self.palette[1],wraplength=680,justify='left').pack(anchor='w',pady=4)
         self.button(r,'Open output',self.open_output).pack(side='right')
         tk.Label(f,textvariable=self.stage,bg=self.palette[1],fg=self.palette[4],font=('Segoe UI',10),wraplength=690,justify='left').pack(anchor='w')

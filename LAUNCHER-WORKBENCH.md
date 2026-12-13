@@ -37,3 +37,15 @@ A shared-shell framework export/import route is not implemented; a standalone
 IPA cannot be loaded as an in-app game framework. No hardware/gameplay
 claims. Tests mock package-reader invocation; real package and iPhone
 validation remain necessary.
+
+## Setup repair and signed-device installation
+
+A missing or recreated Windows Python environment, unreadable dependency stamp,
+or mismatched dependency list now triggers installation of the reviewed dependencies
+again. On macOS the Build page offers Install signed iOS app. Select an existing
+signed iOS device .app, enter the paired device identifier, and confirm. It checks
+ARM64 device metadata and the existing code signature, then calls Apple's
+`xcrun devicectl device install app`. Xcode and appropriate provisioning are
+required; Studio never modifies signing, device trust or entitlements. This
+is not automatic signing or direct Windows installation. The unit tests mock
+Apple tools; physical-device installation remains unverified.

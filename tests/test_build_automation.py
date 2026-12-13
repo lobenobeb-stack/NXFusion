@@ -21,7 +21,7 @@ class AutomationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp);source=p/'Game';source.mkdir();game=source/'wrong-name.nsp';game.touch()
             key=p/'local.keys';key.touch()
-            self.assertEqual(package_folder(game),source)
+            self.assertEqual(package_folder(game),source.resolve())
             (source/'update.nsp').touch()
             with self.assertRaises(BuildError):package_folder(game)
             def run(cmd,**kw):
