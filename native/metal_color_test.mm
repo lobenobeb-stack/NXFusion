@@ -1,6 +1,7 @@
 #import "nvn_color.h"
 #include <cstdio>
 #include <cstring>
+#include <limits>
 
 #define CHECK(test) do { if (!(test)) { std::fprintf(stderr, "Color pass check failed at %d: %s\n", __LINE__, error.localizedDescription.UTF8String ?: #test); return 1; } } while (0)
 
@@ -88,6 +89,37 @@ int main(int argc, char** argv) {
         [base getBytes:pmOutput bytesPerRow:4 fromRegion:MTLRegionMake2D(0,0,1,1) mipmapLevel:0];
         for (unsigned c=0;c<4;++c)
             CHECK(int(pmOutput[c])-int(blended[c])<=1 && int(blended[c])-int(pmOutput[c])<=1);
+        // A real indexed quad with scissor clipping and untouched border.
+        auto green=make(1,1,NO), target=make(4,4,NO);
+        CHECK(green && target);
+        const uint8_t greenPixel[]={0,255,0,255};
+        uint8_t canvas[64];
+        for (unsigned i=0;i<16;++i) std::memcpy(canvas+4*i,bg,4);
+        [green replaceRegion:MTLRegionMake2D(0,0,1,1) mipmapLevel:0 withBytes:greenPixel bytesPerRow:4];
+        [target replaceRegion:MTLRegionMake2D(0,0,4,4) mipmapLevel:0 withBytes:canvas bytesPerRow:16];
+        FXNvnVertex quad[]={{-1,-1,0,1},{1,-1,1,1},{1,1,1,0},{-1,1,0,0}};
+        const uint16_t ix[]={0,1,2,0,2,3}, bad[]={0,1,4};
+        const MTLScissorRect clip={1,1,2,2}, invalidClip={3,3,2,2};
+        auto draw=[queue commandBuffer];
+        CHECK(draw);
+        CHECK(![pass drawIndexed:draw source:green destination:target vertices:quad vertexCount:4
+                    indices:bad indexCount:3 level:0 scissor:clip channels:identity error:&error] && error);
+        CHECK(![pass drawIndexed:draw source:green destination:target vertices:quad vertexCount:4
+                    indices:ix indexCount:6 level:0 scissor:invalidClip channels:identity error:&error] && error);
+        const float saved=quad[0].x;
+        quad[0].x=std::numeric_limits<float>::quiet_NaN();
+        CHECK(![pass drawIndexed:draw source:green destination:target vertices:quad vertexCount:4
+                    indices:ix indexCount:6 level:0 scissor:clip channels:identity error:&error] && error);
+        quad[0].x=saved;
+        CHECK([pass drawIndexed:draw source:green destination:target vertices:quad vertexCount:4
+                    indices:ix indexCount:6 level:0 scissor:clip channels:identity error:&error] && !error);
+        [draw commit]; [draw waitUntilCompleted];
+        CHECK(draw.status==MTLCommandBufferStatusCompleted);
+        [target getBytes:canvas bytesPerRow:16 fromRegion:MTLRegionMake2D(0,0,4,4) mipmapLevel:0];
+        for (unsigned y=0;y<4;++y) for (unsigned x=0;x<4;++x) {
+            const uint8_t* expected=(x>=1&&x<=2&&y>=1&&y<=2)?greenPixel:bg;
+            CHECK(std::memcmp(canvas+4*(y*4+x),expected,4)==0);
+        }
     }
     return 0;
 }

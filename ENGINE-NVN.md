@@ -111,3 +111,15 @@ This is an original implementation inspired by the documented close-before-start
 lifecycle issue in [NX18 thread notes](https://github.com/kencalx/NX18/blob/672d855e36cf182402a01ad20d00730eec1712a0/docs/reference/threads.md).
 It is not an import of NX18's host pthread scheduler, does not implement
 multi-reference thread handles, and does not change the registered-game runtime.
+
+### Indexed textured geometry
+
+The independent color bridge also exposes `drawIndexed` with explicit XY/UV
+vertices, 16-bit indices, source mip, channel mapping and a destination
+scissor. It expands at most 192 validated indices to a bounded inline vertex
+buffer, rejects invalid indices/nonfinite coordinates and encodes a triangle
+list with tracked, separate textures. It loads the initialized render target,
+preserving pixels outside the scissor and geometry. The Metal readback fixture
+checks a clipped quad and rejects malformed geometry before encoding.
+This fixed-shader overwrite path is an independent primitive, not a guest
+command-stream decoder or general vertex/fragment shader translator.

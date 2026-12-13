@@ -1,4 +1,6 @@
 #import "nvn_color.h"
+#include <array>
+#include <cmath>
 
 namespace {
 BOOL reject(NSError** error, NSString* reason) {
@@ -24,6 +26,7 @@ bool supported(MTLPixelFormat format) {
 
 @implementation FXNvnColorPass {
     id<MTLRenderPipelineState> _pipeline;
+    id<MTLRenderPipelineState> _indexed;
     id<MTLRenderPipelineState> _straight;
     id<MTLRenderPipelineState> _premultiplied;
     id<MTLSamplerState> _sampler;
@@ -54,6 +57,11 @@ bool supported(MTLPixelFormat format) {
     _straight = [library.device newRenderPipelineStateWithDescriptor:descriptor error:nullptr];
     color.sourceRGBBlendFactor = MTLBlendFactorOne;
     _premultiplied = [library.device newRenderPipelineStateWithDescriptor:descriptor error:nullptr];
+    descriptor.vertexFunction = [library newFunctionWithName:@"fusion_nvn_indexed_vertex"];
+    descriptor.fragmentFunction = [library newFunctionWithName:@"fusion_nvn_indexed_color"];
+    color.blendingEnabled = NO;
+    if (descriptor.vertexFunction && descriptor.fragmentFunction)
+        _indexed = [library.device newRenderPipelineStateWithDescriptor:descriptor error:nullptr];
     MTLSamplerDescriptor* sampler = [MTLSamplerDescriptor new];
     sampler.minFilter = sampler.magFilter = MTLSamplerMinMagFilterNearest;
     sampler.mipFilter = MTLSamplerMipFilterNearest;
@@ -118,6 +126,72 @@ bool supported(MTLPixelFormat format) {
     [encoder setFragmentSamplerState:_sampler atIndex:0];
     [encoder setFragmentBytes:data length:sizeof(data) atIndex:0];
     [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [encoder endEncoding];
+    return YES;
+}
+
+- (BOOL)drawIndexed:(id<MTLCommandBuffer>)command
+        source:(id<MTLTexture>)src destination:(id<MTLTexture>)dst
+        vertices:(const FXNvnVertex*)vertices vertexCount:(NSUInteger)vertexCount
+        indices:(const uint16_t*)indices indexCount:(NSUInteger)indexCount
+        level:(uint32_t)mip scissor:(MTLScissorRect)scissor
+        channels:(const uint8_t*)rgba error:(NSError**)error {
+    if (error) *error = nil;
+    if (!_indexed) return reject(error, @"Indexed color pipeline unavailable");
+    if (!command || command.status != MTLCommandBufferStatusNotEnqueued ||
+        command.device != _indexed.device || !src || !dst ||
+        src.device != command.device || dst.device != command.device)
+        return reject(error, @"Invalid command buffer or mismatched device");
+    if (src == dst || src.parentTexture || dst.parentTexture || src.buffer || dst.buffer ||
+        src.heap || dst.heap ||
+        src.hazardTrackingMode == MTLHazardTrackingModeUntracked ||
+        dst.hazardTrackingMode == MTLHazardTrackingModeUntracked ||
+        src.textureType != MTLTextureType2D || dst.textureType != MTLTextureType2D ||
+        src.storageMode == MTLStorageModeMemoryless || dst.storageMode == MTLStorageModeMemoryless ||
+        !supported(src.pixelFormat) || dst.pixelFormat != MTLPixelFormatRGBA8Unorm ||
+        (src.usage && !(src.usage & MTLTextureUsageShaderRead)) ||
+        (dst.usage && !(dst.usage & MTLTextureUsageRenderTarget)))
+        return reject(error, @"Expected separate tracked 2D textures without aliased storage");
+    if (!vertices || !indices || !vertexCount || vertexCount > 192 ||
+        !indexCount || indexCount > 192 || indexCount % 3 ||
+        !rgba || mip >= src.mipmapLevelCount)
+        return reject(error, @"Invalid indexed draw arguments");
+    if (!scissor.width || !scissor.height || scissor.x >= dst.width || scissor.y >= dst.height ||
+        scissor.width > dst.width-scissor.x || scissor.height > dst.height-scissor.y)
+        return reject(error, @"Invalid destination scissor");
+    uint32_t data[2] = {mip,0};
+    for (unsigned i=0;i<4;++i) {
+        if (rgba[i]>5) return reject(error, @"Invalid channel mapping");
+        data[1] |= uint32_t(rgba[i]) << (3*i);
+    }
+    // Bounded expansion avoids GPU allocation or unsafe index fetches.
+    // 192 * 16 = 3072 bytes, below Metal's 4 KiB setVertexBytes limit.
+    static_assert(sizeof(FXNvnVertex)==16, "Unexpected vertex ABI");
+    std::array<FXNvnVertex,192> expanded{};
+    for (NSUInteger i=0;i<indexCount;++i) {
+        if (indices[i]>=vertexCount) return reject(error, @"Index outside vertex list");
+        const auto v = vertices[indices[i]];
+        if (!std::isfinite(v.x) || !std::isfinite(v.y) ||
+            !std::isfinite(v.u) || !std::isfinite(v.v) ||
+            std::fabs(v.x)>16 || std::fabs(v.y)>16 ||
+            std::fabs(v.u)>16 || std::fabs(v.v)>16)
+            return reject(error, @"Nonfinite or out-of-range vertex");
+        expanded[i]=v;
+    }
+    MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture=dst;
+    pass.colorAttachments[0].loadAction=MTLLoadActionLoad;
+    pass.colorAttachments[0].storeAction=MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> encoder=[command renderCommandEncoderWithDescriptor:pass];
+    if (!encoder) return reject(error, @"Unable to create indexed render encoder");
+    [encoder setRenderPipelineState:_indexed];
+    [encoder setCullMode:MTLCullModeNone];
+    [encoder setScissorRect:scissor];
+    [encoder setVertexBytes:expanded.data() length:indexCount*sizeof(FXNvnVertex) atIndex:0];
+    [encoder setFragmentTexture:src atIndex:0];
+    [encoder setFragmentSamplerState:_sampler atIndex:0];
+    [encoder setFragmentBytes:data length:sizeof(data) atIndex:0];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:indexCount];
     [encoder endEncoding];
     return YES;
 }

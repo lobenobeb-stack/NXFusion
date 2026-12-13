@@ -11,6 +11,9 @@ typedef NS_ENUM(NSUInteger, FXNvnBlendMode) {
     FXNvnBlendPremultipliedAlpha = 2,
 };
 
+// Clip-space XY and normalized UV, with Metal's top-left texture origin.
+typedef struct FXNvnVertex { float x, y, u, v; } FXNvnVertex;
+
 @interface FXNvnColorPass : NSObject
 - (instancetype)init NS_UNAVAILABLE;
 - (instancetype)initWithLibrary:(id<MTLLibrary>)library error:(NSError**)error;
@@ -25,4 +28,14 @@ typedef NS_ENUM(NSUInteger, FXNvnBlendMode) {
         source:(id<MTLTexture>)source destination:(id<MTLTexture>)destination
         level:(uint32_t)level x:(uint32_t)x y:(uint32_t)y
         channels:(const uint8_t*)rgba blend:(FXNvnBlendMode)blend error:(NSError**)error;
+// Draw a bounded triangle list (up to 192 indices) from CPU-owned data.
+// Existing destination contents must be initialized. The scissor rectangle
+// is in destination pixels. The caller owns command ordering and completion.
+// Vertex/index data is copied into the command encoder before returning.
+- (BOOL)drawIndexed:(id<MTLCommandBuffer>)command
+        source:(id<MTLTexture>)source destination:(id<MTLTexture>)destination
+        vertices:(const FXNvnVertex*)vertices vertexCount:(NSUInteger)vertexCount
+        indices:(const uint16_t*)indices indexCount:(NSUInteger)indexCount
+        level:(uint32_t)level scissor:(MTLScissorRect)scissor
+        channels:(const uint8_t*)rgba error:(NSError**)error;
 @end

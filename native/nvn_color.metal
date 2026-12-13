@@ -23,3 +23,28 @@ fragment float4 fusion_nvn_color(float4 pixel [[position]],
         result[c] = channels[min((params.w >> (c * 3)) & 7u, 5u)];
     return result;
 }
+
+struct FusionNvnVertexOut {
+    float4 position [[position]];
+    float2 uv;
+};
+
+vertex FusionNvnVertexOut fusion_nvn_indexed_vertex(
+    uint id [[vertex_id]], constant float4* vertices [[buffer(0)]]) {
+    float4 v=vertices[id];
+    FusionNvnVertexOut out;
+    out.position=float4(v.xy,0.0f,1.0f);
+    out.uv=v.zw;
+    return out;
+}
+
+fragment float4 fusion_nvn_indexed_color(
+    FusionNvnVertexOut in [[stage_in]], texture2d<float> source [[texture(0)]],
+    sampler nearestSampler [[sampler(0)]], constant uint2& params [[buffer(0)]]) {
+    float4 value=source.sample(nearestSampler,in.uv,level(float(params.x)));
+    const float channels[]={value.r,value.g,value.b,value.a,0.0f,1.0f};
+    float4 result;
+    for (uint c=0;c<4;++c)
+        result[c]=channels[min((params.y>>(c*3))&7u,5u)];
+    return result;
+}
