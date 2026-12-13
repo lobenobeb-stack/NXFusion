@@ -116,6 +116,24 @@ int main(int argc,char** argv){@autoreleasepool{try{
             }
         }
         auto rgba = fusion::exact_rgba_texture(packed, 21, 27, fusion::BC::bc1, 1, 4096);
+        for (bool native : {false, true}) {
+            const bool useBC = native && dev.supportsBCTextureCompression;
+            const size_t minimum = useBC ? 48 : 21*4*4;
+            for (size_t budget : {minimum, minimum-1}) {
+                unsigned route = 99;
+                NSError* uploadError = nil;
+                auto texture = fusion::metal_nvn_texture(dev,q,nil,storage.data(),storage.size(),
+                    order,FX_BC1,&level,1,4096,budget,NO,0,NO,native,&route,&uploadError);
+                if (budget < minimum) {
+                    require(!texture && uploadError && route == 0, "undersized staging accepted");
+                } else {
+                    require(texture && !uploadError && route == 1, "NVN streaming upload failed");
+                    require(texture.pixelFormat == (useBC ? MTLPixelFormatBC1_RGBA : MTLPixelFormatRGBA8Unorm),
+                            "unexpected streaming storage");
+                    require(sample_error(dev,q,pipe,texture,rgba) <= 1, "streamed texture mismatch");
+                }
+            }
+        }
         for (size_t row_budget : {168u, 167u}) {
             unsigned route = 0;
             NSError* uploadError = nil;

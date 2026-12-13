@@ -23,8 +23,8 @@ id<MTLTexture> fx_metal_texture_gpu_policy(id<MTLDevice> device,id<MTLCommandQue
 
 #ifdef __cplusplus
 #include "nvn_texture.hpp"
-// Immutable 2D BC1-5 only. The scratch budget covers the linearized mip chain
-// and any GPU conversion buffers together. Native and CPU routes remain available.
+// Immutable 2D BC1-5 only. Native BC and exact CPU routes stage at most 32
+// pixel rows. GPU ASTC budgets its linearized chain and conversion buffers together.
 namespace fusion {
 id<MTLTexture> metal_nvn_texture(id<MTLDevice> device, id<MTLCommandQueue> queue,
     id<MTLComputePipelineState> pipeline, const uint8_t* source, size_t size,

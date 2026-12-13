@@ -17,9 +17,16 @@ struct LinearBC {
     std::vector<fx_input_level> levels;
 };
 
-inline LinearBC unpack_nvn(const uint8_t* source, size_t size, GobOrder order, fx_format format,
-                           const TiledMip* levels, size_t count, size_t budget) {
-    if (!source || !levels || !count || count > 14 ||
+inline constexpr uint16_t tile_x[2][4] = {{0,32,256,288}, {0,64,256,320}};
+inline constexpr uint16_t tile_y[2][8] = {{0,16,64,80,128,144,192,208}, {0,16,32,48,128,144,160,176}};
+struct NVNLayout {
+    BC bc;
+    size_t bytes;
+    std::array<fx_input_level, 14> levels{};
+};
+inline NVNLayout validate_nvn(size_t size, GobOrder order, fx_format format,
+                              const TiledMip* levels, size_t count) {
+    if (!levels || !count || count > 14 ||
         (order != GobOrder::nvn && order != GobOrder::nvn2))
         throw std::invalid_argument("invalid NVN mip descriptors");
     BC bc;
@@ -32,9 +39,7 @@ inline LinearBC unpack_nvn(const uint8_t* source, size_t size, GobOrder order, f
         default: throw std::invalid_argument("unsupported tiled BC format");
     }
     const auto chain = plan_mips(levels[0].width, levels[0].height, bc, static_cast<uint32_t>(count), SIZE_MAX);
-    if (chain.source_bytes > budget) throw std::length_error("NVN linear staging exceeds budget");
-
-    LinearBC result;
+    NVNLayout result{bc, chain.source_bytes, {}};
     size_t end = 0;
     for (size_t i = 0; i < count; ++i) {
         const auto& m = chain.levels[i];
@@ -51,13 +56,19 @@ inline LinearBC unpack_nvn(const uint8_t* source, size_t size, GobOrder order, f
         if (in.gobs_per_row > (size - in.offset) / column_bytes)
             throw std::invalid_argument("truncated NVN tile storage");
         end = in.offset + in.gobs_per_row * column_bytes;
-        result.levels.push_back({m.width, m.height, m.source_offset, pitch});
+        result.levels[i] = {m.width, m.height, m.source_offset, pitch};
     }
+    return result;
+}
 
-    // Nothing from guest memory is read until the entire chain is validated.
-    result.bytes.resize(chain.source_bytes);
-    constexpr uint16_t x[2][4] = {{0,32,256,288}, {0,64,256,320}};
-    constexpr uint16_t y[2][8] = {{0,16,64,80,128,144,192,208}, {0,16,32,48,128,144,160,176}};
+inline LinearBC unpack_nvn(const uint8_t* source, size_t size, GobOrder order, fx_format format,
+                           const TiledMip* levels, size_t count, size_t budget) {
+    if (!source) throw std::invalid_argument("missing NVN source");
+    const auto plan = validate_nvn(size, order, format, levels, count);
+    if (plan.bytes > budget) throw std::length_error("NVN linear staging exceeds budget");
+    LinearBC result;
+    result.levels.assign(plan.levels.begin(), plan.levels.begin()+count);
+    result.bytes.resize(plan.bytes);
     const auto layout_index = order == GobOrder::nvn2 ? 1 : 0;
     for (size_t i = 0; i < count; ++i) {
         const auto& in = levels[i];
@@ -72,7 +83,7 @@ inline LinearBC unpack_nvn(const uint8_t* source, size_t size, GobOrder order, f
             fusion_gob_unpack(source + offset, result.bytes.data() + out.offset + row * out.row_pitch,
                               static_cast<uint32_t>(out.row_pitch), out.row_pitch, stride,
                               static_cast<uint32_t>(std::min<size_t>(8, rows - row)),
-                              x[layout_index], y[layout_index]);
+                              tile_x[layout_index], tile_y[layout_index]);
         }
     }
     return result;

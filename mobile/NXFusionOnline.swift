@@ -13,9 +13,17 @@ private final class StudioTrust: NSObject, URLSessionTaskDelegate, @unchecked Se
               let trust = challenge.protectionSpace.serverTrust,
               let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
               let leaf = chain.first,
-              Data(SHA256.hash(data: SecCertificateCopyData(leaf) as Data)) == fingerprint
+              Data(SHA256.hash(data: SecCertificateCopyData(leaf) as Data)) == fingerprint,
+              SecTrustSetAnchorCertificates(trust, [leaf] as CFArray) == errSecSuccess,
+              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
+              SecTrustEvaluateWithError(trust, nil)
         else { completionHandler(.cancelAuthenticationChallenge, nil); return }
         completionHandler(.useCredential, URLCredential(trust: trust))
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        urlSession(session, didReceive: challenge, completionHandler: completionHandler)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -40,7 +48,7 @@ enum NXFusionOnline {
         config.timeoutIntervalForResource = 20
         let session = URLSession(configuration: config, delegate: trust, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
-        let (stream, response) = try await session.bytes(for: request)
+        let (stream, response) = try await session.bytes(for: request, delegate: trust)
         guard let http = response as? HTTPURLResponse, http.url == request.url,
               [200, 202].contains(http.statusCode), http.expectedContentLength <= Int64(limit)
         else { throw URLError(.badServerResponse) }

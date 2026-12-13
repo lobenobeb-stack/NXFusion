@@ -1,7 +1,7 @@
 #include "runtime_texture.h"
 #include "texture_upload.hpp"
 #include "parallel_rows.hpp"
-#include "texture_channels084.hpp"
+#include "nvn_stream.hpp"
 #include <cstring>
 #include <memory>
 #include <new>
@@ -82,6 +82,8 @@ extern "C" int fx_texture_prepare_workers(const uint8_t* src,size_t size,fx_form
                         if(channels){
                             auto* dst=t->bytes.data()+m.offset+y*4*m.row_pitch+x*4*bpp;
                             fusion::decode_channels084(packed,fmt,dst,m.row_pitch,vw,vh);
+                        }else if(fmt==fusion::BC::bc3 && vw==4 && vh==4){
+                            fusion::bc3_rows(packed,t->bytes.data()+m.offset+y*4*m.row_pitch+x*16,m.row_pitch);
                         }else{
                             auto block=fusion::decode_block(packed,fmt);
                             static_assert(sizeof(fusion::Pixel)==4,"RGBA pixel layout");

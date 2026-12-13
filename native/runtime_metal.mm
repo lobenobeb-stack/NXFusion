@@ -1,5 +1,6 @@
 #import "runtime_metal.h"
 #include "metal_route090.hpp"
+#include "nvn_stream.hpp"
 #include "metal_fallback098.hpp"
 #include <memory>
 static id<MTLTexture> failure(NSError** error,NSString* reason){if(error)*error=[NSError errorWithDomain:@"NXFusion.Texture" code:1 userInfo:@{NSLocalizedDescriptionKey:reason}];return nil;}
@@ -42,18 +43,9 @@ static id<MTLTexture> fx_metal_exact_strips(id<MTLDevice> dev,const uint8_t* sou
     }catch(const std::exception& e){return failure(error,[NSString stringWithUTF8String:e.what()]?:@"Invalid strip plan");}
 }
 
-static id<MTLTexture> fx_metal_texture_policy(id<MTLDevice> dev,const uint8_t* source,size_t source_size,enum fx_format format,const fx_input_level* levels,size_t count,size_t output_budget,size_t staging_budget,BOOL srgb,BOOL allow_experimental_astc,unsigned max_error,BOOL allow_native_bc,NSError** error){
-    if(error)*error=nil;
-    if(!dev||![dev supportsFamily:MTLGPUFamilyApple3])return failure(error,@"Apple GPU family 3 or later required");
-    if(!fusion::metal_native_bc(dev.supportsBCTextureCompression,allow_native_bc)&&!allow_experimental_astc)
-        return fx_metal_exact_strips(dev,source,source_size,format,levels,count,output_budget,srgb,max_error,error);
-    fx_policy p={output_budget,staging_budget,fusion::metal_native_bc(dev.supportsBCTextureCompression,allow_native_bc)?1u:0u,allow_experimental_astc?1u:0u,srgb?1u:0u,max_error};
-    fx_texture* raw=nullptr;char detail[256]={};
-    int rc=fx_texture_prepare(source,source_size,format,levels,count,&p,&raw,detail,sizeof detail);
-    if(rc!=FX_OK)return failure(error,[NSString stringWithUTF8String:detail]?:@"Texture preparation failed");
-    std::unique_ptr<fx_texture,decltype(&fx_texture_free)> owner(raw,fx_texture_free);
+static MTLPixelFormat storage_format(fx_format format, BOOL srgb) {
     MTLPixelFormat pixel=MTLPixelFormatInvalid;
-    switch(fx_texture_format(raw)){
+    switch(format){
         case FX_BC1:pixel=srgb?MTLPixelFormatBC1_RGBA_sRGB:MTLPixelFormatBC1_RGBA;break;
         case FX_BC2:pixel=srgb?MTLPixelFormatBC2_RGBA_sRGB:MTLPixelFormatBC2_RGBA;break;
         case FX_BC3:pixel=srgb?MTLPixelFormatBC3_RGBA_sRGB:MTLPixelFormatBC3_RGBA;break;
@@ -64,6 +56,20 @@ static id<MTLTexture> fx_metal_texture_policy(id<MTLDevice> dev,const uint8_t* s
         case FX_ASTC4:pixel=MTLPixelFormatASTC_4x4_LDR;break;
         case FX_RGBA8:pixel=srgb?MTLPixelFormatRGBA8Unorm_sRGB:MTLPixelFormatRGBA8Unorm;break;
     }
+    return pixel;
+}
+
+static id<MTLTexture> fx_metal_texture_policy(id<MTLDevice> dev,const uint8_t* source,size_t source_size,enum fx_format format,const fx_input_level* levels,size_t count,size_t output_budget,size_t staging_budget,BOOL srgb,BOOL allow_experimental_astc,unsigned max_error,BOOL allow_native_bc,NSError** error){
+    if(error)*error=nil;
+    if(!dev||![dev supportsFamily:MTLGPUFamilyApple3])return failure(error,@"Apple GPU family 3 or later required");
+    if(!fusion::metal_native_bc(dev.supportsBCTextureCompression,allow_native_bc)&&!allow_experimental_astc)
+        return fx_metal_exact_strips(dev,source,source_size,format,levels,count,output_budget,srgb,max_error,error);
+    fx_policy p={output_budget,staging_budget,fusion::metal_native_bc(dev.supportsBCTextureCompression,allow_native_bc)?1u:0u,allow_experimental_astc?1u:0u,srgb?1u:0u,max_error};
+    fx_texture* raw=nullptr;char detail[256]={};
+    int rc=fx_texture_prepare(source,source_size,format,levels,count,&p,&raw,detail,sizeof detail);
+    if(rc!=FX_OK)return failure(error,[NSString stringWithUTF8String:detail]?:@"Texture preparation failed");
+    std::unique_ptr<fx_texture,decltype(&fx_texture_free)> owner(raw,fx_texture_free);
+    const auto pixel = storage_format(fx_texture_format(raw), srgb);
     if(pixel==MTLPixelFormatInvalid)return failure(error,@"Unsupported output format");
     size_t n=0,bytes=0;const auto* m=fx_texture_levels(raw,&n);const auto* data=fx_texture_bytes(raw,&bytes);
     if(!m||!n||!data||!bytes)return failure(error,@"Empty output texture");
@@ -141,13 +147,53 @@ id<MTLTexture> fusion::metal_nvn_texture(id<MTLDevice> device, id<MTLCommandQueu
     BOOL enable_gpu, BOOL allow_native_bc, unsigned* route, NSError** error) {
     if (route) *route = 0;
     if (error) *error = nil;
-    if (!device || !output_budget || max_error > 255)
+    if (!device || ![device supportsFamily:MTLGPUFamilyApple3] || !source ||
+        !output_budget || max_error > 255 || (srgb && (format == FX_BC4 || format == FX_BC5)))
         return failure(error, @"Invalid NVN texture policy");
     try {
-        const auto image = unpack_nvn(source, size, order, format, levels, count, scratch_budget);
-        return fx_metal_texture_gpu_policy(device, queue, pipeline, image.bytes.data(), image.bytes.size(),
-            format, image.levels.data(), count, output_budget, scratch_budget - image.bytes.size(),
-            srgb, max_error, enable_gpu, allow_native_bc, route, error);
+        auto stream = [&](bool compressed) -> id<MTLTexture> {
+            const NVNStream plan(size, order, format, levels, count, compressed,
+                                 output_budget, scratch_budget);
+            const auto storage = compressed ? format :
+                format == FX_BC4 ? FX_R8 : format == FX_BC5 ? FX_RG8 : FX_RGBA8;
+            MTLTextureDescriptor* desc = [MTLTextureDescriptor
+                texture2DDescriptorWithPixelFormat:storage_format(storage, srgb)
+                width:levels[0].width height:levels[0].height mipmapped:count>1];
+            desc.mipmapLevelCount = count;
+            desc.storageMode = MTLStorageModeShared;
+            desc.usage = MTLTextureUsageShaderRead;
+            id<MTLTexture> texture = [device newTextureWithDescriptor:desc];
+            if (!texture) return nil;
+            plan.upload(source, size, [&](size_t mip, size_t y, size_t width, size_t height,
+                                          const uint8_t* bytes, size_t pitch) {
+                [texture replaceRegion:MTLRegionMake2D(0, y, width, height) mipmapLevel:mip
+                             withBytes:bytes bytesPerRow:pitch];
+            });
+            return texture;
+        };
+        id<MTLTexture> texture = nil;
+        if (metal_native_bc(device.supportsBCTextureCompression, allow_native_bc)) {
+            try { texture = stream(true); }
+            catch (const std::length_error&) { /* The decoded tail may be smaller than one block. */ }
+        }
+        if (!texture && queue && pipeline &&
+            metal_try_astc(enable_gpu, false, srgb, format >= FX_BC1 && format <= FX_BC3)) {
+            try {
+                const auto image = unpack_nvn(source, size, order, format, levels, count, scratch_budget);
+                texture = try_gpu_astc(device, queue, pipeline, image.bytes.data(), image.bytes.size(),
+                    format, image.levels.data(), count, output_budget,
+                    scratch_budget-image.bytes.size(), max_error);
+                if (texture) {
+                    if (route) *route = 2;
+                    return texture;
+                }
+            } catch (const std::length_error&) { /* A complete linear chain need not fit. */ }
+              catch (const std::bad_alloc&) { /* Retry with the smaller strip buffer. */ }
+        }
+        if (!texture) texture = stream(false);
+        if (!texture) return failure(error, @"Metal texture allocation failed");
+        if (route) *route = 1;
+        return texture;
     } catch (const std::exception& e) {
         return failure(error, [NSString stringWithUTF8String:e.what()] ?: @"NVN texture preparation failed");
     }

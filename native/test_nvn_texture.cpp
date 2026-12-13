@@ -1,4 +1,4 @@
-#include "nvn_texture.hpp"
+#include "nvn_stream.hpp"
 #include <cassert>
 #include <iostream>
 #include <random>
@@ -36,6 +36,39 @@ int main() {
                 }
                 const auto data = unpack_nvn(tiled.data(), tiled.size(), order, fmt, levels, 6, expected.size());
                 assert(data.bytes == expected && data.levels.size() == 6);
+                const auto bc = validate_nvn(tiled.size(), order, fmt, levels, 6).bc;
+                const auto decoded = decode_mips(expected, 133, 1033, bc, 6, SIZE_MAX);
+                for (bool compressed : {true, false}) {
+                    std::vector<uint8_t> reference;
+                    const size_t bpp = nvn_channels(bc);
+                    if (compressed) reference = expected;
+                    else for (size_t k=0; k<decoded.size(); k+=4)
+                        reference.insert(reference.end(), decoded.data()+k, decoded.data()+k+bpp);
+                    const size_t min_bytes = compressed ? 34*block : 133*4*bpp;
+                    for (size_t budget : {min_bytes, min_bytes*3+1, min_bytes*8}) {
+                        const NVNStream plan(tiled.size(),order,fmt,levels,6,compressed,reference.size(),budget);
+                        assert(plan.scratch_bytes() <= budget);
+                        size_t copied = 0;
+                        plan.upload(tiled.data(), tiled.size(), [&](size_t mip, size_t y, size_t w, size_t h,
+                                                                    const uint8_t* bytes, size_t pitch) {
+                            assert(mip<6 && y%4==0 && w==levels[mip].width && h>0 && h<=32);
+                            assert(y+h<=levels[mip].height);
+                            const size_t n = pitch*(compressed ? (h+3)/4 : h);
+                            assert(n<=plan.scratch_bytes() && n<=reference.size()-copied);
+                            assert(!std::memcmp(bytes, reference.data()+copied, n));
+                            copied += n;
+                        });
+                        assert(copied == reference.size());
+                    }
+                    for (unsigned bad=0; bad<3; ++bad) {
+                        try {
+                            NVNStream plan(tiled.size(),order,fmt,levels,6,compressed,
+                                           reference.size()-(bad==0),min_bytes-(bad==1));
+                            plan.upload(tiled.data(),tiled.size()-1,[](auto...){assert(false);});
+                            assert(false);
+                        } catch (const std::logic_error&) {}
+                    }
+                }
                 for (unsigned fail = 0; fail < 7; ++fail) {
                     auto saved = levels[5];
                     if (fail == 0) levels[5].offset = levels[4].offset;
