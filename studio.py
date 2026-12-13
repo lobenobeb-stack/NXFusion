@@ -8,7 +8,7 @@ from fusioncore.build import prepare, fork_build
 from PIL import Image, ImageTk, ImageOps, ImageDraw, ImageFont, ImageEnhance, ImageFilter
 from analysis_studio import Studio as AnalysisStudio
 from console_library import ConsoleLibrary, DesktopLibrary, ORDERS
-from fusioncore.build_queue import BuildQueue
+from fusioncore.build_queue import BuildQueue, Selection
 from fusioncore.artwork import inspect_art,store_icon
 
 THEMES={
@@ -117,7 +117,13 @@ class Studio(AnalysisStudio):
             self.app_icon=ImageTk.PhotoImage(Image.open(Path(__file__).resolve().parent/'assets'/'nxfusion.png'));self.iconphoto(True,self.app_icon)
         except OSError:pass
         self.companion=None;self.online_result=tk.StringVar()
-        self.events=queue.Queue();self.running=False;self.build_queue=BuildQueue();self.queue_active=False;self.last_output=None;self.status=tk.StringVar(value='Ready');self.stage=tk.StringVar(value='Awaiting game input')
+        self.events=queue.Queue();self.running=False;self.queue_active=False;self.last_output=None;self.status=tk.StringVar(value='Ready');self.stage=tk.StringVar(value='Awaiting game input')
+        self.queue_error = None
+        try:
+            self.build_queue = BuildQueue(self.base/'build-queue')
+        except (ValueError, RuntimeError, OSError) as exc:
+            self.build_queue = BuildQueue()
+            self.queue_error = str(exc)
         self.vars={k:tk.StringVar(value=v) for k,v in [('Executable',''),('Title ID',''),('Game name',''),('Update version','Auto'),('Output directory',str(Path.home()/'Downloads'/'NXFusion-Profiles'))]}
         self.selected=None;self.page='Home';self.photos=[];self.fav_only=False;self.fullscreen=False;self.library_view=None;self.search=tk.StringVar();self.search.trace_add('write',lambda *_:self.refresh_cards() if self.page in ('Library','Console') else None)
         self.shell=tk.Frame(self);self.shell.pack(fill='both',expand=True)
@@ -133,6 +139,10 @@ class Studio(AnalysisStudio):
         self.log=tk.Text(self.console,height=6,bg='#10121a',fg='#d6deeb',font=('Consolas',10),relief='flat',wrap='word',padx=12,pady=6,state='disabled');self.log.pack(fill='both',expand=True,padx=12,pady=(0,10));self.log.tag_configure('ok',foreground='#9ae6b4');self.log.tag_configure('error',foreground='#ff9b9b');self.log.tag_configure('info',foreground='#b7c6ff')
         self.style=ttk.Style(self);self.style.theme_use('clam');self.progress=ttk.Progressbar(bar,mode='indeterminate',length=90);self.progress.pack(side='right',padx=8)
         self.apply_theme();self.set_console(self.data['console_expanded']);self.show('Library');self.bind('<F11>',lambda _:self.toggle_fullscreen());self.bind('<Escape>',lambda _:self.exit_fullscreen());self.write('NXFusion Core initialized. Library artwork and appearance are stored locally.','ok');self.write('For game IPAs: Studio → Build → Build IPA. Independent analysis does not produce commercial game IPAs.','info');self.after(100,self.poll);self.protocol('WM_DELETE_WINDOW',self.close);self.bind_all('<MouseWheel>',self.scroll_wheel,add='+');self.bind_all('<Button-4>',self.scroll_wheel,add='+');self.bind_all('<Button-5>',self.scroll_wheel,add='+')
+        if self.queue_error:
+            self.write('Queue unavailable. '+self.queue_error, 'error')
+        elif self.build_queue.pending or self.build_queue.failed:
+            self.write('Saved builds restored and paused. Review them in Queue.', 'info')
     def colors(self):return self.palette
     def apply_theme(self):
         self.palette=list(THEMES[self.data['theme']]);self.palette[3]=self.data['accent'] or self.palette[3]
@@ -220,21 +230,84 @@ class Studio(AnalysisStudio):
             card=tk.Frame(strip,bg=panel,padx=14,pady=13);card.grid(row=0,column=i,sticky='nsew',padx=(0,8));strip.columnconfigure(i,weight=1,uniform='metric');self.label(card,value,20,bold=True,bg=panel).pack(anchor='w');self.label(card,label,10,True,bg=panel).pack(anchor='w')
         f=tk.Frame(self.content,bg=panel,padx=16,pady=12);f.pack(fill='x',padx=25,pady=(0,12));self.label(f,'QUICK ACTIONS',10,bold=True,bg=panel).pack(anchor='w',pady=(0,8));r=tk.Frame(f,bg=panel);r.pack(fill='x');self.button(r,'Import game',self.import_game,True).pack(side='left');self.button(r,'Build studio',lambda:self.show('Build')).pack(side='left',padx=6);self.button(r,'Build history',lambda:self.show('History')).pack(side='left')
         self.label(self.content,'Release status: CPU texture tools tested. Game builds and GPU acceleration require device verification.',10,True,wraplength=690,justify='left').pack(anchor='w',padx=25,pady=(0,12))
-    def submit_build(self,label,work,enqueue=False):
+    def queue_problem(self, error):
+        self.queue_active=False
+        self.write('Queue paused. '+str(error), 'error')
+        messagebox.showerror('Build queue', str(error))
+
+    def submit_build(self, label, work, enqueue=False, *, args=None, backend=None, target=None):
         if not enqueue:
-            self.run(label,work);return
-        try:self.build_queue.add(label,work)
-        except ValueError as e:messagebox.showerror('Build queue',str(e));return
-        self.write('Queued: '+label,'info');self.show('Queue')
+            self.run(label,work)
+            return
+        if self.queue_error:
+            return self.queue_problem(self.queue_error)
+        source,title,version,out=args
+        try:
+            selection=Selection(os.path.abspath(source),title,version,os.path.abspath(out),backend,target)
+            self.build_queue.add(label, work, selection)
+        except (ValueError, OSError) as e:
+            return self.queue_problem(e)
+        self.write('Queued: '+label,'info')
+        self.show('Queue')
+
+    def restore_work(self, selection):
+        from fusioncore.next_windows import package_input
+        if selection.backend=='windows':
+            if sys.platform!='win32':
+                raise ValueError('This queued job requires Windows.')
+        else:
+            from fusioncore.mac077 import require_mac
+            require_mac()
+        source=selection.source
+        if not messagebox.askyesno('Review saved build',
+                f'{selection.label}\nGame: {source}\nTitle ID: {selection.title or "Auto"}\n'
+                f'Output: {selection.output}\n\nRestart using the current pinned builder? '
+                'Studio rechecks inputs and tools. Auto selects from the current game files.'):
+            return None
+        if not Path(source).exists():
+            raise ValueError('Game input is missing. Reconnect the drive or replace this job.')
+        keys=None
+        if package_input(source):
+            keys=filedialog.askopenfilename(title='Select authorized local key file')
+            if not keys:
+                return None
+        matches=[g['id'] for g in self.data['games'] if g['module']==source]
+        args=(source,selection.title,selection.version,selection.output)
+        return self.build_work(selection.backend, selection.target, args, keys,
+                               matches[0] if len(matches)==1 else None)
+
+    def build_work(self, backend, target, args, keys, game_id):
+        def work():
+            log=lambda line:self.events.put(('line',line))
+            if backend=='windows':
+                from fusioncore.next_windows import build
+                job=build(self.base,*args,chip=target,keys=keys,log=log)
+                artifact=Path(job)/'game.ipa'
+                message='IPA structure verified; sign and test on your device.'
+            else:
+                from fusioncore.mac077 import build
+                job=build(self.base,*args,target=target,keys=keys,log=log)
+                artifact=Path(job)/('game.ipa' if target=='ios' else 'game.app')
+                message='Package structure verified; device or Mac gameplay test required.'
+            if game_id and artifact.exists():
+                self.events.put(('artifact',(game_id,str(artifact))))
+            return message,str(job)
+        return work
+
     def page_queue(self):
         self.header('Build queue','Sequential local builds · explicit start · pauses on failure')
         bg,panel,field,accent,fg,muted=self.palette
+        if self.queue_error:
+            self.label(self.content,'Queue unavailable. '+self.queue_error,11,True,wraplength=650).pack(anchor='w',padx=25)
+            return
         bar=tk.Frame(self.content,bg=panel,padx=14,pady=12);bar.pack(fill='x',padx=25,pady=(0,12))
         self.button(bar,'Start / resume',self.start_queue,True).pack(side='left')
         self.button(bar,'Pause after current',self.pause_queue).pack(side='left',padx=6)
         self.button(bar,'Retry failed',self.retry_queue).pack(side='left',padx=4)
         self.button(bar,'Add a build',lambda:self.show('Build')).pack(side='right')
-        self.label(self.content,'Queued jobs retain their confirmed settings in memory only. Closing Studio discards pending jobs; key files are never stored in queue history.',10,True,wraplength=650,justify='left').pack(anchor='w',padx=25,pady=(0,8))
+        self.label(self.content,'Studio saves input and output paths, title ID, update and target locally. Restored builds wait for your review and a fresh key selection when required.',10,True,wraplength=650,justify='left').pack(anchor='w',padx=25,pady=(0,8))
+        if self.build_queue.failed:
+            self.label(self.content,'Available to retry · '+self.build_queue.failed.label,11,True,wraplength=650).pack(anchor='w',padx=25,pady=5)
         if self.build_queue.active:
             self.label(self.content,'Running: '+self.build_queue.active.label,12,bold=True).pack(anchor='w',padx=25,pady=8)
             tk.Label(self.content,textvariable=self.stage,bg=bg,fg=muted,wraplength=650,justify='left').pack(anchor='w',padx=25,pady=(0,8))
@@ -249,12 +322,19 @@ class Studio(AnalysisStudio):
         if not self.build_queue.pending and not self.build_queue.active:
             self.label(self.content,'No pending builds. Import a game and choose Add to queue in Build.',11,True,wraplength=650).pack(anchor='w',padx=25,pady=12)
     def edit_queue(self,index,delta):
-        if delta:self.build_queue.move(index,delta)
-        else:self.build_queue.remove(index)
+        try:
+            if delta:self.build_queue.move(index,delta)
+            else:self.build_queue.remove(index)
+        except (OSError, ValueError) as e:
+            return self.queue_problem(e)
         self.show('Queue')
     def retry_queue(self):
         if self.running:return
-        if not self.build_queue.retry_failed():return messagebox.showinfo('Build queue','No failed queued build to retry.')
+        try:
+            if not self.build_queue.retry_failed():
+                return messagebox.showinfo('Build queue','Check for a failed job and free queue space.')
+        except (OSError, ValueError) as e:
+            return self.queue_problem(e)
         self.show('Queue')
     def pause_queue(self):
         self.queue_active=False;self.write('Queue paused; any running build continues.','info')
@@ -264,9 +344,21 @@ class Studio(AnalysisStudio):
         self.queue_active=True;self.advance_queue()
     def advance_queue(self):
         if not self.queue_active or self.running:return
-        item=self.build_queue.take()
-        if item is None:self.queue_active=False;return
-        self.run(item.label,item.work)
+        if not self.build_queue.pending:
+            self.queue_active=False
+            return
+        item=self.build_queue.pending[0]
+        try:
+            work=item.work or self.restore_work(item.selection)
+            if not work or self.running or not self.queue_active:
+                self.queue_active=False
+                return
+            if not self.build_queue.pending or self.build_queue.pending[0] is not item:
+                raise ValueError('Queue changed during review. Resume to check again.')
+            self.build_queue.take()
+        except (OSError, ValueError, RuntimeError) as e:
+            return self.queue_problem(e)
+        self.run(item.label,work)
         if self.page=='Queue':self.show('Queue')
     def page_history(self):
         from fusioncore.history import recent_jobs
@@ -502,12 +594,8 @@ class Studio(AnalysisStudio):
             if not keys:return
         if not messagebox.askyesno('NXFusion 0.76 Build IPA','Build this registered game using the newer pinned backend? First use downloads the reviewed source and dependencies. Close any older NXFusion build first. The new upstream revision is not yet a merged release. Existing games and settings remain.'):return
         game_id=self.selected if any(g['id']==self.selected and g['module']==args[0] for g in self.data['games']) else None
-        def work():
-            job=build(self.base,*args,chip=chip,keys=keys,log=lambda line:self.events.put(('line',line)))
-            ipa=Path(job)/'game.ipa'
-            if game_id and ipa.is_file():self.events.put(('artifact',(game_id,str(ipa))))
-            return ('IPA structure verified; sign and test on your device.',str(job))
-        self.submit_build('Windows IPA · '+(self.vars['Game name'].get() or Path(args[0]).stem),work,enqueue)
+        work=self.build_work('windows',chip,args,keys,game_id)
+        self.submit_build('Windows IPA · '+(self.vars['Game name'].get() or Path(args[0]).stem),work,enqueue,args=args,backend='windows',target=chip)
     def setup_mac077(self):
         if self.running:return
         if not messagebox.askyesno('NXFusion Mac setup','Prepare pinned NXFusion game builder and install Homebrew dependencies? Xcode and Metal must already be installed from Apple.'):return
@@ -541,12 +629,8 @@ class Studio(AnalysisStudio):
             if not keys:return
         target=self.mac_target.get()
         game_id=self.selected if any(g['id']==self.selected and g['module']==args[0] for g in self.data['games']) else None
-        def work():
-            job=build(self.base,*args,target=target,keys=keys,log=lambda line:self.events.put(('line',line)))
-            artifact=Path(job)/('game.ipa' if target=='ios' else 'game.app')
-            if game_id and artifact.exists():self.events.put(('artifact',(game_id,str(artifact))))
-            return ('Package structure verified; device or Mac gameplay test required.',str(job))
-        self.submit_build(target+' · '+(self.vars['Game name'].get() or Path(args[0]).stem),work,enqueue)
+        work=self.build_work('mac',target,args,keys,game_id)
+        self.submit_build(target+' · '+(self.vars['Game name'].get() or Path(args[0]).stem),work,enqueue,args=args,backend='mac',target=target)
     def start_managed_upstream(self,source_sync=False):
         if self.running:return
         args=self.build_inputs(auto=True)
@@ -1045,7 +1129,7 @@ class Studio(AnalysisStudio):
                         except Exception as e:self.write('Artwork metadata: '+str(e),'error')
                         break
                 continue
-            queued=self.build_queue.active is not None
+            queued=not self.queue_error and self.build_queue.active is not None
             if self.companion:self.companion.set_state('complete' if k=='done' else 'failed')
             self.running=False;self.progress.stop()
             if hasattr(self,'analyze') and self.analyze.winfo_exists():self.analyze.configure(state='normal')
@@ -1053,12 +1137,18 @@ class Studio(AnalysisStudio):
                 msg,out=v;self.last_output=out or self.last_output;self.write(msg,'ok');self.status.set('Job complete');self.stage.set('Job complete — review output')
             else:self.write(v,'error');self.status.set('Job failed');self.stage.set('Build stopped — '+v[:180])
             if queued:
-                self.build_queue.finish(k=='done')
+                try:
+                    self.build_queue.finish(k=='done')
+                except (OSError, ValueError) as e:
+                    self.queue_error='Could not record the result. Review build history before restarting Studio. '+str(e)
+                    self.queue_problem(self.queue_error)
                 if k!='done':self.queue_active=False
                 if self.page=='Queue':self.show('Queue')
                 if self.queue_active:self.after_idle(self.advance_queue)
         self.after(100,self.poll)
-    def close(self):
-        if self.build_queue.pending and not messagebox.askyesno('Pending builds','Close Studio and discard pending queue entries?'):return
-        super().close()
+    def destroy(self):
+        self.build_queue.close()
+        if self.companion:
+            network_ui.stop(self)
+        super().destroy()
 if __name__=='__main__':Studio().mainloop()
