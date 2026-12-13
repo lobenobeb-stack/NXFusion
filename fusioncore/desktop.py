@@ -4,12 +4,14 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import sys
 import tkinter as tk
+from tkinter import ttk
 import tkinter.font as tkfont
 
 from PIL import Image, ImageTk
 
 from console_library import ORDERS, filtered_games, has_build, rounded_cover
 from .desktop_art import scene
+from .release import VERSION
 
 FAMILY = {'darwin': 'Helvetica Neue', 'win32': 'Segoe UI'}.get(sys.platform, 'Helvetica')
 FILTERS = ('All games', 'Favorites', 'Built games', 'Not built')
@@ -102,6 +104,7 @@ def navigation(app, bar):
                    bg=bg,fg=fg,cursor='hand2')
     brand.pack(side='left',padx=(26,0))
     brand.bind('<Button-1>',lambda _:app.show('Library'))
+    tk.Label(bar,text=VERSION,bg=bg,fg=muted,font=face(12)).pack(side='left',padx=8)
     tabs=tk.Frame(bar,bg=bg)
     tabs.place(relx=.5,rely=.5,anchor='center')
     for label,page in [('Library','Library'),('Builds','Build'),('Queue','Queue')]:
@@ -597,5 +600,8 @@ def build_page(app, parent):
     Action(line,'Inspect input',app.start_independent_audit,app.palette,active=not native).pack(side='left')
     Action(line,'Open output',app.open_output,app.palette).pack(side='right')
     Action(line,'Build history',lambda:app.show('History'),app.palette).pack(side='right',padx=6)
+    app.style.configure('Image.Horizontal.TProgressbar',troughcolor=field,background=accent,
+                        borderwidth=0,lightcolor=accent,darkcolor=accent,thickness=6)
+    ttk.Progressbar(page,variable=app.build_percent,maximum=100,style='Image.Horizontal.TProgressbar').pack(fill='x',pady=(0,7))
     tk.Label(page,textvariable=app.stage,bg=bg,fg=muted,font=face(14),wraplength=768,
              justify='left').pack(anchor='w')

@@ -4,6 +4,7 @@ from tkinter import ttk, filedialog, messagebox, colorchooser, simpledialog
 from pathlib import Path
 import json, os, sys, shutil, queue, uuid, re, threading, time, platform, random
 from fusioncore import desktop, network_ui
+from fusioncore.release import VERSION
 from fusioncore.build import prepare, fork_build
 from PIL import Image, ImageTk, ImageOps, ImageDraw, ImageFont, ImageEnhance, ImageFilter
 from analysis_studio import Studio as AnalysisStudio
@@ -119,12 +120,13 @@ class Studio(AnalysisStudio):
         import gc
         gc.collect()
         tk.Tk.__init__(self);self.base=Path(base);self.path=self.base/'library.json';self.data=load_state(self.path)
-        self.title('NXFusion | Core Studio 0.78');self.geometry('1200x820');self.minsize(900,650)
+        self.title(f'NXFusion Studio {VERSION}');self.geometry('1200x820');self.minsize(900,650)
         try:
             self.app_icon=ImageTk.PhotoImage(Image.open(Path(__file__).resolve().parent/'assets'/'nxfusion.png'));self.iconphoto(True,self.app_icon)
         except OSError:pass
         self.companion=None;self.online_result=tk.StringVar()
         self.events=queue.Queue();self.running=False;self.queue_active=False;self.last_output=None;self.status=tk.StringVar(value='Ready');self.stage=tk.StringVar(value='Awaiting game input')
+        self.build_percent=tk.DoubleVar(value=0)
         self.queue_error = None
         try:
             self.build_queue = BuildQueue(self.base/'build-queue')
@@ -152,7 +154,7 @@ class Studio(AnalysisStudio):
         modifier='Command' if sys.platform=='darwin' else 'Control'
         self.bind(f'<{modifier}-f>',self.find_game)
         self.bind(f'<{modifier}-o>',lambda _:self.import_game())
-        self.apply_theme();self.set_console(self.data['console_expanded']);self.show('Library');self.bind('<F11>',lambda _:self.toggle_fullscreen());self.bind('<Escape>',lambda _:self.exit_fullscreen());self.write('NXFusion Core initialized. Library artwork and appearance are stored locally.','ok');self.write('Choose Builds to create a package or open Advanced tools for independent analysis.','info');self.poll_id=self.after(100,self.poll);self.protocol('WM_DELETE_WINDOW',self.close);self.bind_all('<MouseWheel>',self.scroll_wheel,add='+');self.bind_all('<Button-4>',self.scroll_wheel,add='+');self.bind_all('<Button-5>',self.scroll_wheel,add='+')
+        self.apply_theme();self.set_console(self.data['console_expanded']);self.show('Library');self.bind('<F11>',lambda _:self.toggle_fullscreen());self.bind('<Escape>',lambda _:self.exit_fullscreen());self.write(f'NXFusion Studio {VERSION} initialized. Library artwork and appearance are stored locally.','ok');self.write('Choose Builds to create a package or open Advanced tools for independent analysis.','info');self.poll_id=self.after(100,self.poll);self.protocol('WM_DELETE_WINDOW',self.close);self.bind_all('<MouseWheel>',self.scroll_wheel,add='+');self.bind_all('<Button-4>',self.scroll_wheel,add='+');self.bind_all('<Button-5>',self.scroll_wheel,add='+')
         if self.queue_error:
             self.write('Queue unavailable. '+self.queue_error, 'error')
         elif self.build_queue.pending or self.build_queue.failed:
@@ -257,7 +259,7 @@ class Studio(AnalysisStudio):
         else:
             self.scroll_canvas=None;getattr(self,'page_'+page.lower())()
     def page_home(self):
-        self.header('Welcome to NXFusion','Core Studio  •  Registered-profile engine 0.78')
+        self.header('Welcome to NXFusion',f'Studio {VERSION}  •  Registered profiles')
         bg,panel,field,accent,fg,muted=self.palette
         hero=tk.Canvas(self.content,height=160,bg=panel,highlightthickness=0);hero.pack(fill='x',padx=25,pady=(0,14))
         def paint(e):
@@ -660,7 +662,7 @@ class Studio(AnalysisStudio):
         def work():
             path,count=inventory(self.base,out,log=lambda line:self.events.put(('line',line)))
             return (f'{count} registered profiles; gameplay not verified.',str(path.parent))
-        self.run('Preparing v0.76 game profile inventory',work)
+        self.run('Preparing registered game profiles',work)
     def start_next_windows(self,enqueue=False):
         if self.running and not enqueue:return
         args=self.build_inputs(auto=True)
@@ -674,7 +676,7 @@ class Studio(AnalysisStudio):
         if is_package:
             keys=filedialog.askopenfilename(title='Select authorized local key file')
             if not keys:return
-        if not messagebox.askyesno('NXFusion 0.76 Build IPA','Build this registered game using the newer pinned backend? First use downloads the reviewed source and dependencies. Close any older NXFusion build first. The new upstream revision is not yet a merged release. Existing games and settings remain.'):return
+        if not messagebox.askyesno(f'NXFusion {VERSION} • Build IPA','Build this registered game for iPhone? First use downloads the reviewed source and dependencies. Close any older NXFusion build first. The new upstream revision is not yet a merged release. Existing games and settings remain.'):return
         game_id=self.selected if any(g['id']==self.selected and g['module']==args[0] for g in self.data['games']) else None
         work=self.build_work('windows',chip,args,keys,game_id)
         self.submit_build('Windows IPA · '+(self.vars['Game name'].get() or Path(args[0]).stem),work,enqueue,args=args,backend='windows',target=chip)
@@ -1182,6 +1184,8 @@ class Studio(AnalysisStudio):
         if self.companion:self.companion.set_state('working')
         self.running=True;self.status.set('Working');self.stage.set(label)
         if hasattr(self,'analyze') and self.analyze.winfo_exists():self.analyze.configure(state='disabled')
+        self.build_percent.set(0)
+        self.progress.configure(mode='indeterminate')
         self.progress.start(15);self.write(label,'info')
         def work():
             try:self.events.put(('done',fn()))
@@ -1202,7 +1206,27 @@ class Studio(AnalysisStudio):
                 continue
             if k=='line':
                 self.write(v)
-                if re.match(r'^(?:\[\d{2}:\d{2}:\d{2}\]\s*)?(?:[✓✗]\s*)?\[\d+/\d+\]',v) or v.startswith(('[Phase]','[Integrity]')):self.stage.set(v[:300])
+                event=re.fullmatch(r'\[(?:RomFS|Integrity)\] (\d{1,20})/(\d{1,20}) bytes \| (.+?) \| ([\d.]+) MiB/s',v)
+                if event:
+                    done,total=map(int,event.group(1,2))
+                    action=event[3]
+                    percent=min(100,100*done/total) if total else 0
+                    self.progress.stop()
+                    self.progress.configure(mode='determinate',value=percent)
+                    self.build_percent.set(percent)
+                    units,unit=('GiB',2**30) if total>=2**30 else ('MiB',2**20)
+                    rate=f'  ·  {event[4]} MiB/s' if action!='Verified' else ''
+                    prefix='RomFS  ·  ' if v.startswith('[RomFS]') else ''
+                    self.stage.set(f'{prefix}{action}  ·  {done/unit:.2f} / {total/unit:.2f} {units}  ·  {percent:.1f}%{rate}')
+                    continue
+                if re.match(r'^(?:\[\d{2}:\d{2}:\d{2}\]\s*)?(?:[✓✗]\s*)?\[\d+/\d+\]',v) or v.startswith(('[Phase]','[Integrity]')):
+                    if str(self.progress['mode'])=='determinate':
+                        if 'unpacking:' in v:
+                            continue
+                        self.build_percent.set(0)
+                        self.progress.configure(mode='indeterminate')
+                        self.progress.start(15)
+                    self.stage.set(v[:300])
                 continue
             if k=='artifact':
                 gid,artifact=v
@@ -1219,7 +1243,7 @@ class Studio(AnalysisStudio):
                 continue
             queued=not self.queue_error and self.build_queue.active is not None
             if self.companion:self.companion.set_state('complete' if k=='done' else 'failed')
-            self.running=False;self.progress.stop()
+            self.running=False;self.progress.stop();self.build_percent.set(0);self.progress.configure(mode='indeterminate')
             if hasattr(self,'analyze') and self.analyze.winfo_exists():self.analyze.configure(state='normal')
             if k=='done':
                 msg,out=v;self.last_output=out or self.last_output;self.write(msg,'ok');self.status.set('Job complete');self.stage.set('Job complete — review output')

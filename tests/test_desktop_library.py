@@ -87,6 +87,28 @@ class Desktop(unittest.TestCase):
         self.settle()
         return self.ui.library_view
 
+    def test_build_progress_is_per_phase(self):
+        from fusioncore.windows_build import integrity_line
+        ui = self.ui
+        ui.show('Build')
+        def log(line):
+            ui.after_cancel(ui.poll_id)
+            ui.events.put(('line',line))
+            ui.poll()
+            ui.update_idletasks()
+        log(integrity_line(1000, 400, 0, 1))
+        self.assertEqual(ui.build_percent.get(),40)
+        self.assertIn('Checking input',ui.stage.get())
+        log('[RomFS] 1073741824/4294967296 bytes | Unpacking | 87.3 MiB/s')
+        self.assertEqual(ui.build_percent.get(),25)
+        self.assertIn('1.00 / 4.00 GiB',ui.stage.get())
+        self.assertIn('87.3 MiB/s',ui.stage.get())
+        log('[14:58:50] [1/6] unpack v262144 · unpacking: 1,073,741,824, 0:30')
+        self.assertEqual(ui.build_percent.get(),25)
+        log('[14:59:24] [2/6] next stage')
+        self.assertEqual(ui.build_percent.get(),0)
+        self.assertIn('next stage',ui.stage.get())
+
     def test_navigation_and_backend(self):
         ui = self.ui
         self.assertIsInstance(ui.library_view, desktop.Library)

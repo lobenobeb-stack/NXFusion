@@ -1,18 +1,23 @@
-# NXFusion Studio candidate notes
+# NXFusion Studio 0.99.0 candidate notes
 
-These development packages retain the existing component versions. Check
+Windows and Mac Studio now share a version. Mobile and individual game updates use separate numbers. Check
 `candidate-report.json` for the exact source commit, build host, files and
 validation performed. In an extracted artifact run `shasum -a 256 -c SHA256SUMS`
-on macOS, or compare `Get-FileHash .\NXFusion-v077-Setup.exe -Algorithm SHA256`
+on macOS, or compare `Get-FileHash .\NXFusion-0.99.0-Setup.exe -Algorithm SHA256`
 with the installer line in SHA256SUMS on Windows.
 
 ## Studio and mobile
 
 - Windows x64 includes a native setup EXE, a ZIP containing that same installer,
   a Studio payload and a complete tracked-source archive. The installer is unsigned.
-- The macOS DMG contains the ad hoc signed Apple Silicon app for macOS 26.6+.
-  It has no Developer ID or notarization. Both launchers use Python 3.12 with
-  Tk. See LAUNCHER-WORKBENCH.md for build setup and recovery.
+- On Apple Silicon, extract `NXFusion-0.99.0-Mac-Studio.zip` and open
+  `Start-NXFusion.command` in its folder. Install Python 3.12 with Tk from
+  python.org first, or use Homebrew python@3.12 and python-tk@3.12.
+- The separate DMG job targets Apple Silicon macOS 13+ for the launcher.
+  Its app uses ad hoc signing without Developer ID or notarization. The launcher
+  target does not change the pinned game compiler requirements. Game builds
+  still need Xcode 27.2, matching Metal tools and the target SDK. The Mac game
+  target is macOS 26.6. See LAUNCHER-WORKBENCH.md for setup and recovery.
 - NXFusion Mobile is built by the separate Mobile workflow. The two Apple test
   IPAs here are standalone diagnostics for iOS 26+. All device packages require
   authorized signing and provisioning. No games, keys or proprietary SDKs ship.
@@ -20,7 +25,29 @@ with the installer line in SHA256SUMS on Windows.
   Confirm build requests at the computer. Host sockets depend on runtime
   support and game protocols. No official matchmaking service is included.
 
-## What changed
+## Build progress and recovery
+
+The percentage covers the current input check or RomFS image. Each image can
+have a different total. A verified image is only one step in building a game.
+The original compiler still handles executable translation, shaders and packaging.
+
+Studio reads raw and Zstandard NUP data in chunks of up to 1 MiB and uses
+the pinned LZ4B block reader. The decoder, metadata, file cache and compiler
+need additional memory. The Windows warning below 512 MiB of available RAM
+is advisory. Close unused applications if the system is paging heavily.
+
+After interrupting an extraction started in 0.99.0, retry the same input.
+The shared build cache keeps a separate partial image under `nup-resume`.
+Studio checks saved entries against the package hashes and can reuse part of
+a raw file. A partially written compressed entry starts again at its beginning.
+Private builds keep checkpoints in their own jobs. Old incomplete work folders
+stay separate. The work drive needs free space for the remaining image, tools
+and later steps. A validated package still requires device testing.
+
+The Windows adapter continues to use the pinned NX2Apple build driver. These
+changes do not resolve the documented Persona 3 Reload iOS memory reservation.
+
+## Other changes
 
 The queue reopens paused. Review the saved paths and target before restarting.
 The launchers check dependencies, detect conflicting package records and check

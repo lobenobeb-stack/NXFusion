@@ -1,8 +1,15 @@
-# NXFusion v0.77 — Windows & Apple Silicon
+# NXFusion Studio 0.99.0 for Windows and Apple Silicon
 
-Start with [UPDATE-077.md](UPDATE-077.md) for the current Studio, registered game build and GitHub Actions setup. Older notes below are retained for historical reference.
+See [candidate setup and recovery](CANDIDATES.md) for the Windows installer,
+Mac launcher and NUP build changes. Studio now shows the current image size,
+transfer rate and verified retry progress. Existing libraries and tool paths
+are retained. This is a development candidate.
 
 See [NVN engine validation](ENGINE-NVN.md) for the optional renderer changes, ARM64 and shader coverage, and hardware checks required before release.
+
+## Earlier versions
+
+[Studio 0.77 notes](UPDATE-077.md)
 
 # NXFusion v0.76 — Registered-profile engine integration
 

@@ -78,7 +78,9 @@ def prepare_window(base, run=subprocess.run):
     # Dispose previous Tk callback cycles on the UI thread.
     gc.collect()
     root = tk.Tk()
-    root.title('NXFusion Studio')
+    import runpy
+    version = runpy.run_path(str(ROOT / 'fusioncore/release.py'))['VERSION']
+    root.title(f'NXFusion Studio {version}')
     root.resizable(False, False)
     root.configure(bg='#111522')
     root.withdraw()

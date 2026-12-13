@@ -1,6 +1,7 @@
 """Build native x64 launchers with LLVM, using generated Win32 import libs and icon resources.
 No SDK or binary redistributables needed. Source is included for reproducibility.
 """
+import runpy
 import argparse,struct,subprocess,tempfile
 from pathlib import Path
 
@@ -31,7 +32,8 @@ def build(root,out,installer=None,clang='clang++',linker='lld-link'):
         for dll,exports in libs.items():
             f=d/(dll+'.def');f.write_text('LIBRARY '+dll+'.dll\nEXPORTS\n'+'\n'.join(exports)+'\n');lib=d/(dll+'.lib');run([linker,'/lib','/def:'+str(f),'/machine:x64','/out:'+str(lib)]);libpaths.append(lib)
         src=root/'windows-launcher'/('installer.cpp' if installer else 'launcher.cpp');obj=d/'launcher.obj';resource=d/'icon.res';resource.write_bytes(res(root/'assets/nxfusion.ico',installer))
-        run([clang,'--target=x86_64-pc-windows-msvc','-O2','-ffreestanding','-fno-exceptions','-fno-rtti','-fno-stack-protector','-c',src,'-o',obj]);run([linker,'/entry:entry','/subsystem:windows','/machine:x64','/nodefaultlib','/dynamicbase','/nxcompat','/out:'+str(out),obj,resource,*libpaths]);return out
+        version=runpy.run_path(str(root/'fusioncore/release.py'))['VERSION']
+        run([clang,f'-DNXFUSION_VERSION=L"{version}"','--target=x86_64-pc-windows-msvc','-O2','-ffreestanding','-fno-exceptions','-fno-rtti','-fno-stack-protector','-c',src,'-o',obj]);run([linker,'/entry:entry','/subsystem:windows','/machine:x64','/nodefaultlib','/dynamicbase','/nxcompat','/out:'+str(out),obj,resource,*libpaths]);return out
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('out');p.add_argument('--payload');a=p.parse_args();build(Path(__file__).resolve().parents[1],a.out,a.payload)

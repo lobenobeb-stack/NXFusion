@@ -1,4 +1,4 @@
-"""NXFusion 0.76: pinned registered-profile Windows backend. No game download."""
+"""NXFusion: pinned registered-profile Windows backend. No game download."""
 import argparse
 import json
 import os
@@ -12,10 +12,12 @@ from pathlib import Path
 from contextlib import contextmanager
 from .build import BuildError, validate_ipa, dump_json
 from .engine import git
+from .release import NAME, VERSION
+from .nup_stream import checkpoint_path
 from .auto_input import detect
 from . import package_identity, mac_reliability as reliability
 from .game_compat import profile, audit, module_check, npdm_id
-from .windows_build import env_for, input_fingerprint, run_stream
+from .windows_build import env_for, input_fingerprint, run_stream, integrity_line
 
 REPO = 'https://github.com/LNPANDY/NX2Apple.git'
 # NX2Apple PR 1901, reviewed patch queue and successful upstream CI; not yet a merged release.
@@ -29,14 +31,18 @@ LEGACY = {'a14', 'a15', 'a16'}
 PACKAGES = ['lz4', 'capstone>=5,<6', 'fonttools', 'nsz', 'zbic', 'backports.zstd', 'zstandard', 'Pillow', 'unicorn', 'PySide6>=6.5']
 
 DRIVER = r'''
-import sys
+import sys, runpy
 from pathlib import Path
+hook, checkpoint = sys.argv[1:3]
+del sys.argv[1:3]
 from nspb_qt.win import driver
 if not Path(driver.__file__).resolve().is_relative_to(Path.cwd().resolve()):
     raise RuntimeError('Unexpected driver location')
 original = driver.patch
 def patch(mod, repo, *args, **kw):
     result = original(mod, repo, *args, **kw)
+    if checkpoint:
+        runpy.run_path(hook)["install"](mod.pack_nup, checkpoint)
     parallel = mod.proc_group.run_parallel
     def serial(items, jobs, *a, **k):
         return parallel(items, 1, *a, **k)
@@ -281,7 +287,7 @@ def catalog(root):
     return entries
 
 
-def memory_status():
+def memory_status(warn=None):
     import ctypes
     from ctypes import wintypes as W
     class Info(ctypes.Structure):
@@ -291,6 +297,8 @@ def memory_status():
     fn.argtypes=[ctypes.POINTER(Info),W.DWORD];fn.restype=W.BOOL
     if not fn(ctypes.byref(info),info.cb):raise ctypes.WinError(ctypes.get_last_error())
     scale=info.PageSize/(1024**3)
+    if warn and info.PhysicalAvailable*scale < .5:
+        warn()
     return f'Commit {info.CommitTotal*scale:.2f}/{info.CommitLimit*scale:.2f} GiB, free RAM {info.PhysicalAvailable*scale:.2f} GiB'
 
 
@@ -302,8 +310,8 @@ def build(base, source, title, version, out, chip='auto', log=print, *, keys=Non
     if source.is_dir() and out.is_relative_to(source):raise BuildError('Output must be outside game input.')
     if chip=='a13':device_policy(Path('.'),'0100000000000000',chip)
     out.mkdir(parents=True,exist_ok=True)
-    job=Path(tempfile.mkdtemp(prefix='fusion076-',dir=out));ipa=job/'game.pending.ipa'; final_ipa=job/'game.ipa'
-    report={'schema':1,'status':'started','adapter_pin':PIN,'upstream_pin':UPSTREAM,'adapter_channel':'reviewed_unmerged_pr_1901','playable_verified':False}
+    job=Path(tempfile.mkdtemp(prefix=NAME+'-Windows-',dir=out));ipa=job/'game.pending.ipa'; final_ipa=job/'game.ipa'
+    report={'schema':1,'status':'started','builder_version':VERSION,'adapter_pin':PIN,'upstream_pin':UPSTREAM,'adapter_channel':'reviewed_unmerged_pr_1901','playable_verified':False}
     cache=None;shared_cache=False
     with (job/'build.log').open('w',encoding='utf-8',buffering=1) as f:
         mutex=threading.Lock()
@@ -315,11 +323,17 @@ def build(base, source, title, version, out, chip='auto', log=print, *, keys=Non
             phase[:]=[label,time.monotonic()]
             emit('[Phase] '+label)
         def hash_progress(bytes_read,files,seconds):
-            emit(f'[Integrity] Read {bytes_read/(1024**3):.2f} GiB, {files} completed files, {seconds:.0f}s')
+            emit(integrity_line(input_size,bytes_read,files,seconds))
         def telemetry():
+            warned=False
+            def warn():
+                nonlocal warned
+                if not warned:
+                    emit('[Warning] Less than 512 MiB RAM available. Close unused apps to reduce paging. Check the byte count before stopping a build.')
+                    warned=True
             while not stop.wait(15):
                 label,started=phase
-                try:mem=memory_status()
+                try:mem=memory_status(warn)
                 except Exception as e:mem='memory unavailable'
                 emit(f'[Heartbeat] {label} · {time.monotonic()-started:.0f}s · {mem} (worker active, not proof of progress)')
         thread=threading.Thread(target=telemetry,daemon=True);thread.start()
@@ -367,10 +381,13 @@ def build(base, source, title, version, out, chip='auto', log=print, *, keys=Non
                 stage('Compiler, linker and Metal preflight')
                 if 'toolchain' not in report:report['toolchain']=preflight(checkout,python,env,emit)
                 stage('Hashing game input for safe cache reuse')
+                input_size=source.stat().st_size if source.is_file() else None
                 manifest=input_fingerprint(source,progress=hash_progress);report['input_manifest']=manifest
                 emit('[Integrity] Initial input hash complete')
                 # Cache is isolated by actual engine, input and explicit device selection.
                 # Keyed package builds use a private job cache, avoiding key-derived cache identity.
+                report['storage']={'output':reliability.storage_check(job,manifest['bytes'],emit),
+                                   'work':reliability.storage_check(slot,manifest['bytes'],emit)}
                 cache=job/'work'
                 if not keys:
                     import hashlib
@@ -382,12 +399,18 @@ def build(base, source, title, version, out, chip='auto', log=print, *, keys=Non
                 cache.mkdir(parents=True,exist_ok=True)
                 report['work_cache']=str(cache)
                 emit('[Work] '+str(cache))
-                cmd=[python,'-u','-c',DRIVER,source,'--title-id',title,'--package',version,'--platform','ios','--keep-extracted','--progress','lines','--work-dir',cache,'--profile-out',cache/'profile','-o',ipa]
+                checkpoint=''
+                if source.suffix.lower()=='.nup':
+                    checkpoint=checkpoint_path(slot if shared_cache else job,manifest,report['engine_head'])
+                    emit('[Phase] Preparing verified NUP extraction')
+                cmd=[python,'-u','-c',DRIVER,Path(__file__).with_name('nup_stream.py'),checkpoint,source,'--title-id',title,'--package',version,'--platform','ios','--keep-extracted','--progress','lines','--work-dir',cache,'--profile-out',cache/'profile','-o',ipa]
                 if keys:cmd+=['-k',Path(keys).resolve()]
                 stage('Running native Windows game builder')
                 def redact(s):emit(s.replace(str(Path(keys).resolve()),'<local key file>') if keys else s)
                 rc=run_stream(cmd,checkout/'frontend-qt',env,redact)
                 report['exit_code']=rc;emit(f'Build exit code: {rc}')
+                if rc & 0xffffffff in (0xc0000017,0xc000012d):
+                    raise BuildError('Windows reported a memory allocation failure. Close unused apps, check free disk space for paging, then retry the same input.')
                 if rc or not ipa.is_file():raise BuildError('Builder failed; no validated IPA. Keep the work cache for retry.')
                 stage('Rechecking input integrity after build')
                 if input_fingerprint(source,progress=hash_progress)!=manifest:raise BuildError('Game input changed during compilation.')
@@ -415,8 +438,8 @@ def inventory(base,out,log=print):
     with lock(slot):
         _,_,_,root,_=prepare(base,log)
         entries=catalog(root);dest=Path(out).resolve();dest.mkdir(parents=True,exist_ok=True)
-        dump_json(dest/'NXFusion-v076-profiles.json',{'engine':PIN,'profile_count':len(entries),'profiles':entries,'note':'Registered profiles only; no device gameplay verification.'})
-        return dest/'NXFusion-v076-profiles.json',len(entries)
+        dump_json(dest/f'{NAME}-profiles.json',{'engine':PIN,'profile_count':len(entries),'profiles':entries,'note':'Registered profiles only; no device gameplay verification.'})
+        return dest/f'{NAME}-profiles.json',len(entries)
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)

@@ -33,7 +33,7 @@ def read_report(root):
         return {}
     candidates = []
     for p in out.iterdir():
-        if not p.name.startswith('fusion077-mac-') or p.is_symlink() or not p.is_dir():
+        if not (p.name.startswith('fusion077-mac-') or p.match('NXFusion-*-Mac-*')) or p.is_symlink() or not p.is_dir():
             continue
         r = p/'build-report.json'
         try:

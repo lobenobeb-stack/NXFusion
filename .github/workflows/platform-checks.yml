@@ -20,13 +20,86 @@ jobs:
           $env:Path = "C:\Program Files\LLVM\bin;$env:Path"
           python -m ci.package_release --windows --out dist
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Expand-Archive dist/NXFusion-v077-Full-Studio-Source.zip "$env:RUNNER_TEMP\Studio"
+          Expand-Archive dist/NXFusion-0.99.0-Full-Studio-Source.zip "$env:RUNNER_TEMP\Studio"
           Set-Location "$env:RUNNER_TEMP\Studio"
-          python -m unittest tests.test_studio_network.StudioNetwork tests.test_queue_recovery tests.test_desktop_library -v
+          python -m unittest tests.test_studio_network.StudioNetwork tests.test_queue_recovery tests.test_desktop_library tests.test_nup_stream -v
       - run: python -m ci.candidate_evidence windows
       - uses: actions/upload-artifact@v4
         with:
-          name: NXFusion-Windows-installer
+          name: NXFusion-0.99.0-Windows-installer
+          path: dist/
+          if-no-files-found: error
+  nup-images:
+    name: Compare NUP output with both pinned packers
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/checkout@v4
+        with:
+          repository: seedds/nxnative
+          ref: deeec402621afe71da9770e8b51f3efbd8186f18
+          path: pins/windows
+          sparse-checkout: |
+            scripts
+            dm/tools
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: seedds/nxnative
+          ref: e8d2567d3dd701c332b00a2ec93dfd542aecb2df
+          path: pins/apple
+          sparse-checkout: |
+            scripts
+            dm/tools
+          persist-credentials: false
+      - run: |
+          python -m pip install lz4 backports.zstd
+          python -m unittest tests.test_nup_stream -v
+          python -m ci.nup_compat pins/windows
+          python -m ci.nup_compat pins/apple
+  mac-launcher:
+    name: Mac Studio command launcher
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          bash -n Start-NXFusion.command
+          python -m ci.package_release --out dist
+          python -m ci.candidate_evidence mac-launcher
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NXFusion-0.99.0-Mac-Studio
+          path: dist/
+          if-no-files-found: error
+  mac-dmg:
+    name: Cross-compile Apple Silicon launcher and verify DMG
+    runs-on: macos-15-intel
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m ci.mac_release --out dist
+          python -m ci.candidate_evidence mac-dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NXFusion-0.99.0-macOS-arm64
           path: dist/
           if-no-files-found: error
   apple:
@@ -55,6 +128,6 @@ jobs:
       - run: python -m ci.candidate_evidence apple
       - uses: actions/upload-artifact@v4
         with:
-          name: NXFusion-macOS-and-GPU-diagnostic
+          name: NXFusion-0.99.0-macOS-and-GPU-diagnostic
           path: dist/
           if-no-files-found: error
