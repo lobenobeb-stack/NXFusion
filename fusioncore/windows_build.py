@@ -18,7 +18,7 @@ def status(root):
         raise BuildError('Checkout does not contain reviewed Windows source revision '+PIN)
     return {'source':REPO,'base_commit':PIN,'head':head,'dirty':bool(git(root,'status','--porcelain')),'branch':git(root,'rev-parse','--abbrev-ref','HEAD'),'path':str(root)}
 
-def setup(dest,reference=None,log=print):
+def setup(dest,reference=None,log=print,*,gpu_astc=False):
     import shutil
     dest=Path(dest).resolve()
     if dest.exists():raise BuildError('Destination exists; nothing overwritten.')
@@ -35,6 +35,10 @@ def setup(dest,reference=None,log=print):
         git(temp,'checkout','-b',BRANCH,'FETCH_HEAD',log=log)
         result=status(temp)
         if result['head']!=PIN or result['dirty']:raise BuildError('Checkout integrity failed')
+        if gpu_astc:
+            from .nvn_gpu_patch import install
+            install(temp)
+            log('[Windows source] Reviewed GPU texture hook installed; runtime CPU fallback retained.')
         if dest.exists():raise BuildError('Destination appeared during setup; refusing to overwrite')
         temp.rename(dest);log('[Windows source] Ready. Original license retained.')
         return status(dest)
@@ -124,7 +128,24 @@ def cache_path(out,source,title,version,info,manifest,job,toolchain=None,keys=Fa
         suffix='-'+hashlib.sha256(json.dumps(toolchain,sort_keys=True).encode('utf-8')).hexdigest()[:16]
     return out/'work-cache'/f'{title}-{version}-{info["head"][:12]}-{path_id}-{manifest["sha256"][:24]}{suffix}' 
 
-def build(root,source,title,version,out,keys=None,workers=1,experimental=False,log=print):
+def verify_gpu_setting(ipa):
+    """Check the bundled setting rather than assuming the driver copied it."""
+    import zipfile
+    with zipfile.ZipFile(ipa) as z:
+        files=[i for i in z.infolist() if re.fullmatch(r'Payload/[^/]+\.app/dm/env\.txt',i.filename)]
+        if len(files)!=1 or files[0].file_size>65536:
+            raise BuildError('GPU texture setting missing or ambiguous in IPA')
+        content=z.read(files[0]).decode('utf-8')
+        values=[]
+        for line in content.splitlines():
+            key,sep,value=line.partition('#')[0].partition('=')
+            if sep and key.strip()=='DM_FUSION_GPU_ASTC':
+                values.append(value.strip())
+        if values!=['1']:
+            raise BuildError('GPU texture setting missing or conflicting in IPA')
+
+
+def build(root,source,title,version,out,keys=None,workers=1,experimental=False,log=print,*,gpu_astc=None):
     root=Path(root).resolve();source=Path(source).resolve();out=Path(out).resolve()
     if sys.platform!='win32':raise BuildError('This local build route targets Windows; use the Mac fork on Apple Silicon.')
     if not re.fullmatch(r'[0-9A-Fa-f]{16}',title) or not re.fullmatch(r'v\d+',version):raise BuildError('Enter actual title ID and version')
@@ -138,6 +159,10 @@ def build(root,source,title,version,out,keys=None,workers=1,experimental=False,l
     report={'schema':1,'engine':info,'title_id':title,'version':version,'profile_status':state,'experimental_allowed':bool(experimental),'playable_verified':False,'status':'started','workers':workers}
     from .renderer_audit import audit
     report['renderer_source']=audit(root)
+    reviewed_gpu=report['renderer_source'].get('opt_in_gpu_hook_source_present',False)
+    enable_gpu=reviewed_gpu if gpu_astc is None else bool(gpu_astc)
+    report['gpu_texture']={'requested':enable_gpu,'hook_verified':reviewed_gpu,
+                           'bundled_setting_verified':False,'device_execution_verified':False}
     env=env_for(workers)
     # Stable work cache per source, version and runtime revision.
     # Prevent concurrent writes to the same build cache.
@@ -157,6 +182,8 @@ def build(root,source,title,version,out,keys=None,workers=1,experimental=False,l
             if report['game_input_audit']['blockers']:raise BuildError('; '.join(report['game_input_audit']['blockers']))
             emit('[Game compatibility] '+report['game_input_audit']['status'])
             if state!='exact_version_listed' and not experimental:raise BuildError('Version not explicitly listed in this runtime. Enable experimental build only if you accept an untested profile.')
+            if enable_gpu and not reviewed_gpu:
+                raise BuildError('GPU texture mode requires the reviewed source hook; prepare a GPU-enabled Windows checkout')
             emit('[Preflight] Checking native Windows dependencies')
             if doctor(root,emit,workers):raise BuildError('Windows dependency check failed; review build.log')
             from .windows_preflight import preflight
@@ -173,8 +200,12 @@ def build(root,source,title,version,out,keys=None,workers=1,experimental=False,l
                 cfg=root/'win'/'toolchain.json'
                 if cfg.is_file():toolchain['config_sha256']=hashlib.sha256(cfg.read_bytes()).hexdigest()
                 toolchain['tool_stats']={k:[Path(v).stat().st_size,Path(v).stat().st_mtime_ns] for k,v in toolchain.items() if k in ('clang','linker','metal','metallib') and Path(v).is_file()}
-            cache=cache_path(out,source,title,version,info,manifest,job,toolchain,keys is not None).resolve();lock=cache/'.nxfusion-build-lock'
-            report['cache_policy']='isolated_dirty_engine' if info['dirty'] else 'isolated_keyed_input' if keys is not None else 'content_addressed'
+            cache=cache_path(out,source,title,version,info,manifest,job,toolchain,keys is not None).resolve()
+            if enable_gpu:
+                # Never reuse stock or differently patched runtime objects.
+                cache=job/'work'
+            lock=cache/'.nxfusion-build-lock'
+            report['cache_policy']='isolated_gpu_build' if enable_gpu else 'isolated_dirty_engine' if info['dirty'] else 'isolated_keyed_input' if keys is not None else 'content_addressed'
             lock.parent.mkdir(parents=True,exist_ok=True)
             try:lock.mkdir()
             except FileExistsError:raise BuildError('Build cache locked by another build or interrupted run; inspect before removing the lock') from None
@@ -182,6 +213,11 @@ def build(root,source,title,version,out,keys=None,workers=1,experimental=False,l
             cmd=[sys.executable,'-u',root/'win/build_ipa_windows.py',source,'--title-id',title,'--package',version,'--platform','ios','--progress','lines','--no-split-data','-o',ipa]
             cmd+=['--work-dir',cache]
             if keys:cmd+=['-k',Path(keys).resolve()]
+            if enable_gpu:
+                setting=job/'gpu-texture.env'
+                setting.write_text('DM_FUSION_GPU_ASTC=1\n',encoding='ascii')
+                cmd+=['--env-file',setting]
+                emit('[Renderer] GPU texture conversion requested; native BC and CPU fallback remain available.')
             # For a known profile of another version, let the runtime derive the
             # profile rather than force replacement. For a wholly unknown title,
             # allow the documented provisional path only after explicit opt-in.
@@ -196,7 +232,11 @@ def build(root,source,title,version,out,keys=None,workers=1,experimental=False,l
             exefs=cache/'extract'/version/'ExeFS'
             report['extracted_module_checks']=module_check(exefs,registered) if registered and exefs.is_dir() else []
             if any(x['status']!='match' for x in report['extracted_module_checks']):raise BuildError('Extracted modules do not match registered profile; output not accepted.')
-            report['ipa']=validate_ipa(ipa);report['status']='ipa_structurally_valid'
+            report['ipa']=validate_ipa(ipa)
+            if enable_gpu:
+                verify_gpu_setting(ipa)
+                report['gpu_texture']['bundled_setting_verified']=True
+            report['status']='ipa_structurally_valid'
             from .artwork import export_build_icon
             report['library_icon']=export_build_icon(job,cache,version)
             emit('[Output] IPA structure passed; signing and device gameplay remain unverified.')

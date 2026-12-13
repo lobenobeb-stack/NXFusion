@@ -123,3 +123,17 @@ preserving pixels outside the scissor and geometry. The Metal readback fixture
 checks a clipped quad and rejects malformed geometry before encoding.
 This fixed-shader overwrite path is an independent primitive, not a guest
 command-stream decoder or general vertex/fragment shader translator.
+
+### Windows build integration
+
+The existing Studio Windows source setup offers an optional GPU texture hook
+for a new pinned checkout. The equivalent CLI setup option is `--gpu-astc`.
+Local builds automatically request the GPU conversion only when the source
+audit recognizes the reviewed hook. The CLI build option `--no-gpu-astc`
+retains the stock runtime setting. Explicitly requesting the GPU route on an
+unrecognized checkout fails closed. GPU-enabled builds use isolated work
+directories and pass the setting through the pinned Windows driver's
+`--env-file` interface. NXFusion verifies that the produced IPA actually
+contains the requested setting before marking it structurally valid. This
+does not prove that the shader ran on the phone; runtime capability checks
+and the original CPU fallback remain in place.
