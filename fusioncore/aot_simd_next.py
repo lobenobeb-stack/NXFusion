@@ -1,6 +1,15 @@
 """Reviewed scalar FP and integer SIMD encodings for bounded A64 translation."""
 from .a64 import TranslationError
 
+_LANES = {
+    0x0e209c00: 'mul', 0x0e209400: 'mla', 0x2e209400: 'mls',
+    0x0e206c00: 'smin', 0x0e206400: 'smax', 0x2e206c00: 'umin', 0x2e206400: 'umax',
+    0x0e203400: 'cmgt', 0x2e208c00: 'cmeq', 0x2e203400: 'cmhi',
+    0x0e203c00: 'cmge', 0x2e203c00: 'cmhs', 0x0e208c00: 'cmtst',
+}
+_SELECT = {0x2e601c00: 'bsl', 0x2ea01c00: 'bit', 0x2ee01c00: 'bif'}
+_VECTOR_FP = {0x0e20d400: 0, 0x0ea0d400: 1, 0x2e20dc00: 2, 0x2e20fc00: 3}
+
 def emit_simd(w):
     rd=w&31;rn=(w>>5)&31;rm=(w>>16)&31
     unary=w&0xfffffc00
@@ -30,10 +39,25 @@ def emit_simd(w):
             n=8 if w&(1<<22) else 4
             return f'if(!fusion_simd::floating(s.vec,{rd},{rn},{rm},{n},{op}))return 6;'
     logic=w&0xbfe0fc00
+    width = 16 if w & (1 << 30) else 8
+    if logic in _SELECT:
+        # Bit selection operates on whole 64-bit words, independent of lane type.
+        return f'fusion_simd::neon<fusion_simd::Neon::{_SELECT[logic]},{width},8>(s.vec,{rd},{rn},{rm});'
+    fp = _VECTOR_FP.get(w & 0xbfa0fc00)
+    if fp is not None:
+        if width == 8 and w & (1 << 22):
+            raise TranslationError('Reserved single-lane double vector operation')
+        return f'if(!fusion_simd::vector_fp<{types},{width}>(s.vec,{rd},{rn},{rm},{fp}))return 6;'
     if logic in (0x0e201c00,0x0ea01c00,0x2e201c00):
         op=(0x0e201c00,0x0ea01c00,0x2e201c00).index(logic);n=16 if w&(1<<30) else 8
         return f's.vec.integer({rd},{rn},{rm},{n},1,{op});'
     arith=w&0xbf20fc00
+    if arith in _LANES:
+        lane = 1 << ((w >> 22) & 3)
+        name = _LANES[arith]
+        if lane == 8 and (width == 8 or not name.startswith('cm')):
+            raise TranslationError('Reserved integer vector lane size')
+        return f'fusion_simd::neon<fusion_simd::Neon::{name},{width},{lane}>(s.vec,{rd},{rn},{rm});'
     if arith in (0x0e208400,0x2e208400):
         n=16 if w&(1<<30) else 8;lane=1<<((w>>22)&3)
         if lane==8 and n==8:raise TranslationError('Reserved 64-bit single-lane vector arithmetic')
