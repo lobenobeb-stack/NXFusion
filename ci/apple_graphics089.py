@@ -35,7 +35,7 @@ def digest(path):
 
 def generate_sources(dest):
     from fusioncore.nvn_gpu_patch import hook_source, shader_source
-    from fusioncore.shader import emit_msl
+    from fusioncore.shader import emit_msl, emit_fragment_msl
     # Build exactly the MSL embedded in the pinned renderer, including its
     # BC interpolation rounding and the single-subset BC7 entry point.
     nvn = dest / 'nvn.metal'
@@ -54,6 +54,15 @@ def generate_sources(dest):
         {'id': 'v10', 'op': 'sub', 'a': 'v8', 'b': 'v7'},
         {'id': 'v11', 'op': 'select', 'condition': 'v9', 'a': 'v10', 'b': 'v7'}],
         'result': 'v11'}), encoding='utf-8')
+    fragment=dest / 'fragment.metal'
+    fragment.write_text(emit_fragment_msl({'ops':[
+        {'id':'v0','op':'texel','slot':0,'channel':0},
+        {'id':'v1','op':'texel','slot':0,'channel':2},
+        {'id':'v2','op':'texel','slot':0,'channel':1},
+        {'id':'v3','op':'texel','slot':0,'channel':3},
+        {'id':'v4','op':'const','value':1},
+        {'id':'v5','op':'sub','a':'v4','b':'v0'}],
+        'result':['v5','v1','v2','v3']}),encoding='utf-8')
     # Compile the inserted Objective-C code with the upstream C ABI. This
     # checks the hook independently of the game's profile and Metal 4 host.
     hook = dest / 'nvn-hook.m'
@@ -68,7 +77,7 @@ extern uint32_t bc_soft_target(uint32_t, int *);
 extern int bc_soft_out_block(uint32_t, const uint8_t *, uint8_t *, size_t);
 #define MLOG(...) fprintf(stderr, __VA_ARGS__)
 """ + hook_source(), encoding='utf-8')
-    return nvn, compute, hook
+    return nvn, compute, hook, fragment
 
 
 def validate(out):
@@ -91,8 +100,8 @@ def validate(out):
                     'metal_version': capture('xcrun', '--sdk', sdk, 'metal', '--version'), 'outputs': {}}
             report['sdks'][sdk] = info
             save()
-            nvn, compute, hook = generate_sources(dest)
-            for source in [*(ROOT / 'native' / name for name in SHADERS), nvn, compute]:
+            nvn, compute, hook, fragment = generate_sources(dest)
+            for source in [*(ROOT / 'native' / name for name in SHADERS), nvn, compute, fragment]:
                 air = dest / (source.stem + '.air')
                 library = dest / (source.stem + '.metallib')
                 for stale in (air, library):

@@ -193,3 +193,15 @@ borders and rejection of malformed later draws. The decoded descriptors
 are an original host API, not Nintendo's binary command format. This
 reduces render-pass setup by construction for a valid batch; measured
 gameplay speed, guest command decoding and full NVN/NVN2 are unverified.
+
+### Programmable indexed fragment shader subset
+
+The original scalar shader IR supports a fragment stage with four output
+channels, interpolated UV inputs and one sampled 2D source. The indexed
+Metal bridge accepts a trusted generated fragment library on the same
+device, with no silent fallback when its indexed pipeline fails. The Apple
+SDK workflow compiles generated MSL; the GPU fixture checks rendered
+pixel values. Existing fixed and compute APIs remain available.
+CLI: `python -m fusioncore shader-ir input.json --stage fragment --out shader.metal`.
+This is original programmable IR lowering, not NVN/NVN2 binary instruction
+decoding or commercial game boot.

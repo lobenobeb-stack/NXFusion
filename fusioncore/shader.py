@@ -13,10 +13,19 @@ def emit_msl(ir):
     Comparisons produce float 0 or 1; select chooses a for nonzero condition,
     b otherwise. Arithmetic follows Metal float semantics, not guest FP flags.
     """
+    return _emit(ir,fragment=False)
+
+
+def emit_fragment_msl(ir):
+    """Bounded scalar fragment SSA; four output channels, UV, one sampled texture."""
+    return _emit(ir,fragment=True)
+
+
+def _emit(ir, *, fragment):
     if (not isinstance(ir, dict) or set(ir) != {'ops', 'result'} or
             not isinstance(ir['ops'], list) or len(ir['ops']) > 512):
         raise ValueError('Expected bounded shader IR')
-    seen = {'input'}
+    seen = {'u','v'} if fragment else {'input'}
     definitions = []
     infix = {'add': '+', 'sub': '-', 'mul': '*', 'div': '/'}
     unary = {'abs': 'fabs', 'sqrt': 'sqrt', 'rsqrt': 'rsqrt', 'saturate': 'saturate',
@@ -42,12 +51,12 @@ def emit_msl(ir):
             expr = f'{float(x):.9e}f'
         elif kind == 'load' and fields == {'slot'}:
             slot = op['slot']
-            if type(slot) is not int or not 3 <= slot <= 30:
+            if fragment or type(slot) is not int or not 3 <= slot <= 30:
                 raise ValueError('Invalid read-only buffer binding')
             expr = f'src{slot}[tid]'
         elif kind == 'texel' and fields == {'slot', 'channel'}:
             texture, channel = op['slot'], op['channel']
-            if (type(texture) is not int or not 0 <= texture <= 15 or
+            if (type(texture) is not int or not 0 <= texture <= (0 if fragment else 15) or
                     type(channel) is not int or not 0 <= channel <= 3):
                 raise ValueError('Invalid texture binding or channel')
             expr = f'pixel{texture}[{channel}]'
@@ -79,11 +88,14 @@ def emit_msl(ir):
         definitions.append((dst, expr, refs, slot, texture))
 
     result = ir['result']
-    if not isinstance(result, str) or result not in seen:
+    if fragment:
+        if not isinstance(result,list) or len(result)!=4 or any(not isinstance(x,str) or x not in seen for x in result):
+            raise ValueError('Expected four defined fragment output channels')
+    elif not isinstance(result, str) or result not in seen:
         raise ValueError('Undefined shader result')
     # Validate even unused instructions above. Emit only the reachable graph,
     # so an unused load never adds a resource requirement to the pipeline.
-    live = {result}
+    live = set(result) if fragment else {result}
     slots = set()
     textures = set()
     body = []
@@ -95,6 +107,22 @@ def emit_msl(ir):
             if texture is not None:
                 textures.add(texture)
             body.append(f'    float {dst} = {expr};')
+    if fragment:
+        lines=['#include <metal_stdlib>', 'using namespace metal;',
+               'struct FusionNvnVertexOut { float4 position [[position]]; float2 uv; };',
+               'fragment float4 fusion_nvn_program_fragment(FusionNvnVertexOut in [[stage_in]],',
+               '    texture2d<float> source [[texture(0)]], sampler nearestSampler [[sampler(0)]],',
+               '    constant uint2& params [[buffer(0)]]) {']
+        if 'u' in live:lines.append('    float u = in.uv.x;')
+        if 'v' in live:lines.append('    float v = in.uv.y;')
+        if textures:lines.append('    float4 pixel0 = source.sample(nearestSampler, in.uv, level(float(params.x)));')
+        lines.extend(reversed(body))
+        lines.extend(['    float4 value = float4('+', '.join(result)+');',
+                      '    const float channels[] = {value.r,value.g,value.b,value.a,0.0f,1.0f};',
+                      '    float4 output;',
+                      '    for (uint i=0;i<4;++i) output[i]=channels[min((params.y>>(i*3))&7u,5u)];',
+                      '    return output;', '}', ''])
+        return '\n'.join(lines)
     args = ['device const float* src [[buffer(0)]]', 'device float* dst [[buffer(1)]]',
             'constant uint& count [[buffer(2)]]']
     args.extend(f'device const float* src{i} [[buffer({i})]]' for i in sorted(slots))

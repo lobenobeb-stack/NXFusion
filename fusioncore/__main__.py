@@ -92,7 +92,7 @@ def main():
     for opt in ('clang','linker','sdk','out'):gpu.add_argument('--'+opt,type=Path,required=True)
     t = sub.add_parser('texture',help='Decode linear BC1–BC5 blocks or offline ASTC encode BC1–BC3')
     t.add_argument('source',type=Path);t.add_argument('--format',choices=['bc1','bc2','bc3','bc4','bc5'],required=True);t.add_argument('--width',type=int,required=True);t.add_argument('--height',type=int,required=True);t.add_argument('--out',type=Path,required=True);t.add_argument('--astcenc',type=Path);t.add_argument('--srgb',action='store_true');t.add_argument('--native-decoder',type=Path,help='Explicitly selected compiled C++ fusion_texture helper')
-    sh=sub.add_parser('shader-ir',help='Emit MSL from limited custom compute IR, not NVN2');sh.add_argument('source',type=Path);sh.add_argument('--out',type=Path,required=True)
+    sh=sub.add_parser('shader-ir',help='Emit MSL from bounded original compute or fragment IR, not NVN2');sh.add_argument('source',type=Path);sh.add_argument('--out',type=Path,required=True);sh.add_argument('--stage',choices=['compute','fragment'],default='compute')
     es=sub.add_parser('engine-setup',help='Create a pinned local NXNative-derived development branch')
     es.add_argument('--dest',type=Path,required=True);es.add_argument('--from-checkout',type=Path)
     ei=sub.add_parser('engine-status',help='Inspect local runtime provenance');ei.add_argument('engine',type=Path)
@@ -281,9 +281,11 @@ def main():
                 with a.out.open('xb') as f:Image.frombytes('RGBA',(a.width,a.height),pixels).save(f,format='PNG')
             print(f'Texture output: {a.out}')
         elif a.command=='shader-ir':
-            from .shader import emit_msl
+            from .shader import emit_msl,emit_fragment_msl
             if a.source.stat().st_size>1024*1024:raise ValueError('Shader IR input too large')
-            with a.out.open('x',encoding='utf-8') as f:f.write(emit_msl(json.loads(a.source.read_text())))
+            emitter=emit_fragment_msl if a.stage=='fragment' else emit_msl
+            generated=emitter(json.loads(a.source.read_text()))
+            with a.out.open('x',encoding='utf-8') as f:f.write(generated)
             print(f'MSL source: {a.out}')
         else:
             print(json.dumps(diagnose(a.log.read_text(encoding='utf-8', errors='replace')), indent=2))

@@ -48,7 +48,15 @@ struct PreparedDraw {
     id<MTLDepthStencilState> _depthStates[8][2];
 }
 - (instancetype)initWithLibrary:(id<MTLLibrary>)library error:(NSError**)error {
+    return [self initWithLibrary:library fragmentLibrary:nil error:error];
+}
+- (instancetype)initWithLibrary:(id<MTLLibrary>)library
+        fragmentLibrary:(id<MTLLibrary>)fragmentLibrary error:(NSError**)error {
     if (error) *error = nil;
+    if (!library || (fragmentLibrary && fragmentLibrary.device!=library.device)) {
+        reject(error, @"Missing library or mismatched fragment device");
+        return nil;
+    }
     if (!(self = [super init])) return nil;
     MTLRenderPipelineDescriptor* descriptor = [MTLRenderPipelineDescriptor new];
     descriptor.vertexFunction = [library newFunctionWithName:@"fusion_nvn_triangle"];
@@ -74,7 +82,13 @@ struct PreparedDraw {
     color.sourceRGBBlendFactor = MTLBlendFactorOne;
     _premultiplied = [library.device newRenderPipelineStateWithDescriptor:descriptor error:nullptr];
     descriptor.vertexFunction = [library newFunctionWithName:@"fusion_nvn_indexed_vertex"];
-    descriptor.fragmentFunction = [library newFunctionWithName:@"fusion_nvn_indexed_color"];
+    descriptor.fragmentFunction = fragmentLibrary ?
+        [fragmentLibrary newFunctionWithName:@"fusion_nvn_program_fragment"] :
+        [library newFunctionWithName:@"fusion_nvn_indexed_color"];
+    if (fragmentLibrary && (!descriptor.vertexFunction || !descriptor.fragmentFunction)) {
+        reject(error, @"Missing programmable indexed shader");
+        return nil;
+    }
     color.blendingEnabled = NO;
     if (descriptor.vertexFunction && descriptor.fragmentFunction) {
         _indexed = [library.device newRenderPipelineStateWithDescriptor:descriptor error:nullptr];
@@ -98,6 +112,10 @@ struct PreparedDraw {
                 _depthStates[fn][w]=[library.device newDepthStencilStateWithDescriptor:ds];
             }
         }
+    }
+    if (fragmentLibrary && !_indexed) {
+        reject(error, @"Programmable indexed pipeline compilation failed");
+        return nil;
     }
     MTLSamplerDescriptor* sampler = [MTLSamplerDescriptor new];
     sampler.minFilter = sampler.magFilter = MTLSamplerMinMagFilterNearest;

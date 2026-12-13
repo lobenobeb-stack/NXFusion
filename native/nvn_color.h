@@ -34,6 +34,9 @@ typedef struct FXNvnDrawCommand {
 @interface FXNvnColorPass : NSObject
 - (instancetype)init NS_UNAVAILABLE;
 - (instancetype)initWithLibrary:(id<MTLLibrary>)library error:(NSError**)error;
+// Trusted generated fragment library, same device and indexed stage ABI.
+- (instancetype)initWithLibrary:(id<MTLLibrary>)library
+        fragmentLibrary:(id<MTLLibrary>)fragmentLibrary error:(NSError**)error;
 - (BOOL)encode:(id<MTLCommandBuffer>)command
         source:(id<MTLTexture>)source destination:(id<MTLTexture>)destination
         level:(uint32_t)level x:(uint32_t)x y:(uint32_t)y
