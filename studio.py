@@ -166,7 +166,7 @@ class Studio(AnalysisStudio):
                 direction=-1 if getattr(event,'num',None)==4 or getattr(event,'delta',0)>0 else 1
                 return self.library_view.move(direction)
             return
-        canvas=getattr(self,'scroll_canvas',None)
+        canvas=self.library_view.canvas if self.page=='Library' and self.library_view else getattr(self,'scroll_canvas',None)
         if canvas is None or not canvas.winfo_exists():return
         n=getattr(event,'num',None);delta=getattr(event,'delta',0)
         direction=-1 if n==4 or delta>0 else 1 if n==5 or delta<0 else 0
@@ -236,6 +236,7 @@ class Studio(AnalysisStudio):
         self.label(self.content,'Queued jobs retain their confirmed settings in memory only. Closing Studio discards pending jobs; key files are never stored in queue history.',10,True,wraplength=650,justify='left').pack(anchor='w',padx=25,pady=(0,8))
         if self.build_queue.active:
             self.label(self.content,'Running: '+self.build_queue.active.label,12,bold=True).pack(anchor='w',padx=25,pady=8)
+            tk.Label(self.content,textvariable=self.stage,bg=bg,fg=muted,wraplength=650,justify='left').pack(anchor='w',padx=25,pady=(0,8))
         for i,item in enumerate(self.build_queue.pending):
             row=tk.Frame(self.content,bg=panel,padx=14,pady=9);row.pack(fill='x',padx=25,pady=3)
             self.label(row,str(i+1)+'  ·  '+item.label,11,bold=True,bg=panel,wraplength=420,justify='left').pack(side='left')
