@@ -849,7 +849,23 @@ class Studio(AnalysisStudio):
         self.diagnostics_button=self.button(buttons,'Check tools',self.check_tools,True);self.diagnostics_button.pack(side='left',pady=10)
         self.button(buttons,'Refresh report',self.refresh_diagnostics).pack(side='left',padx=8)
         self.button(buttons,'Analyze guest log',self.pick_log).pack(side='left')
+        self.button(f,'Import gameplay trace',self.import_gameplay_trace).pack(anchor='w',pady=4)
         self.refresh_diagnostics()
+    def import_gameplay_trace(self):
+        if self.running:return
+        from fusioncore.gameplay_profile import profile,load_metadata
+        trace=filedialog.askopenfilename(title='Select NVN frame telemetry',filetypes=[('TSV','*.tsv'),('All files','*')])
+        if not trace:return
+        meta=filedialog.askopenfilename(title='Select capture metadata JSON',filetypes=[('JSON','*.json')])
+        if not meta:return
+        out=filedialog.asksaveasfilename(title='Save gameplay report',defaultextension='.json',filetypes=[('JSON','*.json')])
+        if not out:return
+        def work():
+            report=profile(trace,load_metadata(meta))
+            with Path(out).open('x',encoding='utf-8') as f:json.dump(report,f,indent=2,allow_nan=False)
+            self.events.put(('line',json.dumps(report,indent=2)))
+            return ('Gameplay trace analyzed: '+report['capture_quality'],str(Path(out).parent))
+        self.run('Analyzing gameplay telemetry',work)
     def refresh_diagnostics(self):
         from fusioncore.diagnostics077 import snapshot
         if self.page!='Diagnostics':return
