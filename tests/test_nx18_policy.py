@@ -1,7 +1,7 @@
-import sys, tempfile, unittest
+import json, sys, tempfile, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from nx18_policy import auto_engine, nx18_input, check_target
+from nx18_policy import auto_engine, nx18_input, check_target, identification_report
 
 class NX18Tests(unittest.TestCase):
     def setUp(self):
@@ -34,4 +34,41 @@ class NX18Tests(unittest.TestCase):
         with self.assertRaises(ValueError): check_target('nx18-x2-release','0400F2C0115B6001','auto','false')
         with self.assertRaises(ValueError): check_target('nx18-x2-release','0400380020056000','1','false')
         check_target('nxfusion','0400F2C0115B6001','1','false')
+
+    def test_sonic_does_not_route_unrelated_title(self):
+        for title in ('', '0100183010F12000', '0400380020056000'):
+            with self.subTest(title=title), self.assertRaises(ValueError):
+                auto_engine('a20', title, 'v720896', 'auto')
+        with self.assertRaises(ValueError):
+            auto_engine('a15','01006E001823C000','v720896','auto')
+
+    def test_identify_metadata(self):
+        log = self.root/'identify.log'
+        row = {'ev':'identify','title_id':'0400380020056000','platform':'switch2',
+               'versions':[{'version':'v0','build':'0123456789ABCDEF','registered':True},
+                           {'version':'v65536','build':None,'registered':None}],
+               'packs':'v65536','profile':'0400380020056000',
+               'name':'private game name','future_field':'/private/path'}
+        def write(events):
+            log.write_text('non-json startup line\n' + '\n'.join(json.dumps(e) for e in events), encoding='utf-8')
+        write([{'ev':'progress'},row])
+        report = identification_report(log, '', 'auto')
+        self.assertEqual(report['selected']['version'],'v65536')
+        self.assertIsNone(report['selected']['registered'])
+        self.assertNotIn('private', json.dumps(report))
+        self.assertFalse(report['gameplay_verified'])
+        self.assertTrue(identification_report(log,row['title_id'].lower(),'v0')['selected']['registered'])
+        for title, version in [('0100183010F12000','auto'),('', 'v42')]:
+            with self.assertRaises(ValueError): identification_report(log,title,version)
+        for invalid in [dict(row, title_id='0400380020056001'),
+                        dict(row, versions=[row['versions'][0]]*2),
+                        dict(row, versions=[{'version':'v0','build':'bad','registered':True}]),
+                        dict(row, profile='/private/path'),dict(row, platform='unknown')]:
+            write([invalid])
+            with self.assertRaises(ValueError): identification_report(log)
+        write([row,row])
+        with self.assertRaises(ValueError): identification_report(log)
+        write([{'ev':'stage_end'}])
+        with self.assertRaises(ValueError): identification_report(log)
+
 if __name__=='__main__': unittest.main()

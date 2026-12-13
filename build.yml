@@ -639,6 +639,17 @@ jobs:
           fi
           cd "$WORK/engine"
           if [[ "$ENGINE" == nx18-x2-release ]]; then
+            # NX18 X2.0.2's read-only identify command resolves metadata
+            # before shader compilation. Never publish raw private logs.
+            identify_args=("$game_input" --identify --progress json)
+            if [[ -s "$WORK/prod.keys" ]]; then identify_args+=(-k "$WORK/prod.keys"); fi
+            if [[ "$PROGRAM_INPUT" != auto ]]; then identify_args+=(--program "$PROGRAM_INPUT"); fi
+            if ! "$WORK/venv/bin/python" scripts/build_ipa_from_nsp.py "${identify_args[@]}" > "$WORK/nx18-identify.log" 2>&1; then
+              echo '::error::NX18 identification failed before compilation; check the input format and private build configuration.'
+              exit 1
+            fi
+            python3 "$GITHUB_WORKSPACE/nx18_policy.py" identify "$WORK/nx18-identify.log" "$GAME_TITLE_ID_INPUT" "$GAME_VERSION" > "$WORK/output/nx18-identification.json"
+            echo 'NX18 identification completed; gameplay is not certified.'
             export NX18_DIR="$WORK/engine" NX18_GAME="$game_input" NX18_TARGET=iphone
             export NX18_OUTPUT="$WORK/output/nxfusion.ipa" NX18_PYTHON="$WORK/venv/bin/python"
             export NX18_ROMFS_SEPARATE=no NX18_SHADER_FILES=no

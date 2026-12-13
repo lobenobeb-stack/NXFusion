@@ -81,3 +81,17 @@ ctest --test-dir metal-build -C Release --output-on-failure -R '^metal_' --no-te
 ```
 
 The SDK job compiles the patched renderer, shaders and bridge. It probes the runner for an Apple family 3+ GPU and explicitly reports a skip if absent. The GPU tests check sampling, overlapping strips, BC7 output, compute bindings and the color pass. Device stability, frame rates and game compatibility require separate measurements.
+
+## NX18 X2.0.2 integration
+
+The reusable root `build.yml` template uses the already pinned NX18 revision
+[`672d855e`](https://github.com/kencalx/NX18/tree/672d855e36cf182402a01ad20d00730eec1712a0).
+Based on its [front-end contract](https://github.com/kencalx/NX18/blob/672d855e36cf182402a01ad20d00730eec1712a0/docs/frontends.md),
+the pinned release route now invokes the read-only identification mode before
+packing. NXFusion rejects inconsistent title/version metadata, reports the
+selected build/profile without retaining private paths or names in its JSON
+summary, and never treats compressed input with an unknown build ID as verified.
+The standalone legacy and default engine routes are unchanged. This integrates
+the public interface, not a wholesale copy of NX18's runtime. The upstream
+iPhone target requires A20-class hardware; it is not a solution for A13–A16.
+The template is separate from the installed private-IPA workflow.
