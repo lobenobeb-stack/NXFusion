@@ -1,6 +1,22 @@
 import SwiftUI
 import Metal
 
+struct NXFusionMark: View {
+    let size: CGFloat
+
+    var body: some View {
+        Image("FusionMark")
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .background(LinearGradient(colors: [Color(red: 0.20, green: 0.16, blue: 0.39),
+                                                 Color(red: 0.06, green: 0.07, blue: 0.16)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing))
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
 /// Reports this device's actual Metal capabilities, not a guessed chip name.
 struct NXFusionCompatibilityCard: View {
     private let device = MTLCreateSystemDefaultDevice()

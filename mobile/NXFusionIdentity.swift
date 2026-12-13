@@ -1,20 +1,5 @@
 import SwiftUI
 
-struct NXFusionMark: View {
-    let size: CGFloat
-
-    var body: some View {
-        Image("FusionMark")
-            .resizable()
-            .scaledToFit()
-            .frame(width: size, height: size)
-            .background(LinearGradient(colors: [Color(hex: 0x332864), Color(hex: 0x10112A)],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing))
-            .clipShape(RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
-            .accessibilityHidden(true)
-    }
-}
-
 /// The library owns the document picker and signing checks. Both entry points
 /// use those existing actions, including the copy-only flow.
 struct NXFusionWelcome: View {
