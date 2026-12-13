@@ -27,7 +27,7 @@ def pack(app, destination, commit):
             'CFBundleSupportedPlatforms': ['iPhoneOS'], 'MinimumOSVersion': '26.0',
             'UIDeviceFamily': [1, 2], 'UILaunchScreen': {}, 'LSRequiresIPhoneOS': True,
             'UIFileSharingEnabled': True, 'LSSupportsOpeningDocumentsInPlace': True,
-            'FusionSourceCommit': commit}
+            'FusionSourceCommit': commit, 'FusionStreamSamples': 120}
     (app / 'Info.plist').write_bytes(plistlib.dumps(info))
     with zipfile.ZipFile(destination, 'x', compression=zipfile.ZIP_DEFLATED) as z:
         for name in (NAME, 'Info.plist', 'astc_fast.metal'):
