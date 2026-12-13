@@ -28,6 +28,31 @@ def check_zip(path, required):
             raise ValueError(f'Invalid archive {path.name}')
 
 
+def check_source(archive, commit):
+    # Compare the archive to the actual Git blobs, including binary assets.
+    entries = subprocess.check_output(['git','ls-tree','-rz',commit], cwd=ROOT)
+    tracked = {}
+    for entry in entries.split(b'\0'):
+        if not entry:
+            continue
+        meta, name = entry.split(b'\t',1)
+        mode, kind, oid = meta.split()
+        if kind != b'blob' or mode not in (b'100644', b'100755'):
+            raise ValueError('Unexpected source entry type')
+        tracked[name.decode('utf-8')] = oid.decode('ascii')
+    with zipfile.ZipFile(archive) as z:
+        if {i.filename for i in z.infolist() if not i.is_dir()} != set(tracked):
+            raise ValueError('Archive differs from tracked files')
+        for name, oid in tracked.items():
+            content = z.read(name)
+            blob = f'blob {len(content)}\0'.encode() + content
+            if hashlib.sha1(blob, usedforsecurity=False).hexdigest() != oid:
+                raise ValueError(f'Archive differs from Git at {name}')
+            if name.endswith(('.sh','.command')):
+                if b'\r' in content or not (z.getinfo(name).external_attr >> 16) & 0o111:
+                    raise ValueError(f'Invalid Unix launcher {name}')
+
+
 def verify_windows(folder):
     exe = folder / 'NXFusion-v077-Setup.exe'
     payload = folder / 'NXFusion-v077-Full-Studio-Source.zip'
@@ -71,10 +96,11 @@ def bundle(target, folder):
     if target == 'windows':
         files, checks = verify_windows(folder)
         archive = folder / 'NXFusion-source.zip'
-        subprocess.run(['git','archive','--format=zip','-o',archive,commit],cwd=ROOT,check=True)
+        subprocess.run(['git','-c','core.autocrlf=false','-c','core.eol=lf','archive','--format=zip','-o',archive,commit],cwd=ROOT,check=True)
         check_zip(archive, ['studio.py','mobile/pins.json','native/a64_simd_next.hpp','LICENSE'])
+        check_source(archive, commit)
         files.append(archive)
-        checks.append('Git source archive and CRC')
+        checks.append('Git source blob equality, Unix launch modes and CRC')
     else:
         files, checks = verify_apple(folder, commit)
     for doc in DOCS:

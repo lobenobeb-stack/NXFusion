@@ -17,7 +17,14 @@ def source_files(root=ROOT):
 def write_source(dest,root=ROOT):
     root=Path(root);dest=Path(dest);dest.parent.mkdir(parents=True,exist_ok=True)
     with zipfile.ZipFile(dest,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:
-        for p in source_files(root):z.write(p,p.relative_to(root).as_posix())
+        for p in source_files(root):
+            name=p.relative_to(root).as_posix()
+            if p.suffix in ('.sh','.command'):
+                info=zipfile.ZipInfo.from_file(p,name)
+                info.create_system=3
+                info.external_attr=0o100755 << 16
+                z.writestr(info,p.read_bytes().replace(b'\r\n',b'\n'),compress_type=zipfile.ZIP_DEFLATED)
+            else:z.write(p,name)
     with zipfile.ZipFile(dest) as z:
         if z.testzip():raise RuntimeError('Source ZIP integrity check failed')
         for n in ('studio.py','fusioncore/mac077.py','Start-NXFusion.command','.github/workflows/private-ipa.yml'):
