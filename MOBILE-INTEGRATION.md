@@ -19,3 +19,16 @@ Then go to the NXFusion-Current repo, review `git status`, stage only `mobile`, 
 ## Validation and publication boundary
 
 Portable overlay tests use synthetic source fixtures and check source anchors, separate bundle ID, privacy recipient reset, pin mismatch refusal, and profile reporting. Upstream source anchors were reviewed via GitHub. The full upstream tree was not downloadable in this execution environment; the actual iOS SDK build and device execution must be validated on the runner and phone. The build workflow refuses the wrong chain via upstream checks. No direct GitHub write or release has been performed. The workflow retains upstream LICENSE and NOTICE and adds them as draft release assets. Review all transitive license obligations before publication. No game, keys, SDK binaries, fonts or third-party binary inputs are included in this update ZIP. A successful app IPA is not proof that any particular game can be built or played.
+
+## NXFusion controller presets
+
+The existing per-game touch editor gains Standard, Compact, Fighting and Racing
+presets. The selected orientation's control groups are resized and repositioned
+using the existing host-compatible layout geometry; nonstandard presets shrink
+toward a valid fit and refuse to replace a layout when no fit is found. The other
+orientation and opacity are retained. Players may further drag, pinch or resize
+controls and use the existing Save or default-for-all-games action. The game reads
+the same `touch_layout.json` schema at launch. No physical-controller mapping is
+changed. This does not add a second stick or alter the upstream input protocol.
+The mobile build workflow compiles and tests the real Swift geometry and JSON
+round-trip before packaging; physical-device touch response remains to be tested.

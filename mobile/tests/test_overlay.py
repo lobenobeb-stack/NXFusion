@@ -24,6 +24,17 @@ class Tests(unittest.TestCase):
         self.assertIn(b'org.nxfusion.mobile',changes['ios-app/HyperCore/Engine/BackgroundTaskIDs.swift'])
         self.assertIn(b'NXFusionCompatibilityCard()',changes['ios-app/HyperCore/Settings/SettingsHome.swift'])
         self.assertIn(b'0.3.0',changes['ios-app/project.yml'])
+    def test_controller_presets_are_integrated(self):
+        f=self.fixture()
+        editor='ios-app/HyperCore/Library/TouchLayoutEditor.swift'
+        self.write(editor,'            sliderRow("Taille", value: Binding(')
+        changes=prepare.modifications(self.root,f+[editor],verify=False)
+        self.assertIn(b'T.fusionPreset',changes[editor])
+        self.assertIn(b'layout.sets[set] = moves',changes[editor])
+        self.assertIn(b'nxfusion-touch-presets',changes[editor])
+        self.assertIn(b'case standard, compact, fighting, racing',changes['ios-app/HyperCore/Library/NXFusionTouchPresets.swift'])
+        self.write(editor,'unexpected upstream code')
+        with self.assertRaises(ValueError):prepare.modifications(self.root,f+[editor],verify=False)
     def test_refuse_changed_chain(self):
         f=self.fixture();self.write('scripts/rust-shader-chain.txt','297be8ad2fb8\n')
         with self.assertRaises(ValueError):prepare.modifications(self.root,f,verify=False)

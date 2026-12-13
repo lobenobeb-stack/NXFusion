@@ -55,6 +55,12 @@ jobs:
           brew install xcodegen ldid
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target aarch64-apple-ios --no-self-update
           rustup default "$RUST_TOOLCHAIN"
+      - name: Test controller preset geometry and persistence
+        run: |
+          set -euo pipefail
+          lib="$RUNNER_TEMP/nxfusion-mobile/ios-app/HyperCore/Library"
+          xcrun swiftc "$lib/TouchLayoutLogic.swift" "$lib/NXFusionTouchPresets.swift" mobile/tests/TouchPresets.swift -o "$RUNNER_TEMP/touch-presets"
+          "$RUNNER_TEMP/touch-presets"
       - name: Fetch verified mobile compiler and host dependencies
         run: |
           set -euo pipefail
