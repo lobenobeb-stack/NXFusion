@@ -24,6 +24,8 @@ bool supported(MTLPixelFormat format) {
 
 @implementation FXNvnColorPass {
     id<MTLRenderPipelineState> _pipeline;
+    id<MTLRenderPipelineState> _straight;
+    id<MTLRenderPipelineState> _premultiplied;
     id<MTLSamplerState> _sampler;
 }
 - (instancetype)initWithLibrary:(id<MTLLibrary>)library error:(NSError**)error {
@@ -39,6 +41,19 @@ bool supported(MTLPixelFormat format) {
     descriptor.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
     _pipeline = [library.device newRenderPipelineStateWithDescriptor:descriptor error:error];
     if (!_pipeline) return nil;
+    // Keep the original copy pipeline usable even if the optional blend
+    // pipelines cannot be allocated. All pipelines are immutable thereafter.
+    auto color = descriptor.colorAttachments[0];
+    color.blendingEnabled = YES;
+    color.rgbBlendOperation = MTLBlendOperationAdd;
+    color.alphaBlendOperation = MTLBlendOperationAdd;
+    color.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+    color.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    color.sourceAlphaBlendFactor = MTLBlendFactorOne;
+    color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    _straight = [library.device newRenderPipelineStateWithDescriptor:descriptor error:nullptr];
+    color.sourceRGBBlendFactor = MTLBlendFactorOne;
+    _premultiplied = [library.device newRenderPipelineStateWithDescriptor:descriptor error:nullptr];
     MTLSamplerDescriptor* sampler = [MTLSamplerDescriptor new];
     sampler.minFilter = sampler.magFilter = MTLSamplerMinMagFilterNearest;
     sampler.mipFilter = MTLSamplerMipFilterNearest;
@@ -53,7 +68,22 @@ bool supported(MTLPixelFormat format) {
 - (BOOL)encode:(id<MTLCommandBuffer>)command source:(id<MTLTexture>)src
         destination:(id<MTLTexture>)dst level:(uint32_t)mip x:(uint32_t)x y:(uint32_t)y
         channels:(const uint8_t*)rgba error:(NSError**)error {
+    return [self encode:command source:src destination:dst level:mip x:x y:y
+               channels:rgba blend:FXNvnBlendReplace error:error];
+}
+
+- (BOOL)encode:(id<MTLCommandBuffer>)command source:(id<MTLTexture>)src
+        destination:(id<MTLTexture>)dst level:(uint32_t)mip x:(uint32_t)x y:(uint32_t)y
+        channels:(const uint8_t*)rgba blend:(FXNvnBlendMode)blend error:(NSError**)error {
     if (error) *error = nil;
+    id<MTLRenderPipelineState> pipeline = nil;
+    switch (blend) {
+        case FXNvnBlendReplace: pipeline = _pipeline; break;
+        case FXNvnBlendStraightAlpha: pipeline = _straight; break;
+        case FXNvnBlendPremultipliedAlpha: pipeline = _premultiplied; break;
+        default: return reject(error, @"Unsupported NVN blend mode");
+    }
+    if (!pipeline) return reject(error, @"Requested blend pipeline unavailable");
     if (!command || command.status != MTLCommandBufferStatusNotEnqueued ||
         command.device != _pipeline.device || !src || !dst ||
         src.device != command.device || dst.device != command.device)
@@ -79,11 +109,11 @@ bool supported(MTLPixelFormat format) {
     }
     MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
     pass.colorAttachments[0].texture = dst;
-    pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+    pass.colorAttachments[0].loadAction = blend == FXNvnBlendReplace ? MTLLoadActionDontCare : MTLLoadActionLoad;
     pass.colorAttachments[0].storeAction = MTLStoreActionStore;
     id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
     if (!encoder) return reject(error, @"Unable to create NVN render encoder");
-    [encoder setRenderPipelineState:_pipeline];
+    [encoder setRenderPipelineState:pipeline];
     [encoder setFragmentTexture:src atIndex:0];
     [encoder setFragmentSamplerState:_sampler atIndex:0];
     [encoder setFragmentBytes:data length:sizeof(data) atIndex:0];

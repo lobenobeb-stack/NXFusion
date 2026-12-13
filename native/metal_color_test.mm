@@ -56,6 +56,38 @@ int main(int argc, char** argv) {
             const uint8_t expected[] = {pixels[j+2],pixels[j],0,255};
             CHECK(std::memcmp(output+i*4, expected, 4)==0);
         }
+        // Exercise both blend pipelines against known initialized RGBA8
+        // values and confirm that the old copy API still overwrites.
+        auto layer = make(1,1,NO), base = make(1,1,NO), premul = make(1,1,NO);
+        CHECK(layer && base && premul);
+        const uint8_t bg[] = {0,0,255,255}, fg[] = {255,0,0,128};
+        const uint8_t pm[] = {128,0,0,128};
+        [layer replaceRegion:MTLRegionMake2D(0,0,1,1) mipmapLevel:0 withBytes:fg bytesPerRow:4];
+        [base replaceRegion:MTLRegionMake2D(0,0,1,1) mipmapLevel:0 withBytes:bg bytesPerRow:4];
+        [premul replaceRegion:MTLRegionMake2D(0,0,1,1) mipmapLevel:0 withBytes:pm bytesPerRow:4];
+        auto blendCmd = [queue commandBuffer];
+        CHECK(blendCmd);
+        CHECK(![pass encode:blendCmd source:layer destination:base level:0 x:0 y:0
+                    channels:identity blend:static_cast<FXNvnBlendMode>(99) error:&error] && error);
+        CHECK([pass encode:blendCmd source:layer destination:base level:0 x:0 y:0
+                    channels:identity blend:FXNvnBlendStraightAlpha error:&error] && !error);
+        [blendCmd commit]; [blendCmd waitUntilCompleted];
+        CHECK(blendCmd.status == MTLCommandBufferStatusCompleted);
+        uint8_t blended[4];
+        [base getBytes:blended bytesPerRow:4 fromRegion:MTLRegionMake2D(0,0,1,1) mipmapLevel:0];
+        CHECK(blended[0]>=127 && blended[0]<=129 && blended[1]==0 &&
+              blended[2]>=126 && blended[2]<=128 && blended[3]==255);
+        [base replaceRegion:MTLRegionMake2D(0,0,1,1) mipmapLevel:0 withBytes:bg bytesPerRow:4];
+        auto pmCmd = [queue commandBuffer];
+        CHECK(pmCmd);
+        CHECK([pass encode:pmCmd source:premul destination:base level:0 x:0 y:0
+                    channels:identity blend:FXNvnBlendPremultipliedAlpha error:&error] && !error);
+        [pmCmd commit]; [pmCmd waitUntilCompleted];
+        CHECK(pmCmd.status == MTLCommandBufferStatusCompleted);
+        uint8_t pmOutput[4];
+        [base getBytes:pmOutput bytesPerRow:4 fromRegion:MTLRegionMake2D(0,0,1,1) mipmapLevel:0];
+        for (unsigned c=0;c<4;++c)
+            CHECK(int(pmOutput[c])-int(blended[c])<=1 && int(blended[c])-int(pmOutput[c])<=1);
     }
     return 0;
 }
