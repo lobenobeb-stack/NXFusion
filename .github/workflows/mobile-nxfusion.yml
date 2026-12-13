@@ -94,6 +94,7 @@ jobs:
           scripts/verify-ipa.sh "$src" device
           mkdir -p "$RUNNER_TEMP/nxfusion-check"
           unzip -q "$src" -d "$RUNNER_TEMP/nxfusion-check"
+          python3 "$GITHUB_WORKSPACE/mobile/verify_identity.py" "$RUNNER_TEMP/nxfusion-check"/Payload/*.app
           scripts/check-no-spawn.sh "$RUNNER_TEMP/nxfusion-check"/Payload/*.app
           mkdir -p "$RUNNER_TEMP/nxfusion-release"
           cp "$src" "$RUNNER_TEMP/nxfusion-release/NXFusion-Mobile-$version.ipa"

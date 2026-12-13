@@ -30,7 +30,10 @@ struct NXFusionCompatibilityCard: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("NXFusion Mobile " + (engine["mobile_version"] ?? "")).font(.headline)
+            HStack(spacing: 10) {
+                NXFusionMark(size: 36)
+                Text("NXFusion Mobile " + (engine["mobile_version"] ?? "")).font(.headline)
+            }
             Text(gpuText).font(.subheadline)
             Text("Installed shader chain: " + (engine["mobile_chain"] ?? "unknown")).font(.caption.monospaced())
             Text("Reviewed upstream chain: " + (engine["reviewed_latest_chain"] ?? "unknown")).font(.caption.monospaced())
@@ -45,8 +48,14 @@ struct NXFusionCompatibilityCard: View {
                 .font(.caption)
             Text("Known upstream blocker: Unreal's 62 GiB virtual reservation exceeds the documented iPhone alias layout. ASTC alone cannot fix this.")
                 .font(.caption)
-            Text("Built on iBuilder, nxnative and NX2Apple. Device and game compatibility vary.")
+            Text("Based on iBuilder by Absenti, nxnative and NX2Apple.")
                 .font(.caption)
+            if let file = Bundle.main.url(forResource: "iBuilder-LICENSE", withExtension: "txt"),
+               let license = try? String(contentsOf: file, encoding: .utf8) {
+                DisclosureGroup("iBuilder · MIT License") {
+                    Text(verbatim: license).font(.caption).textSelection(.enabled)
+                }
+            }
             NXFusionConnections()
         }
         .foregroundStyle(.primary)

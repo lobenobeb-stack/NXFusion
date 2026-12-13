@@ -20,7 +20,7 @@ class Tests(unittest.TestCase):
         return [p.relative_to(self.root).as_posix() for p in self.root.rglob('*') if p.is_file()]
     def test_branding_and_ids(self):
         changes=prepare.modifications(self.root,self.fixture(),verify=False)
-        d=plistlib.loads(changes['ios-app/HyperCore/Support/Info.plist']);self.assertEqual(d['CFBundleDisplayName'],'NXFusion Mobile');self.assertEqual(d['IBNXReportEmail'],'');self.assertEqual(d['BGTaskSchedulerPermittedIdentifiers'],['org.nxfusion.mobile.build.*'])
+        d=plistlib.loads(changes['ios-app/HyperCore/Support/Info.plist']);self.assertEqual(d['CFBundleDisplayName'],'NXFusion');self.assertEqual(d['IBNXReportEmail'],'');self.assertEqual(d['BGTaskSchedulerPermittedIdentifiers'],['org.nxfusion.mobile.build.*'])
         self.assertIn(b'org.nxfusion.mobile',changes['ios-app/HyperCore/Engine/BackgroundTaskIDs.swift'])
         self.assertIn(b'NXFusionCompatibilityCard()',changes['ios-app/HyperCore/Settings/SettingsHome.swift'])
         self.assertIn(prepare.PINS['mobile_version'].encode(),changes['ios-app/project.yml'])
