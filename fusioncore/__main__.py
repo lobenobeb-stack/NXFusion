@@ -93,6 +93,8 @@ def main():
     t = sub.add_parser('texture',help='Decode linear BC1–BC5 blocks or offline ASTC encode BC1–BC3')
     t.add_argument('source',type=Path);t.add_argument('--format',choices=['bc1','bc2','bc3','bc4','bc5'],required=True);t.add_argument('--width',type=int,required=True);t.add_argument('--height',type=int,required=True);t.add_argument('--out',type=Path,required=True);t.add_argument('--astcenc',type=Path);t.add_argument('--srgb',action='store_true');t.add_argument('--native-decoder',type=Path,help='Explicitly selected compiled C++ fusion_texture helper')
     sh=sub.add_parser('shader-ir',help='Emit MSL from bounded original compute or fragment IR, not NVN2');sh.add_argument('source',type=Path);sh.add_argument('--out',type=Path,required=True);sh.add_argument('--stage',choices=['compute','fragment'],default='compute')
+    mx=sub.add_parser('shader-maxwell-fragment',help='Translate a bounded extracted Switch 1 Maxwell block with explicit register bindings');mx.add_argument('source',type=Path);mx.add_argument('--bindings',type=Path,required=True);mx.add_argument('--out',type=Path,required=True)
+    am=sub.add_parser('shader-ampere-fragment',help='Translate a bounded extracted Switch 2 Ampere block with explicit register bindings');am.add_argument('source',type=Path);am.add_argument('--bindings',type=Path,required=True);am.add_argument('--out',type=Path,required=True)
     es=sub.add_parser('engine-setup',help='Create a pinned local NXNative-derived development branch')
     es.add_argument('--dest',type=Path,required=True);es.add_argument('--from-checkout',type=Path)
     ei=sub.add_parser('engine-status',help='Inspect local runtime provenance');ei.add_argument('engine',type=Path)
@@ -280,6 +282,15 @@ def main():
                 pixels=decode_native(data,a.width,a.height,a.format,a.native_decoder) if a.native_decoder else decode(data,a.width,a.height,a.format)
                 with a.out.open('xb') as f:Image.frombytes('RGBA',(a.width,a.height),pixels).save(f,format='PNG')
             print(f'Texture output: {a.out}')
+        elif a.command in ('shader-maxwell-fragment','shader-ampere-fragment'):
+            if a.command=='shader-maxwell-fragment':
+                from .maxwell_fragment import translate_fragment
+            else:
+                from .ampere_fragment import translate_fragment
+            if a.source.stat().st_size>4096 or a.bindings.stat().st_size>8192:raise ValueError('GPU block or bindings exceed input limit')
+            generated=translate_fragment(a.source.read_bytes(),json.loads(a.bindings.read_text(encoding='utf-8')))
+            with a.out.open('x',encoding='utf-8') as f:f.write(generated)
+            print(f'MSL source: {a.out}')
         elif a.command=='shader-ir':
             from .shader import emit_msl,emit_fragment_msl
             if a.source.stat().st_size>1024*1024:raise ValueError('Shader IR input too large')
