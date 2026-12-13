@@ -78,10 +78,34 @@ def emit_simd(w):
         if lane==8 and n==8:raise TranslationError('Reserved 64-bit single-lane vector arithmetic')
         op=3 if arith==0x0e208400 else 4
         return f's.vec.integer({rd},{rn},{rm},{n},{lane},{op});'
-    mem=w&0xffc00000
-    for n,store,load in ((4,0xbd000000,0xbd400000),(8,0xfd000000,0xfd400000),(16,0x3d800000,0x3dc00000)):
-        if mem in (store,load):
-            off=((w>>10)&4095)*n;reading=mem==load;access='read_access' if reading else 'write_access'
-            action=f's.vec.load({rd},s.mem+at,{n});' if reading else f's.vec.store({rd},s.mem+at,{n});'
-            return (f'uint64_t at=0;if(!s.address({rn},{off},{n},at)||!s.vm.allowed(at,{n},fusion_guest::{access}))return 2;'+action)
+    # SIMD/FP STP and LDP: S, D and Q. Non-temporal pairs remain
+    # unsupported; duplicate destinations on loads are unpredictable.
+    if w&0x3e000000==0x2c000000:
+        opc=w>>30;mode=w>>23&3;reading=bool(w&(1<<22));rt2=w>>10&31
+        if opc==3 or mode==0 or (reading and rd==rt2):
+            raise TranslationError('Unsupported SIMD pair encoding')
+        n=4<<opc
+        imm=w>>15&127;off=((imm^64)-64)*n
+        return f'if(!s.vector_mem({rd},{rt2},{rn},{off},{n},{mode},{str(reading).lower()},true))return 2;'
+    # SIMD/FP B/H/S/D/Q loads and stores. Q uses opc 2/3 and size 0.
+    unsigned=w&0x3f000000==0x3d000000
+    unscaled=w&0x3f200000==0x3c000000
+    indexed=w&0x3f200c00==0x3c200800
+    if unsigned or unscaled or indexed:
+        size=w>>30;opc=w>>22&3
+        if opc>=2 and size!=0:raise TranslationError('Reserved SIMD memory width')
+        n=16 if opc>=2 else 1<<size
+        reading=str(bool(opc&1)).lower()
+        if indexed:
+            option=w>>13&7
+            if option not in (2,3,6,7):raise TranslationError('Reserved SIMD memory extend')
+            scale=(n.bit_length()-1) if w&(1<<12) else 0
+            return f'if(!s.vector_index({rd},{rn},{rm},{option},{scale},{n},{reading}))return 2;'
+        if unsigned:
+            mode=0;off=(w>>10&4095)*n
+        else:
+            mode=w>>10&3
+            if mode==2:raise TranslationError('Unsupported SIMD unprivileged memory access')
+            imm=w>>12&511;off=(imm^256)-256
+        return f'if(!s.vector_mem({rd},0,{rn},{off},{n},{mode},{reading},false))return 2;'
     return None

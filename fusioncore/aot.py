@@ -167,6 +167,36 @@ struct State {
         const int64_t delta=int64_t(mag<<scale);
         return single(rt,rn,neg?-delta:delta,size,0,opc);
     }
+    // SIMD memory transfers share the guest page checks. Validate the whole
+    // span before touching either register or memory; writeback is last.
+    bool vector_mem(unsigned rt,unsigned rt2,unsigned rn,int64_t delta,unsigned size,unsigned mode,bool reading,bool paired){
+        const uint64_t base=read(rn,true);
+        if(rn==31 && (base&15))return false;
+        uint64_t updated=0;
+        if(!fusion_guest::offset(base,delta,sizeof(mem),updated))return false;
+        const uint64_t at=mode==1?base:updated;
+        if(!vm.allowed(at,uint64_t(size)*(paired?2:1),reading?fusion_guest::read_access:fusion_guest::write_access))return false;
+        if(reading){
+            vec.load(rt,mem+at,size);
+            if(paired)vec.load(rt2,mem+at+size,size);
+        }else{
+            vec.store(rt,mem+at,size);
+            if(paired)vec.store(rt2,mem+at+size,size);
+        }
+        if(mode==1||mode==3)write(rn,updated,64,true);
+        return true;
+    }
+    bool vector_index(unsigned rt,unsigned rn,unsigned rm,unsigned option,unsigned scale,unsigned size,bool reading){
+        uint64_t raw=read(rm);
+        if(option==2||option==6)raw=uint32_t(raw);
+        const unsigned bits=option==6?32:64;
+        const bool neg=(option==6||option==7)&&((raw>>(bits-1))&1);
+        uint64_t mag=raw;
+        if(neg)mag=bits==32?uint64_t(uint32_t(0)-uint32_t(raw)):uint64_t(0)-raw;
+        if(scale>4||mag>(sizeof(mem)>>scale))return false;
+        const int64_t delta=int64_t(mag<<scale);
+        return vector_mem(rt,0,rn,neg?-delta:delta,size,0,reading,false);
+    }
     bool pair(unsigned rt,unsigned rt2,unsigned rn,int64_t off,unsigned size,unsigned mode,bool reading){
         // mode 1 post-index, 2 signed offset, 3 pre-index. No host pointers.
         uint64_t base=read(rn,true),updated=base;
