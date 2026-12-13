@@ -46,3 +46,32 @@ class ShaderResources(unittest.TestCase):
                    {'op': 'load', 'slot': 3, 'offset': 9}, {'op': []}):
             with self.subTest(op=op), self.assertRaises(ValueError):
                 emit_msl({'ops': [dict(op, id='v1')], 'result': 'input'})
+
+    def test_comparison_select_liveness_and_validation(self):
+        for op, symbol in [('lt','<'),('le','<='),('eq','=='),('ne','!='),('ge','>='),('gt','>')]:
+            with self.subTest(op=op):
+                code = emit_msl({'ops': [
+                    {'id':'v0','op':'load','slot':3},
+                    {'id':'v1','op':op,'a':'input','b':'v0'},
+                    {'id':'v2','op':'select','condition':'v1','a':'v0','b':'input'},
+                    {'id':'v3','op':'texel','slot':2,'channel':0}], 'result':'v2'})
+                self.assertIn(f'(input {symbol} v0) ? 1.0f : 0.0f', code)
+                self.assertIn('(v1 != 0.0f) ? v0 : input', code)
+                self.assertNotIn('texture(2)', code)
+        for bad in [
+            {'op':'select','condition':'v9','a':'input','b':'input'},
+            {'op':'select','condition':'input','a':'input'},
+            {'op':'gt','a':'input','b':False},
+            {'op':'mix','a':'input','b':'input'},
+        ]:
+            with self.subTest(op=bad), self.assertRaises(ValueError):
+                emit_msl({'ops':[dict(bad,id='v0')], 'result':'input'})
+
+    def test_rounding_and_mix(self):
+        code = emit_msl({'ops':[
+            {'id':'v0','op':'floor','a':'input'},
+            {'id':'v1','op':'ceil','a':'input'},
+            {'id':'v2','op':'trunc','a':'input'},
+            {'id':'v3','op':'mix','a':'v0','b':'v1','c':'v2'}], 'result':'v3'})
+        for expected in ['floor(input)','ceil(input)','trunc(input)','mix(v0, v1, v2)']:
+            self.assertIn(expected, code)
