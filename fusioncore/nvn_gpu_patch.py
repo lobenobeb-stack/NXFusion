@@ -35,12 +35,32 @@ GUARD_STAGING = '''if (!stg || !stg.contents || stg.length < total) {
     '''
 NATIVE=Path(__file__).resolve().parent.parent/'native'
 
-# SHA-256 of the exact 0.62 hook on the reviewed renderer. Never migrate by marker alone.
+# Only migrate byte-exact installs of 0.62 and the initial strip hook.
 LEGACY_SHA256 = 'f2f46a4a241740672f2a72c73d6c192b8c2458717515066bae9221d3c6fa617e'
+STRIP_SHA256 = '2e0a42bef78c81ea2f00a8b63b384e1c9aca14161abe2f6c7c08b3f44f35be6b'
 
 
 def legacy_hook(data):
-    return hashlib.sha256(data).hexdigest() == LEGACY_SHA256
+    return hashlib.sha256(data).hexdigest() in (LEGACY_SHA256, STRIP_SHA256)
+
+
+def guard_metalfx_offsets(text):
+    # @available checks the running OS. SDK 26 headers do not declare the
+    # offset properties at all. Keep the renderer's origin fallback and warning
+    # when either the SDK or OS is too old for these properties.
+    sdk = '#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000 || __IPHONE_OS_VERSION_MAX_ALLOWED >= 270000'
+    available = 'if (@available(macOS 27.0, iOS 27.0, *))'
+    warning = '    ' + available + ' {} else '
+    start = '        ' + available + ' {'
+    end = '        sc.motionVectorScaleX = a.mv[0];'
+    if any(text.count(anchor) != 1 for anchor in (warning, start, end)):
+        raise BuildError('MetalFX offset anchors changed')
+    pre, offsets = text.split(start)
+    block, tail = offsets.split(end)
+    if 'sc.colorContentOffsetX' not in block or 'sc.outputOffsetY' not in block:
+        raise BuildError('MetalFX offset block changed')
+    pre = pre.replace(warning, sdk + '\n' + warning.rstrip() + '\n#endif\n    ')
+    return pre + sdk + '\n' + start + block + '#endif\n' + end + tail
 
 
 def transform(original):
@@ -76,7 +96,7 @@ def transform(original):
     body = body.replace(DESWIZZLE_FAILURE, DESWIZZLE_FAILURE.replace('break;', 'goto fusion_upload_failed;'))
     finish = 'if (off != total) goto fusion_upload_failed;\n    ' + FINISH + '\n' + ROLLBACK
     return (before + '#import <dispatch/dispatch.h>\n' + hook_source() + '\n' +
-            ANCHOR + body + finish + after).encode('utf-8')
+            ANCHOR + body + finish + guard_metalfx_offsets(after)).encode('utf-8')
 
 
 def shader_source():

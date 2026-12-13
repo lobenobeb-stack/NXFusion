@@ -19,6 +19,8 @@ python -m fusioncore.nvn_gpu_patch /path/to/NXNativeWindows
 
 The first command tests installation and restoration in a temporary checkout. The second edits the pinned renderer's packaged upload function. Rebuild the target and set `DM_FUSION_GPU_ASTC=1` in its runtime environment to request GPU conversion. Leave it unset for the default route. To restore the original source, run `python -m fusioncore.nvn_gpu_patch /path/to/NXNativeWindows --remove` and rebuild.
 
+The patched renderer uses MetalFX rectangle offsets only when both the Apple SDK and the running OS support version 27. With SDK 26 or an older runtime, it uses the existing origin-based fallback and logs a warning for nonzero offsets.
+
 On eligible devices without native BC support the hook handles linear-color BC1–3 and BC7 uploads targeting ASTC 4×4, with at least 1,024 blocks per slice. Its three GPU scratch buffers share a 4 MiB limit per conversion. The renderer still needs its own staging buffer. The BC7 kernel handles modes 4, 5 and 6. The existing CPU decoder handles other modes and blocks above the error threshold of 8. An invalid command or missing result triggers a full CPU retry for the slice. A failed software decode cancels the texture's queued copies. Dynamic texture writes and the separate Apple build retain their existing paths.
 
 ## Translation coverage

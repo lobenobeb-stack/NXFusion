@@ -1,15 +1,37 @@
 import unittest, tempfile
+import shutil
+import subprocess
 from pathlib import Path
 from unittest.mock import patch
 from types import SimpleNamespace
 from fusioncore import nvn_gpu_patch as p
 from fusioncore.renderer_audit import blob_id
 from fusioncore.build import BuildError
+SCALER = '''    if (@available(macOS 27.0, iOS 27.0, *)) {} else if (nonzero) warn();
+        if (@available(macOS 27.0, iOS 27.0, *)) {
+            sc.colorContentOffsetX = x;
+            sc.outputOffsetY = y;
+        }
+        sc.motionVectorScaleX = a.mv[0];
+'''
 FIXTURE = '\n'.join([p.ANCHOR, p.LEVEL_SIZE, p.SPARSE_ABORT, p.STAGING, p.KEEP_STAGING,
                      p.RAW_SIZE, p.RAW_ABORT, p.DESWIZZLE_FAILURE, 'for(unsigned zi=0;zi<z;zi++)',
-                     p.CALL, p.DESWIZZLE_FAILURE, p.FINISH, '}',
+                     p.CALL, p.DESWIZZLE_FAILURE, p.FINISH, '}', SCALER,
                      'void dynamic_copy(){bc_soft_decode(bcs,s,row,w,h,dst,dpitch);}', '']).encode()
 class GPUHook(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('clang'), 'requires the Clang preprocessor')
+    def test_scaler_offsets_require_sdk_and_runtime_support(self):
+        for sdk in ('__MAC_OS_X_VERSION_MAX_ALLOWED', '__IPHONE_OS_VERSION_MAX_ALLOWED'):
+            for version in (260500, 270000):
+                code = subprocess.run(['clang', '-E', '-P', '-x', 'objective-c',
+                                       f'-D{sdk}={version}', '-'], check=True, text=True,
+                                      input=p.guard_metalfx_offsets(SCALER), capture_output=True).stdout
+                self.assertEqual('sc.colorContentOffsetX' in code, version >= 270000)
+                self.assertEqual('sc.outputOffsetY' in code, version >= 270000)
+                self.assertEqual(code.count('@available'), 2 if version >= 270000 else 0)
+                self.assertIn('if (nonzero) warn();', code)
+                self.assertIn('sc.motionVectorScaleX', code)
+
     def test_guarded_callsite(self):
         with patch.dict(p.BLOBS,{p.REL:blob_id(FIXTURE)}):
             t=p.transform(FIXTURE).decode()

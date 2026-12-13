@@ -40,6 +40,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install Qt runtime libraries and the virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1 xvfb xauth
       - run: python -m pip install -r requirements.txt PySide6-Essentials==6.8.3
       - name: Test Studio controls and the Qt backdrop
         run: xvfb-run -a python -m unittest tests.test_studio_appearance tests.test_appearance_qt -v
