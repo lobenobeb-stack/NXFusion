@@ -7,7 +7,8 @@ from fusioncore import network_ui
 from fusioncore.build import prepare, fork_build
 from PIL import Image, ImageTk, ImageOps, ImageDraw, ImageFont, ImageEnhance, ImageFilter
 from analysis_studio import Studio as AnalysisStudio
-from console_library import ConsoleLibrary
+from console_library import ConsoleLibrary, DesktopLibrary, ORDERS
+from fusioncore.build_queue import BuildQueue
 from fusioncore.artwork import inspect_art,store_icon
 
 THEMES={
@@ -23,7 +24,7 @@ THEMES={
  'Anime Sakura':('#241523','#39273e','#50354c','#ffb1d8','#fff5fc','#dfbad6'),
  'Fusion Aurora':('#0a1326','#152438','#205066','#7ce6df','#f2f9ff','#a8c3d1'),
  'Anime Night':('#101126','#21223e','#32345b','#b3a1ff','#f4efff','#b6b3d7')}
-DEFAULT={'theme':'Midnight','accent':'','wallpaper':'','dim':45,'blur':8,'games':[],'favorites':[],'console_expanded':True,'library_sort':'Favorites first'}
+DEFAULT={'theme':'Midnight','accent':'','wallpaper':'','dim':45,'blur':8,'games':[],'favorites':[],'console_expanded':True,'library_sort':'Built first'}
 BASE=Path(os.environ.get('LOCALAPPDATA',str(Path.home()/'.local/share')))/'NXFusionVisualStudio'
 
 def load_state(path):
@@ -43,7 +44,7 @@ def load_state(path):
         try:s[k]=max(0,min(hi,int(s[k])))
         except (TypeError,ValueError):s[k]=DEFAULT[k]
     if type(s['console_expanded']) is not bool:s['console_expanded']=True
-    if s['library_sort'] not in ('Favorites first','Name A–Z','Name Z–A','Recently imported'):s['library_sort']='Favorites first'
+    if s['library_sort'] not in ORDERS:s['library_sort']='Favorites first'
     return s
 
 def save_state(path,state):
@@ -116,9 +117,9 @@ class Studio(AnalysisStudio):
             self.app_icon=ImageTk.PhotoImage(Image.open(Path(__file__).resolve().parent/'assets'/'nxfusion.png'));self.iconphoto(True,self.app_icon)
         except OSError:pass
         self.companion=None;self.online_result=tk.StringVar()
-        self.events=queue.Queue();self.running=False;self.last_output=None;self.status=tk.StringVar(value='Ready');self.stage=tk.StringVar(value='Awaiting game input')
+        self.events=queue.Queue();self.running=False;self.build_queue=BuildQueue();self.queue_active=False;self.last_output=None;self.status=tk.StringVar(value='Ready');self.stage=tk.StringVar(value='Awaiting game input')
         self.vars={k:tk.StringVar(value=v) for k,v in [('Executable',''),('Title ID',''),('Game name',''),('Update version','Auto'),('Output directory',str(Path.home()/'Downloads'/'NXFusion-Profiles'))]}
-        self.selected=None;self.page='Home';self.photos=[];self.fav_only=False;self.fullscreen=False;self.library_view=None;self.search=tk.StringVar();self.search.trace_add('write',lambda *_:self.refresh_cards() if self.page=='Library' else None)
+        self.selected=None;self.page='Home';self.photos=[];self.fav_only=False;self.fullscreen=False;self.library_view=None;self.search=tk.StringVar();self.search.trace_add('write',lambda *_:self.refresh_cards() if self.page in ('Library','Console') else None)
         self.shell=tk.Frame(self);self.shell.pack(fill='both',expand=True)
         self.sidebar=tk.Frame(self.shell,width=192);self.sidebar.pack(side='left',fill='y');self.sidebar.pack_propagate(False)
         self.main=tk.Frame(self.shell);self.main.pack(side='left',fill='both',expand=True)
@@ -152,7 +153,7 @@ class Studio(AnalysisStudio):
         bg,panel,field,accent,fg,muted=self.palette
         self.label(self.sidebar,'NXFUSION',22,bold=True,bg=panel).pack(anchor='w',padx=18,pady=(25,0));self.label(self.sidebar,'V I S U A L  S T U D I O',8,True,bg=panel).pack(anchor='w',padx=18,pady=(2,28))
         self.label(self.sidebar,'WORKSPACE',9,True,bg=panel).pack(anchor='w',padx=18,pady=(0,6))
-        for icon,name in [('⌂','Home'),('▦','Library'),('⌘','Build'),('▤','History'),('↔','Network'),('≡','Diagnostics'),('◈','Appearance')]:
+        for icon,name in [('⌂','Home'),('▦','Library'),('⌘','Build'),('▤','Queue'),('▤','History'),('▣','Console'),('↔','Network'),('≡','Diagnostics'),('◈','Appearance')]:
             b=self.button(self.sidebar,f'{icon}   {name}',lambda n=name:self.show(n),self.page==name);b.configure(anchor='w');b.pack(fill='x',padx=12,pady=4)
         self.label(self.sidebar,'v0.78  /  CONSOLE UI\nLocal workspace',9,True,bg=panel,justify='left').pack(side='bottom',anchor='w',padx=18,pady=22)
     def scroll_wheel(self,event):
@@ -160,7 +161,7 @@ class Studio(AnalysisStudio):
         if isinstance(w,(tk.Text,tk.Entry,ttk.Combobox,tk.Scale)):return
         while w is not None and w is not self.content:w=getattr(w,'master',None)
         if w is None:return
-        if self.page=='Library':
+        if self.page=='Console':
             if self.library_view and w is not None:
                 direction=-1 if getattr(event,'num',None)==4 or getattr(event,'delta',0)>0 else 1
                 return self.library_view.move(direction)
@@ -183,14 +184,14 @@ class Studio(AnalysisStudio):
         if self.library_view is not None:
             if self.library_view.pending is not None and self.library_view.canvas.winfo_exists():self.library_view.canvas.after_cancel(self.library_view.pending)
             self.library_view=None
-        if page=='Library':
+        if page=='Console':
             self.sidebar.pack_forget();self.console.pack_forget()
         else:
             if not self.sidebar.winfo_manager():self.sidebar.pack(side='left',fill='y',before=self.main)
             if not self.console.winfo_manager():self.console.pack(side='bottom',fill='x',before=self.content)
         for w in self.content.winfo_children():w.destroy()
         self.photos=[];self.content.configure(bg=self.palette[0])
-        if page in ('Home','Build','History','Network','Diagnostics'):
+        if page in ('Home','Build','Queue','History','Network','Diagnostics'):
             outer=self.content;canvas=tk.Canvas(outer,bg=self.palette[0],highlightthickness=0);canvas.pack(side='left',fill='both',expand=True)
             sb=ttk.Scrollbar(outer,orient='vertical',command=canvas.yview);sb.pack(side='right',fill='y');canvas.configure(yscrollcommand=sb.set)
             body=tk.Frame(canvas,bg=self.palette[0]);item=canvas.create_window((0,0),window=body,anchor='nw')
@@ -219,6 +220,48 @@ class Studio(AnalysisStudio):
             card=tk.Frame(strip,bg=panel,padx=14,pady=13);card.grid(row=0,column=i,sticky='nsew',padx=(0,8));strip.columnconfigure(i,weight=1,uniform='metric');self.label(card,value,20,bold=True,bg=panel).pack(anchor='w');self.label(card,label,10,True,bg=panel).pack(anchor='w')
         f=tk.Frame(self.content,bg=panel,padx=16,pady=12);f.pack(fill='x',padx=25,pady=(0,12));self.label(f,'QUICK ACTIONS',10,bold=True,bg=panel).pack(anchor='w',pady=(0,8));r=tk.Frame(f,bg=panel);r.pack(fill='x');self.button(r,'Import game',self.import_game,True).pack(side='left');self.button(r,'Build studio',lambda:self.show('Build')).pack(side='left',padx=6);self.button(r,'Build history',lambda:self.show('History')).pack(side='left')
         self.label(self.content,'Release status: CPU texture tools tested. Game builds and GPU acceleration require device verification.',10,True,wraplength=690,justify='left').pack(anchor='w',padx=25,pady=(0,12))
+    def submit_build(self,label,work,enqueue=False):
+        if not enqueue:
+            self.run(label,work);return
+        try:self.build_queue.add(label,work)
+        except ValueError as e:messagebox.showerror('Build queue',str(e));return
+        self.write('Queued: '+label,'info');self.show('Queue')
+    def page_queue(self):
+        self.header('Build queue','Sequential local builds · explicit start · pauses on failure')
+        bg,panel,field,accent,fg,muted=self.palette
+        bar=tk.Frame(self.content,bg=panel,padx=14,pady=12);bar.pack(fill='x',padx=25,pady=(0,12))
+        self.button(bar,'Start / resume',self.start_queue,True).pack(side='left')
+        self.button(bar,'Pause after current',self.pause_queue).pack(side='left',padx=6)
+        self.button(bar,'Add a build',lambda:self.show('Build')).pack(side='right')
+        self.label(self.content,'Queued jobs retain their confirmed settings in memory only. Closing Studio discards pending jobs; key files are never stored in queue history.',10,True,wraplength=650,justify='left').pack(anchor='w',padx=25,pady=(0,8))
+        if self.build_queue.active:
+            self.label(self.content,'Running: '+self.build_queue.active.label,12,bold=True).pack(anchor='w',padx=25,pady=8)
+        for i,item in enumerate(self.build_queue.pending):
+            row=tk.Frame(self.content,bg=panel,padx=14,pady=9);row.pack(fill='x',padx=25,pady=3)
+            self.label(row,str(i+1)+'  ·  '+item.label,11,bold=True,bg=panel,wraplength=420,justify='left').pack(side='left')
+            self.button(row,'Remove',lambda i=i:self.edit_queue(i,0)).pack(side='right')
+            self.button(row,'Down',lambda i=i:self.edit_queue(i,1)).pack(side='right',padx=3)
+            self.button(row,'Up',lambda i=i:self.edit_queue(i,-1)).pack(side='right')
+        for label,status in reversed(self.build_queue.history):
+            self.label(self.content,status+'  ·  '+label,10,True,wraplength=650,justify='left').pack(anchor='w',padx=25,pady=3)
+        if not self.build_queue.pending and not self.build_queue.active:
+            self.label(self.content,'No pending builds. Import a game and choose Add to queue in Build.',11,True,wraplength=650).pack(anchor='w',padx=25,pady=12)
+    def edit_queue(self,index,delta):
+        if delta:self.build_queue.move(index,delta)
+        else:self.build_queue.remove(index)
+        self.show('Queue')
+    def pause_queue(self):
+        self.queue_active=False;self.write('Queue paused; any running build continues.','info')
+    def start_queue(self):
+        if self.running:
+            messagebox.showinfo('Build queue','A job is running. Resume after it finishes.');return
+        self.queue_active=True;self.advance_queue()
+    def advance_queue(self):
+        if not self.queue_active or self.running:return
+        item=self.build_queue.take()
+        if item is None:self.queue_active=False;return
+        self.run(item.label,item.work)
+        if self.page=='Queue':self.show('Queue')
     def page_history(self):
         from fusioncore.history import recent_jobs
         self.header('Build history','Local build reports • package checks are not gameplay checks.')
@@ -235,6 +278,8 @@ class Studio(AnalysisStudio):
     def header(self,title,sub):
         row=tk.Frame(self.content,bg=self.palette[0]);row.pack(fill='x',padx=25,pady=(20,12));self.label(row,title,24,bold=True).pack(anchor='w');self.label(row,sub,10,True).pack(anchor='w',pady=(3,0));return row
     def page_library(self):
+        self.library_view=DesktopLibrary(self,self.content)
+    def page_console(self):
         self.library_view=ConsoleLibrary(self,self.content)
     def toggle_fullscreen(self):
         self.fullscreen=not self.fullscreen;self.attributes('-fullscreen',self.fullscreen)
@@ -251,7 +296,7 @@ class Studio(AnalysisStudio):
             self.companion.stop()
         super().destroy()
     def set_selected(self,g):
-        self.selected=g['id'];self.vars['Executable'].set(g['module']);self.vars['Title ID'].set(g['title_id']);self.vars['Game name'].set(g['name']);self.vars['Update version'].set('Auto')
+        self.selected=g['id'];self.vars['Executable'].set(g['module']);self.vars['Title ID'].set(g['title_id']);self.vars['Game name'].set(g['name']);self.vars['Update version'].set(g.get('version') or 'Auto')
     def open_artifact(self,g):
         p=Path(g.get('artifact',''))
         if not g.get('artifact') or not p.exists():return messagebox.showinfo('Output','No existing build is linked to this game.')
@@ -326,6 +371,7 @@ class Studio(AnalysisStudio):
         if self.vars['Title ID'].get() or self.vars['Update version'].get().lower() not in ('','auto'):advanced.pack(fill='x');adv.configure(text='Advanced options −')
         r=tk.Frame(f,bg=self.palette[1]);r.pack(fill='x',pady=10)
         self.analyze=self.button(r,'Build game' if sys.platform=='darwin' else 'Build IPA',self.start_next_windows if sys.platform=='win32' else self.start_mac077,True);self.analyze.pack(side='left');self.analyze.configure(state='disabled' if self.running else 'normal')
+        self.button(r,'Add to queue',lambda:self.start_next_windows(enqueue=True) if sys.platform=='win32' else self.start_mac077(enqueue=True)).pack(side='left',padx=6)
         self.button(r,'Inspect input',self.start_independent_audit).pack(side='left',padx=6)
         if sys.platform=='win32':
             from fusioncore.next_windows import CHIPS
@@ -395,8 +441,8 @@ class Studio(AnalysisStudio):
             path,count=inventory(self.base,out,log=lambda line:self.events.put(('line',line)))
             return (f'{count} registered profiles; gameplay not verified.',str(path.parent))
         self.run('Preparing v0.76 game profile inventory',work)
-    def start_next_windows(self):
-        if self.running:return
+    def start_next_windows(self,enqueue=False):
+        if self.running and not enqueue:return
         args=self.build_inputs(auto=True)
         if not args:return
         from fusioncore.next_windows import build, package_input
@@ -416,7 +462,7 @@ class Studio(AnalysisStudio):
             ipa=Path(job)/'game.ipa'
             if game_id and ipa.is_file():self.events.put(('artifact',(game_id,str(ipa))))
             return ('IPA structure verified; sign and test on your device.',str(job))
-        self.run('NXFusion v0.76 registered-profile Windows compilation',work)
+        self.submit_build('Windows IPA · '+(self.vars['Game name'].get() or Path(args[0]).stem),work,enqueue)
     def setup_mac077(self):
         if self.running:return
         if not messagebox.askyesno('NXFusion Mac setup','Prepare pinned NXFusion game builder and install Homebrew dependencies? Xcode and Metal must already be installed from Apple.'):return
@@ -435,8 +481,8 @@ class Studio(AnalysisStudio):
             path,count=inventory(self.base,out,log=lambda line:self.events.put(('line',line)))
             return (f'{count} registered profiles; not verified gameplay.',str(path.parent))
         self.run('NXFusion macOS profile catalog',work)
-    def start_mac077(self):
-        if self.running:return
+    def start_mac077(self,enqueue=False):
+        if self.running and not enqueue:return
         args=self.build_inputs(auto=True)
         if not args:return
         from fusioncore.mac077 import build,require_mac
@@ -456,7 +502,7 @@ class Studio(AnalysisStudio):
             artifact=Path(job)/('game.ipa' if target=='ios' else 'game.app')
             if game_id and artifact.exists():self.events.put(('artifact',(game_id,str(artifact))))
             return ('Package structure verified; device or Mac gameplay test required.',str(job))
-        self.run('NXFusion v0.78 Apple Silicon compilation',work)
+        self.submit_build(target+' · '+(self.vars['Game name'].get() or Path(args[0]).stem),work,enqueue)
     def start_managed_upstream(self,source_sync=False):
         if self.running:return
         args=self.build_inputs(auto=True)
@@ -955,11 +1001,20 @@ class Studio(AnalysisStudio):
                         except Exception as e:self.write('Artwork metadata: '+str(e),'error')
                         break
                 continue
+            queued=self.build_queue.active is not None
             if self.companion:self.companion.set_state('complete' if k=='done' else 'failed')
             self.running=False;self.progress.stop()
             if hasattr(self,'analyze') and self.analyze.winfo_exists():self.analyze.configure(state='normal')
             if k=='done':
                 msg,out=v;self.last_output=out or self.last_output;self.write(msg,'ok');self.status.set('Job complete');self.stage.set('Job complete — review output')
             else:self.write(v,'error');self.status.set('Job failed');self.stage.set('Build stopped — '+v[:180])
+            if queued:
+                self.build_queue.finish(k=='done')
+                if k!='done':self.queue_active=False
+                if self.page=='Queue':self.show('Queue')
+                if self.queue_active:self.after_idle(self.advance_queue)
         self.after(100,self.poll)
+    def close(self):
+        if self.build_queue.pending and not messagebox.askyesno('Pending builds','Close Studio and discard pending queue entries?'):return
+        super().close()
 if __name__=='__main__':Studio().mainloop()

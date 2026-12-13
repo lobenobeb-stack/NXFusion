@@ -4,12 +4,17 @@ from tkinter import ttk
 from pathlib import Path
 from PIL import Image, ImageTk, ImageOps, ImageDraw, ImageFilter, ImageEnhance
 
-ORDERS=('Favorites first','Name A–Z','Name Z–A','Recently imported')
+ORDERS=('Favorites first','Name A–Z','Name Z–A','Recently imported','Built first')
+
+def has_build(game):
+    path=game.get('artifact')
+    return isinstance(path,str) and bool(path) and Path(path).exists() and Path(path).suffix.lower() in ('.app','.ipa')
 
 def filtered_games(games, favorites, query='', favorite_only=False, order=ORDERS[0]):
     query=query.strip().casefold(); fav=set(favorites)
     result=[g for g in games if query in ' '.join(str(g.get(k,'')) for k in ('name','title_id','version','platform')).casefold() and (not favorite_only or g['id'] in fav)]
-    if order==ORDERS[3]:result.reverse()
+    if order=='Built first':result.sort(key=lambda g:(not has_build(g),g['id'] not in fav,g['name'].casefold()))
+    elif order==ORDERS[3]:result.reverse()
     elif order==ORDERS[0]:result.sort(key=lambda g:(g['id'] not in fav,g['name'].casefold()))
     else:result.sort(key=lambda g:g['name'].casefold(),reverse=order==ORDERS[2])
     return result
@@ -44,7 +49,7 @@ class ConsoleLibrary:
         self.frame=tk.Frame(parent,bg=bg);self.frame.pack(fill='both',expand=True)
         top=tk.Frame(self.frame,bg=panel,padx=16,pady=10);top.pack(fill='x')
         app.label(top,'NXFUSION',16,bold=True,bg=panel).pack(side='left');app.label(top,'  /  COLLECTION',9,True,bg=panel).pack(side='left',padx=(0,12))
-        app.button(top,'Studio',lambda:app.show('Home')).pack(side='right');app.button(top,'Appearance',lambda:app.show('Appearance')).pack(side='right',padx=6)
+        app.button(top,'Desktop library',lambda:app.show('Library')).pack(side='right');app.button(top,'Appearance',lambda:app.show('Appearance')).pack(side='right',padx=6)
         filters=tk.Frame(self.frame,bg=bg,padx=18,pady=6);filters.pack(fill='x')
         self.all_btn=app.button(filters,'All games',lambda:self.filter(False));self.all_btn.pack(side='left')
         self.fav_btn=app.button(filters,'Favorites',lambda:self.filter(True));self.fav_btn.pack(side='left',padx=5)
@@ -140,3 +145,78 @@ class ConsoleLibrary:
         text(pad,bottom+10,(g.get('platform') or 'Switch / Switch 2')+'   •   '+g['version'],12,'#e6ebf6',True)
         if bottom+63<h:
             exists=bool(g.get('module')) and Path(g['module']).exists();built=bool(g.get('artifact')) and Path(g['artifact']).exists();text(pad,bottom+37,('Build linked • device unverified' if built else 'Local source found' if exists else 'Source missing')+'   /   '+(g['title_id'] or 'Title ID not set'),10,'#d0d8e8')
+
+
+class DesktopLibrary:
+    """Original desktop artwork gallery; console view remains a separate mode."""
+    def __init__(self,app,parent):
+        self.app=app;self.p=app.palette;self.pending=None;self.images=[]
+        bg,panel,field,accent,fg,muted=self.p
+        self.frame=tk.Frame(parent,bg=bg);self.frame.pack(fill='both',expand=True)
+        bar=tk.Frame(self.frame,bg=bg,padx=20,pady=14);bar.pack(fill='x')
+        app.label(bar,'Game library',24,bold=True).pack(side='left')
+        app.button(bar,'+ Import',app.import_game,True).pack(side='right')
+        app.button(bar,'Console mode',lambda:app.show('Console')).pack(side='right',padx=6)
+        filters=tk.Frame(self.frame,bg=panel,padx=12,pady=8);filters.pack(fill='x',padx=20)
+        self.filter_var=tk.StringVar(value='All games')
+        f=ttk.Combobox(filters,state='readonly',width=15,textvariable=self.filter_var,values=('All games','Built games','Not built','Favorites'))
+        f.pack(side='left');f.bind('<<ComboboxSelected>>',lambda _:self.refresh())
+        self.sort=tk.StringVar(value=app.data['library_sort'])
+        order=ttk.Combobox(filters,state='readonly',width=17,textvariable=self.sort,values=ORDERS);order.pack(side='left',padx=6);order.bind('<<ComboboxSelected>>',self.change_sort)
+        tk.Entry(filters,textvariable=app.search,bg=field,fg=fg,insertbackground=fg,relief='flat',width=18).pack(side='right',ipady=7)
+        app.label(filters,'Search',10,True,bg=panel).pack(side='right',padx=8)
+        self.summary=app.label(self.frame,'',10,True);self.summary.pack(anchor='w',padx=20,pady=8)
+        region=tk.Frame(self.frame,bg=bg);region.pack(fill='both',expand=True,padx=20)
+        self.canvas=tk.Canvas(region,bg=bg,highlightthickness=0);self.canvas.pack(side='left',fill='both',expand=True)
+        scrollbar=ttk.Scrollbar(region,orient='vertical',command=self.canvas.yview);scrollbar.pack(side='right',fill='y')
+        self.canvas.configure(yscrollcommand=scrollbar.set)
+        self.cards=tk.Frame(self.canvas,bg=bg);self.item=self.canvas.create_window((0,0),window=self.cards,anchor='nw')
+        self.cards.bind('<Configure>',lambda _:self.canvas.configure(scrollregion=self.canvas.bbox('all')))
+        self.columns=0
+        self.canvas.bind('<Configure>',self.resize)
+        self.refresh()
+    def resize(self,event):
+        self.canvas.itemconfigure(self.item,width=event.width)
+        cols=max(1,event.width//220)
+        if cols!=self.columns:
+            self.columns=cols;self.refresh()
+    def change_sort(self,_=None):
+        self.app.data['library_sort']=self.sort.get();self.app.persist();self.refresh()
+    def refresh(self):
+        if self.pending is not None:self.canvas.after_cancel(self.pending)
+        self.pending=self.canvas.after(40,self.draw)
+    def draw(self):
+        self.pending=None
+        if not self.canvas.winfo_exists():return
+        from studio import art_image
+        a=self.app;bg,panel,field,accent,fg,muted=self.p
+        for w in self.cards.winfo_children():w.destroy()
+        for i in range(12):self.cards.columnconfigure(i,weight=0)
+        self.images=[]
+        mode=self.filter_var.get()
+        games=filtered_games(a.data['games'],a.data['favorites'],a.search.get(),mode=='Favorites',self.sort.get())
+        if mode=='Built games':games=[g for g in games if has_build(g)]
+        elif mode=='Not built':games=[g for g in games if not has_build(g)]
+        total=len(a.data['games']);built=sum(has_build(g) for g in a.data['games'])
+        self.summary.configure(text=f'{total} in library  ·  {built} linked builds  ·  {len(games)} shown')
+        if not games:
+            a.label(self.cards,'No games match. Import your own local game or link an existing build.',12,True,wraplength=480,justify='left').pack(anchor='w',pady=20);return
+        cols=max(1,min(12,self.columns or 2))
+        for i,g in enumerate(games):
+            card=tk.Frame(self.cards,bg=panel,padx=10,pady=10);card.grid(row=i//cols,column=i%cols,sticky='nsew',padx=5,pady=5);self.cards.columnconfigure(i%cols,weight=1)
+            im=art_image(g.get('cover') or g.get('icon') or '',g['name'],(192,108),accent,panel)
+            photo=ImageTk.PhotoImage(rounded_cover(im,(192,108),10));self.images.append(photo)
+            tk.Label(card,image=photo,bg=panel,borderwidth=0).pack(anchor='w')
+            a.label(card,g['name'],12,bold=True,bg=panel,wraplength=185,justify='left').pack(anchor='w',pady=(8,2))
+            a.label(card,('Built · gameplay unverified' if has_build(g) else 'Ready to configure' if g.get('module') and Path(g['module']).exists() else 'Source missing'),9,True,bg=panel,wraplength=185).pack(anchor='w')
+            a.label(card,g.get('version','Auto')+'  ·  '+(g.get('platform') or 'Switch / Switch 2'),9,True,bg=panel,wraplength=185).pack(anchor='w')
+            row=tk.Frame(card,bg=panel);row.pack(fill='x',pady=(8,0))
+            if has_build(g):
+                play=g['artifact'].lower().endswith('.app') and __import__('sys').platform=='darwin'
+                a.button(row,'Play' if play else 'Open output',lambda g=g:a.open_artifact(g),True).pack(side='left')
+            else:
+                b=a.button(row,'Build',lambda g=g:a.select(g,True),True);b.pack(side='left')
+                if not g.get('module') or not Path(g['module']).exists():b.configure(state='disabled')
+            a.button(row,'Details',lambda g=g:a.edit_game(g)).pack(side='right')
+            if has_build(g) and g.get('module') and Path(g['module']).exists():
+                a.button(card,'Rebuild',lambda g=g:a.select(g,True)).pack(anchor='w',pady=(5,0))
