@@ -95,3 +95,19 @@ The standalone legacy and default engine routes are unchanged. This integrates
 the public interface, not a wholesale copy of NX18's runtime. The upstream
 iPhone target requires A20-class hardware; it is not a solution for A13–A16.
 The template is separate from the installed private-IPA workflow.
+
+### Independent guest thread lifecycle
+
+The portable C++ cooperative scheduler supports explicit deferred creation
+(`create(context, false)`), `start(id)` and `close_unstarted(id)`. A dormant
+thread never executes until started; closing it releases its slot without
+executing the guest entry point. A scheduler with only dormant threads reports
+no runnable progress and can be resumed after an external start or close.
+Existing immediately-ready creation remains the default. Regression tests
+exercise 10,000 create/close cycles, stale IDs, deferred starts and finite
+timers alongside dormant threads.
+
+This is an original implementation inspired by the documented close-before-start
+lifecycle issue in [NX18 thread notes](https://github.com/kencalx/NX18/blob/672d855e36cf182402a01ad20d00730eec1712a0/docs/reference/threads.md).
+It is not an import of NX18's host pthread scheduler, does not implement
+multi-reference thread handles, and does not change the registered-game runtime.
