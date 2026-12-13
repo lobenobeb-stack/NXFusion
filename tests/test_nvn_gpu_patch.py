@@ -5,16 +5,58 @@ from types import SimpleNamespace
 from fusioncore import nvn_gpu_patch as p
 from fusioncore.renderer_audit import blob_id
 from fusioncore.build import BuildError
-FIXTURE=(p.ANCHOR+'\nfor(unsigned zi=0;zi<z;zi++)\n'+p.CALL+'\n}\nvoid dynamic_copy(){bc_soft_decode(bcs,s,row,w,h,dst,dpitch);}\n').encode()
+FIXTURE = '\n'.join([p.ANCHOR, p.LEVEL_SIZE, p.SPARSE_ABORT, p.STAGING, p.KEEP_STAGING,
+                     p.RAW_SIZE, p.RAW_ABORT, p.DESWIZZLE_FAILURE, 'for(unsigned zi=0;zi<z;zi++)',
+                     p.CALL, p.DESWIZZLE_FAILURE, p.FINISH, '}',
+                     'void dynamic_copy(){bc_soft_decode(bcs,s,row,w,h,dst,dpitch);}', '']).encode()
 class GPUHook(unittest.TestCase):
     def test_guarded_callsite(self):
         with patch.dict(p.BLOBS,{p.REL:blob_id(FIXTURE)}):
             t=p.transform(FIXTURE).decode()
-        self.assertIn('if (!fusion_gpu_bc_upload'+p.CALL[len('bc_soft_decode'):-1]+') '+p.CALL,t)
+        self.assertIn('if (!fusion_gpu_bc_upload' + p.CALL[len('bc_soft_decode'):-2] +
+                      ', pitch * rows, dpitch * drows) &&', t)
+        self.assertIn(p.CALL[:-1] + ' != 0) goto fusion_upload_failed;', t)
+        self.assertLess(t.index('stg.length < total'), t.index(p.KEEP_STAGING))
         self.assertIn('bc_soft_decode(bcs,s,row,w,h,dst,dpitch);',t)
-        self.assertIn('DM_FUSION_GPU_ASTC',t);self.assertIn('flags[i]>8u',t)
-        self.assertLess(t.index('flags[i]>8u'),t.index('memcpy(dst+y*dp'))
+        self.assertIn('DM_FUSION_GPU_ASTC',t);self.assertIn('fusion_nvn_bc7', t)
+        self.assertIn('bc_soft_out_block', t)
+        self.assertIn('4u * 1024u * 1024u', t)
+        self.assertLess(t.index('[cmd waitUntilCompleted]'), t.index('cmd.status == MTLCommandBufferStatusCompleted'))
+        self.assertLess(t.index('!fusion_bc_validate(errors.contents'), t.index('memcpy(dst + (first + y)'))
         self.assertIn('(2*x+y+1)/3',t)
+    def test_incomplete_upload_rolls_back_just_its_blits(self):
+        with patch.dict(p.BLOBS, {p.REL: blob_id(FIXTURE)}):
+            t = p.transform(FIXTURE).decode().split(p.ANCHOR)[1]
+        self.assertNotIn('MDIE(', t)
+        self.assertNotIn('break;', t)
+        self.assertIn('fusion_upload_size(&total, row_bytes, row_count, z, layers)', t)
+        self.assertIn('fusion_upload_size(&need, pitch, rows, z, 1)', t)
+        self.assertLess(t.index('total <= g_dev.maxBufferLength'), t.index('newBufferWithLength:total'))
+        self.assertLess(t.index('const int fusion_first_blit'), t.index('goto fusion_upload_failed;'))
+        self.assertIn('if (off != total) goto fusion_upload_failed;', t)
+        self.assertIn('fusion_upload_failed:\n    g_nup_blits = fusion_first_blit;\n'
+                      '    free(raw);\n    free(part);\n    up_flush();', t)
+        for anchor in (p.DESWIZZLE_FAILURE, p.RAW_SIZE, p.FINISH):
+            altered = FIXTURE.replace(anchor.encode(), b'', 1)
+            with patch.dict(p.BLOBS, {p.REL: blob_id(altered)}):
+                self.assertRaises(BuildError, p.transform, altered)
+    def test_migrate_only_exact_old_hook(self):
+        import hashlib
+        old = b'exact old fixture'
+        with tempfile.TemporaryDirectory() as d, patch.dict(p.BLOBS, {p.REL: blob_id(FIXTURE)}), \
+                patch('fusioncore.windows_build.status'), patch.object(p, 'LEGACY_SHA256', hashlib.sha256(old).hexdigest()), \
+                patch.object(p.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout=FIXTURE)):
+            path = Path(d) / p.REL
+            path.parent.mkdir(parents=True)
+            path.write_bytes(old + b'changed')
+            self.assertRaises(BuildError, p.install, d)
+            self.assertEqual(path.read_bytes(), old + b'changed')
+            path.write_bytes(old)
+            p.install(d)
+            self.assertEqual(path.read_bytes(), p.transform(FIXTURE))
+            p.install(d, remove=True)
+            self.assertEqual(path.read_bytes(), FIXTURE)
+
     def test_changed_source_refused(self):
         with self.assertRaises(BuildError):p.transform(FIXTURE)
     def test_duplicate_refused(self):

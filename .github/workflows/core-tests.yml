@@ -1,5 +1,7 @@
 name: NXFusion Core checks
 on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
 jobs:
   test:
     strategy:
@@ -26,3 +28,61 @@ jobs:
       - if: runner.os != 'Windows'
         shell: bash
         run: FUSION_ADAPTIVE_EXE="$PWD/native-build/fusion_adaptive" FUSION_ASTC_EXE="$PWD/native-build/fusion_astc" FUSION_TEXTURE_EXE="$PWD/native-build/fusion_texture" python -m unittest discover -s tests -t . -v
+
+  renderer:
+    name: Pinned NVN renderer and sanitizers
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt PySide6-Essentials==6.8.3
+      - name: Test Studio controls and the Qt backdrop
+        run: xvfb-run -a python -m unittest tests.test_studio_appearance tests.test_appearance_qt -v
+      - name: Check the pinned hook and BC decoder
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/nvn-reference"
+          git init -q "$root"
+          git -C "$root" fetch --no-tags --depth=1 https://github.com/TIGamingTV/NXNativeWindows.git e327bb3384121a619985fae5c620bebf0f4a98eb
+          git -C "$root" checkout --detach FETCH_HEAD
+          python -m ci.nvn_validation "$root"
+          cmake -S native -B checked -DCMAKE_BUILD_TYPE=Release -DFUSION_WINDOWS_SOURCE="$root" \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+          cmake --build checked --parallel 3
+          UBSAN_OPTIONS=halt_on_error=1 ctest --test-dir checked --output-on-failure
+
+  apple-sdk:
+    name: macOS and iOS Metal compilation
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile the Metal bridge, generated shaders and upload hook
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! xcrun --sdk macosx metal --version || ! xcrun --sdk iphoneos metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          python -m ci.apple_graphics089 --out "$RUNNER_TEMP/graphics"
+          root="$RUNNER_TEMP/nvn-reference"
+          git init -q "$root"
+          git -C "$root" fetch --no-tags --depth=1 https://github.com/TIGamingTV/NXNativeWindows.git e327bb3384121a619985fae5c620bebf0f4a98eb
+          git -C "$root" checkout --detach FETCH_HEAD
+          python -m ci.nvn_validation "$root" --apple-sdk
+          cmake -S native -B metal-build -DCMAKE_BUILD_TYPE=Release -DFUSION_APPLE_METAL_TESTS=ON
+          cmake --build metal-build --parallel 3
+          ctest --test-dir metal-build --output-on-failure -E '^metal_'

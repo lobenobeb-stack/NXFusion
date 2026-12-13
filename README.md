@@ -2,6 +2,8 @@
 
 Start with [UPDATE-077.md](UPDATE-077.md) for the current Studio, registered game build and GitHub Actions setup. Older notes below are retained for historical reference.
 
+See [NVN engine validation](ENGINE-NVN.md) for the optional renderer changes, ARM64 and shader coverage, and hardware checks required before release.
+
 # NXFusion v0.76 — Registered-profile engine integration
 
 Current validation build: [UPDATE-076.md](UPDATE-076.md). The older releases below are historical.

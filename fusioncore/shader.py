@@ -1,24 +1,84 @@
-"""Small typed scalar SSA-to-MSL compute shader backend. Not an NVN2 decoder.
-Only trusted, explicit IR with add/mul/sub/min/max and constant/input values.
-"""
-import math,re
+"""Translate bounded scalar SSA to Metal compute source. No guest binary decoding."""
+import math
+import re
+
 
 def emit_msl(ir):
-    if not isinstance(ir,dict) or set(ir)!={'ops','result'} or not isinstance(ir['ops'],list) or len(ir['ops'])>512:raise ValueError('Expected bounded shader IR')
-    seen={'input'};lines=['#include <metal_stdlib>','using namespace metal;', 'kernel void fusion_compute(device const float* src [[buffer(0)]], device float* dst [[buffer(1)]], constant uint& count [[buffer(2)]], uint tid [[thread_position_in_grid]]) {','    if (tid >= count) return;','    float input = src[tid];']
-    def ident(x):return isinstance(x,str) and re.fullmatch(r'v[0-9]{1,4}',x)
-    def ref(x):
-        if not isinstance(x,str) or x not in seen:raise ValueError('Undefined shader operand')
-        return x
+    """Emit one float per thread. Slots 0/1/2 hold input, output and element count.
+
+    Extra read-only float arrays use explicit Metal buffer indices 3 through 30.
+    The caller must bind at least count elements at every live array binding.
+    """
+    if (not isinstance(ir, dict) or set(ir) != {'ops', 'result'} or
+            not isinstance(ir['ops'], list) or len(ir['ops']) > 512):
+        raise ValueError('Expected bounded shader IR')
+    seen = {'input'}
+    definitions = []
+    infix = {'add': '+', 'sub': '-', 'mul': '*', 'div': '/'}
+    unary = {'abs': 'fabs', 'sqrt': 'sqrt', 'rsqrt': 'rsqrt', 'saturate': 'saturate'}
+
     for op in ir['ops']:
-        if not isinstance(op,dict) or not ident(op.get('id')) or op['id'] in seen:raise ValueError('Invalid/duplicate SSA identifier')
-        k=op.get('op');dst=op['id']
-        if k=='const' and set(op)=={'id','op','value'}:
-            x=op['value']
-            if type(x) not in (int,float) or abs(x)>3.402823e38 or not math.isfinite(x):raise ValueError('Invalid float32 constant')
-            expr=f'{float(x):.9e}f'
-        elif k in ('add','sub','mul','min','max') and set(op)=={'id','op','a','b'}:
-            a,b=ref(op['a']),ref(op['b']);expr=f'{a} { {"add":"+","sub":"-","mul":"*"}[k]} {b}' if k in ('add','sub','mul') else f'{k}({a}, {b})'
-        else:raise ValueError('Unsupported shader operation')
-        lines.append(f'    float {dst} = {expr};');seen.add(dst)
-    lines.append(f'    dst[tid] = {ref(ir["result"])};');return '\n'.join(lines+['}',''])
+        if not isinstance(op, dict) or not isinstance(op.get('id'), str):
+            raise ValueError('Invalid SSA identifier')
+        dst, kind = op['id'], op.get('op')
+        if not re.fullmatch(r'v[0-9]{1,4}', dst) or dst in seen:
+            raise ValueError('Invalid/duplicate SSA identifier')
+        if not isinstance(kind, str):
+            raise ValueError('Invalid shader operation')
+        fields = set(op) - {'id', 'op'}
+        refs = ()
+        slot = None
+        if kind == 'const' and fields == {'value'}:
+            x = op['value']
+            if type(x) not in (int, float) or abs(x) > 3.402823e38 or not math.isfinite(x):
+                raise ValueError('Invalid float32 constant')
+            expr = f'{float(x):.9e}f'
+        elif kind == 'load' and fields == {'slot'}:
+            slot = op['slot']
+            if type(slot) is not int or not 3 <= slot <= 30:
+                raise ValueError('Invalid read-only buffer binding')
+            expr = f'src{slot}[tid]'
+        else:
+            if kind in unary:
+                keys = ('a',)
+            elif kind in infix or kind in ('min', 'max'):
+                keys = ('a', 'b')
+            elif kind == 'fma':
+                keys = ('a', 'b', 'c')
+            else:
+                raise ValueError('Unsupported shader operation')
+            if fields != set(keys):
+                raise ValueError('Invalid shader operands')
+            refs = tuple(op[key] for key in keys)
+            if any(not isinstance(ref, str) or ref not in seen for ref in refs):
+                raise ValueError('Undefined shader operand')
+            if kind in infix:
+                expr = f'{refs[0]} {infix[kind]} {refs[1]}'
+            else:
+                expr = f'{unary.get(kind, kind)}({", ".join(refs)})'
+        seen.add(dst)
+        definitions.append((dst, expr, refs, slot))
+
+    result = ir['result']
+    if not isinstance(result, str) or result not in seen:
+        raise ValueError('Undefined shader result')
+    # Validate even unused instructions above. Emit only the reachable graph,
+    # so an unused load never adds a resource requirement to the pipeline.
+    live = {result}
+    slots = set()
+    body = []
+    for dst, expr, refs, slot in reversed(definitions):
+        if dst in live:
+            live.update(refs)
+            if slot is not None:
+                slots.add(slot)
+            body.append(f'    float {dst} = {expr};')
+    args = ['device const float* src [[buffer(0)]]', 'device float* dst [[buffer(1)]]',
+            'constant uint& count [[buffer(2)]]']
+    args.extend(f'device const float* src{i} [[buffer({i})]]' for i in sorted(slots))
+    args.append('uint tid [[thread_position_in_grid]]')
+    lines = ['#include <metal_stdlib>', 'using namespace metal;',
+             'kernel void fusion_compute(' + ', '.join(args) + ') {', '    if (tid >= count) return;']
+    if 'input' in live:
+        lines.append('    float input = src[tid];')
+    return '\n'.join([*lines, *reversed(body), f'    dst[tid] = {result};', '}', ''])

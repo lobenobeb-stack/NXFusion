@@ -14,6 +14,16 @@ def emit_simd(w):
         if unary in (base,base|0x00400000):
             n=8 if w&(1<<22) else 4
             return f's.vec.sign({rd},{rn},{n},{op});'
+    # Scalar S/D only. Keep the zero form distinct from comparing with V0.
+    types = 'double,uint64_t' if w & (1 << 22) else 'float,uint32_t'
+    if unary in (0x1e21c000, 0x1e61c000):
+        return f'if(!fusion_simd::square_root<{types}>(s.vec,{rd},{rn}))return 6;'
+    if w & 0xffa0fc1f == 0x1e202000 or w & 0xffbffc1f == 0x1e202008:
+        zero = 'true' if w & 8 else 'false'
+        return f'if(!fusion_simd::compare<{types}>(s.vec,{rn},{rm},{zero},s.n,s.z,s.c,s.v))return 6;'
+    if w & 0xffa00c00 == 0x1e200c00:  # FCSEL copies bits without FP arithmetic.
+        n = 8 if w & (1 << 22) else 4
+        return f's.vec.scalar({rd},{n},s.vec.get(s.cond({(w >> 12) & 15})?{rn}:{rm},{n}));'
     binary=w&0xffe0fc00
     for op,base in enumerate((0x1e202800,0x1e203800,0x1e200800,0x1e201800)):
         if binary in (base,base|0x00400000):

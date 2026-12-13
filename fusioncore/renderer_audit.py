@@ -39,11 +39,11 @@ def audit(root):
                                 state='reviewed_experimental_patch';experimental=True
                         except (OSError,RuntimeError,ValueError,subprocess.TimeoutExpired):pass
                 if state=='changed' and rel=='dm/gfx/nvn/nvn_mtl.m':
-                    from .nvn_gpu_patch import transform as gpu_transform
+                    from .nvn_gpu_patch import legacy_hook, transform as gpu_transform
                     import subprocess
                     try:
                         r=subprocess.run(['git','-C',str(root),'show',f'{PIN}:{rel}'],capture_output=True,timeout=15)
-                        if r.returncode==0 and data==gpu_transform(r.stdout):
+                        if r.returncode==0 and (data==gpu_transform(r.stdout) or legacy_hook(data)):
                             state='reviewed_gpu_hook';gpu_hook=True
                     except (OSError,RuntimeError,ValueError,subprocess.TimeoutExpired):pass
         files.append({'path':rel,'status':state,'expected_git_blob':expected,'actual_git_blob':actual})
