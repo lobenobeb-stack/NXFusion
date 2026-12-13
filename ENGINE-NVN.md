@@ -37,6 +37,20 @@ The independent ARM64 translator handles scalar single and double precision `FSQ
 
 `fusioncore.shader.emit_msl` translates the project's scalar SSA operations to Metal compute source. Guest shader binary decoding is outside this interface. Bind input and output float arrays at indices 0 and 1, a 32-bit element count at 2 and live read-only float arrays at indices 3–30. Each array must contain at least the requested element count. For a `texel` operation, bind a float-compatible 2D texture at the specified texture slot (0–15) and choose a channel (0–3). The thread index traverses mip zero in row-major order. Reads past its last row return zero. Live reads from one slot share a single fetch. Explicit SSA comparisons (lt/le/eq/ne/ge/gt) return 0 or 1, and select chooses between two defined operands based on a nonzero condition. Floor, ceil, trunc and mix are also supported. The generated GPU fixture covers both outcomes of a signed comparison/select. These are explicit IR operations, not decoded guest shader instructions.
 
+### Independent SIMD memory translation
+
+The original A64 compiler now decodes S/D/Q register-pair stack saves and
+restores, B/H/S/D/Q immediate and register-offset memory transfers, and
+S/D/Q literal loads from initialized mapped NSO segments. The generated
+C++ checks complete guest memory spans, page permissions, register-offset
+scaling and SP alignment before changing memory or registers, then applies
+writeback. Narrow loads clear upper vector bytes. Both normal and fast
+dispatch use these helpers. The fixtures check original assembler-verified
+encodings, stack round trips, literal loads, rejected reserved forms, and
+atomic failure across unmapped/read-only pages. This extends the bounded
+independent compiler; it does not replace the mobile or commercial-game
+backend, establish general NSO support, or prove gameplay.
+
 ## Reproduce the CPU comparison
 
 Use a checkout of `seedds/nxnative` at `e8d2567d3dd701c332b00a2ec93dfd542aecb2df` on Linux or macOS with Clang. The commands operate on temporary clones.
@@ -205,17 +219,3 @@ pixel values. Existing fixed and compute APIs remain available.
 CLI: `python -m fusioncore shader-ir input.json --stage fragment --out shader.metal`.
 This is original programmable IR lowering, not NVN/NVN2 binary instruction
 decoding or commercial game boot.
-
-### Independent SIMD memory translation
-
-The original A64 compiler now decodes S/D/Q register-pair stack saves and
-restores, B/H/S/D/Q immediate and register-offset memory transfers, and
-S/D/Q literal loads from initialized mapped NSO segments. The generated
-C++ checks complete guest memory spans, page permissions, register-offset
-scaling and SP alignment before changing memory or registers, then applies
-writeback. Narrow loads clear upper vector bytes. Both normal and fast
-dispatch use these helpers. The fixtures check original assembler-verified
-encodings, stack round trips, literal loads, rejected reserved forms, and
-atomic failure across unmapped/read-only pages. This extends the bounded
-independent compiler; it does not replace the mobile or commercial-game
-backend, establish general NSO support, or prove gameplay.
