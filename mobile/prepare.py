@@ -9,6 +9,10 @@ BASE = PINS['ibuilder']
 OLD = 'dev.ibuilder.app'
 NEW = PINS['mobile_bundle_id']
 EXACT = {
+    'ios-app/HyperCore/App/Theme.swift':'50226b2d4bc323cc21fddd9922afd18d54007407',
+    'ios-app/HyperCore/Pad/PadShell.swift':'67007f1a9565af57c154161c37314fa96cf5e2ae',
+    'ios-app/HyperCore/Library/LibraryView.swift':'8ab5bb10418aa228588b28fca6484aa0c6dea91a',
+    'ios-app/HyperCore/Assets.xcassets/AppIcon.appiconset/AppIcon.png':'13001529001e8ef6075b1ef4cffcbf4747e6bb91',
     'ios-app/project.yml':'7b44cff4b5929b1991a55a89d7f58d8096173a75',
     'ios-app/HyperCore/Support/Info.plist':'9f551bbffc2402ad14ded34b12f4c35918539f7a',
     'scripts/verify-ipa.sh':'19d00ac0ce0b481b17429fbe8016a29faf445e88',
@@ -56,11 +60,88 @@ def check_pins(root):
     v=config_values((root/'sidestore/engine-inputs.env').read_text())
     if v.get('ENGINE_INPUTS_SHA256')!=PINS['engine_archive_sha256']:raise ValueError('Engine archive pin mismatch')
 
+APP='ios-app/HyperCore/'
+NETWORK={
+    'en':'NXFusion uses the local network for multiplayer, Studio pairing and build requests, and game servers you choose.',
+    'es':'NXFusion usa la red local para el multijugador, la vinculación y las solicitudes de compilación en Studio y los servidores de juegos que elijas.',
+    'fr':'NXFusion utilise le réseau local pour le multijoueur, le jumelage et les demandes de compilation avec Studio et les serveurs de jeux choisis.',
+    'zh-Hans':'NXFusion 使用本地网络进行多人游戏、与 Studio 配对并请求构建，以及连接你选择的游戏服务器。',
+}
+
+
+def replace_network_notice(data,locale):
+    key=b'"NSLocalNetworkUsageDescription"'
+    line=key+b' = "'+NETWORK[locale].encode()+b'";'
+    result,n=re.subn(key+rb'\s*=\s*"[^"]*";',line,data)
+    if n!=1:raise ValueError('Missing or duplicate network notice for '+locale)
+    return result
+
+
+def section(source,begin,end,replacement):
+    if source.count(begin)!=1:raise ValueError('Missing or ambiguous section '+begin)
+    start=source.index(begin)
+    return source[:start]+replacement+source[source.index(end,start+len(begin)):]
+
+
+def identity(root,updates,get,verify):
+    assets=APP+'Assets.xcassets/'
+    def add(name,data):
+        if (root/name).exists():raise ValueError('Unexpected upstream identity file '+name)
+        updates[name]=data
+
+    def catalog(folder,**contents):
+        contents['info']={'author':'xcode','version':1}
+        add(assets+folder+'/Contents.json',json.dumps(contents,indent=2).encode())
+
+    updates[assets+'AppIcon.appiconset/AppIcon.png']=(HERE/'NXFusion.png').read_bytes()
+    add(APP+'App/NXFusionIdentity.swift',(HERE/'NXFusionIdentity.swift').read_bytes())
+    add(assets+'FusionMark.imageset/Mark.png',(HERE/'NXFusionMark.png').read_bytes())
+    catalog('FusionMark.imageset',images=[{'idiom':'universal','scale':'3x','filename':'Mark.png'}])
+    catalog('FusionGround.colorset',colors=[{'idiom':'universal','color':{
+        'color-space':'srgb','components':{'red':'0x0B','green':'0x0E','blue':'0x1B','alpha':'1.000'}}}])
+    if verify:
+        add(APP+'Support/iBuilder-LICENSE.txt',(root/'LICENSE').read_bytes())
+        for locale in NETWORK:
+            for file in ('InfoPlist','Localizable'):
+                if APP+f'Localization/{locale}.lproj/{file}.strings' not in updates:
+                    raise ValueError('Missing translated identity for '+locale+'/'+file)
+    library=APP+'Library/LibraryView.swift'
+    if not verify and not (root/library).exists():return
+    source=get(library)
+    source=once(source,'appMark(size: 34)','NXFusionMark(size: 38)')
+    source=once(source,'Text("Bibliothèque")','Text(verbatim: "NXFusion")')
+    source=section(source,'    @ViewBuilder\n    private func appMark(', '    private func addFile()', '')
+    source=section(source,'    private var emptyCard:', '\n}\n', '''    private var emptyCard: some View {
+        NXFusionWelcome(chooseFile: { addFile() }, chooseSource: { shelf.requestedTab = "Sources" })
+    }''')
+    # Keep sort and filters visible without requiring a tap on Search.
+    source=once(source,'!allItems.isEmpty && !pad && (showSearch || hasActiveFilterOrSearch)','!allItems.isEmpty && !pad')
+    anchor='    private var searchAndFilters: some View {'
+    start=source.index('            HStack(',source.index(anchor))
+    end=source.index('            ScrollView(.horizontal)',start)
+    field='\n'.join('    '+line if line else '' for line in source[start:end].splitlines())
+    updates[library]=(source[:start]+'            if showSearch || !searchText.isEmpty {\n'+field+
+                      '            }\n'+source[end:]).encode()
+    pad=APP+'Pad/PadShell.swift'
+    updates[pad]=section(get(pad),'            Image(systemName: "hammer.fill")',
+                         '            Text(verbatim: "NXFusion")','            NXFusionMark(size: 36)\n').encode()
+    theme=APP+'App/Theme.swift'
+    source=section(get(theme),'/// The palette','enum Theme {','')
+    colors={'ground':'0B0E1B','surface':'181B32','raised':'262944','sheet':'101426',
+            'text':'F5F5FF','accent':'B9AAFF','deepAccent':'AE9AFF','onAccent':'100F24'}
+    for key,color in colors.items():
+        pattern=r'(?m)^    static let '+key+r' = Color\(hex: 0x[0-9A-F]+\)$'
+        source,n=re.subn(pattern,f'    static let {key} = Color(hex: 0x{color})',source)
+        if n!=1:raise ValueError('Unexpected palette entry '+key)
+    source=re.sub(r'(?m)^    /// (primary interactive accent|deeper amber|text on the accent|The ground: flat).*\n','',source)
+    updates[theme]=source.encode()
+
+
 def modifications(root,tracked,verify=True):
     check_pins(root)
     if verify:
         for path,sha in EXACT.items():
-            if blob((root/path).read_bytes())!=sha:raise ValueError('Unexpected upstream bytes: '+path)
+            if not (root/path).is_file() or blob((root/path).read_bytes())!=sha:raise ValueError('Unexpected upstream bytes: '+path)
     updates={}
     # Keep internal module names and upstream links/notices. Change the app-specific
     # identifier consistently (background task identifiers, URL name, verifier).
@@ -69,8 +150,16 @@ def modifications(root,tracked,verify=True):
         if not name.startswith(('ios-app/','scripts/','crates/','app/','contracts/')) or not p.is_file() or p.is_symlink():continue
         if p.suffix.lower() not in ('.swift','.plist','.yml','.yaml','.sh','.rs','.c','.h','.cpp','.m','.mm','.py','.entitlements','.json','.strings','.toml'):continue
         b=p.read_bytes()
-        if p.name=='InfoPlist.strings' and name.startswith('ios-app/HyperCore/Localization/'):
-            updates[name]=b.replace(b'iBuilderNX', b'NXFusion Mobile')
+        # Keep translated keys and their Swift call sites in lockstep. Never rewrite
+        # the wire protocol, signing identifiers for game exports or crate names.
+        if (name.startswith(APP) and p.suffix in ('.strings','.swift','.plist')) or name in (
+            'crates/ibuilder-export/src/lib.rs','crates/ibuilder-pipeline/src/shaders.rs'):
+            original=b
+            b=b.replace(b'iBuilderNX', b'NXFusion')
+            if p.name=='InfoPlist.strings':
+                locale=p.parent.name.split('.')[0]
+                b=replace_network_notice(b,locale)
+            if original!=b:updates[name]=b
         if OLD.encode() in b:
             try:s=b.decode('utf-8')
             except UnicodeError:raise ValueError('Unexpected nontext identifier in '+name) from None
@@ -80,14 +169,15 @@ def modifications(root,tracked,verify=True):
     s=once(get(name),'MARKETING_VERSION: "0.2.2"','MARKETING_VERSION: "'+PINS['mobile_version']+'"')
     updates[name]=s.encode()
     name='ios-app/HyperCore/Support/Info.plist'
-    d=plistlib.loads(get(name).encode());d['CFBundleDisplayName']='NXFusion Mobile';d['CFBundleName']='NXFusion Mobile';d['IBNXReportEmail']=''
-    d['NSLocalNetworkUsageDescription']='NXFusion Mobile uses the local network for multiplayer, paired Studio build status and game servers you select.'
+    d=plistlib.loads(get(name).encode());d['CFBundleDisplayName']='NXFusion';d['CFBundleName']='NXFusion';d['IBNXReportEmail']=''
+    d['NSLocalNetworkUsageDescription']=NETWORK['en']
+    d['UILaunchScreen']={'UIImageName':'FusionMark','UIColorName':'FusionGround'}
     d['NXFusionEngineInfo']={k:PINS[k] for k in (
         'mobile_version','mobile_chain','mobile_nxnative','mobile_nx2apple',
         'reviewed_latest_chain','reviewed_latest_nxnative','reviewed_latest_nx2apple')}
     updates[name]=plistlib.dumps(d,sort_keys=False)
     name='scripts/verify-ipa.sh'
-    updates[name]=once(get(name),'EXPECT_NAME="iBuilderNX"','EXPECT_NAME="NXFusion Mobile"').encode()
+    updates[name]=once(get(name),'EXPECT_NAME="iBuilderNX"','EXPECT_NAME="NXFusion"').encode()
     name='ios-app/HyperCore/Settings/SettingsHome.swift'
     anchor='            SectionLabel(title: "Diagnostics")'
     updates[name]=once(get(name),anchor,'            NXFusionCompatibilityCard()\n            SectionLabel(title: "Game profile updates")\n            UpstreamProfilesCard()\n'+anchor).encode()
@@ -140,6 +230,7 @@ def modifications(root,tracked,verify=True):
         new='ios-app/HyperCore/Library/NXFusionTouchPresets.swift'
         if (root/new).exists():raise ValueError('Controller preset source already exists')
         updates[new]=(HERE/'NXFusionTouchPresets.swift').read_bytes()
+    identity(root,updates,get,verify)
     return updates
 
 def prepare(dest):
@@ -155,7 +246,11 @@ def prepare(dest):
     if git(dest,'status','--porcelain'):raise ValueError('Checkout is not clean')
     tracked=git(dest,'ls-files','-z').decode().strip('\0').split('\0')
     updates=modifications(dest,tracked)
-    for name,data in updates.items(): (dest/name).write_bytes(data)
+    for name,data in updates.items():
+        target=dest/name
+        target.resolve().relative_to(dest)
+        target.parent.mkdir(parents=True,exist_ok=True)
+        target.write_bytes(data)
     print(f'Prepared {len(updates)} files in isolated mobile checkout: {dest}')
     print('Underlying engine and third-party attribution retained. No game IPA has been built.')
 

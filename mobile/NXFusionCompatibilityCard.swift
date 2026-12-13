@@ -1,6 +1,22 @@
 import SwiftUI
 import Metal
 
+struct NXFusionMark: View {
+    let size: CGFloat
+
+    var body: some View {
+        Image("FusionMark")
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .background(LinearGradient(colors: [Color(red: 0.20, green: 0.16, blue: 0.39),
+                                                 Color(red: 0.06, green: 0.07, blue: 0.16)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing))
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
 /// Reports this device's actual Metal capabilities, not a guessed chip name.
 struct NXFusionCompatibilityCard: View {
     private let device = MTLCreateSystemDefaultDevice()
@@ -30,7 +46,10 @@ struct NXFusionCompatibilityCard: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("NXFusion Mobile " + (engine["mobile_version"] ?? "")).font(.headline)
+            HStack(spacing: 10) {
+                NXFusionMark(size: 36)
+                Text("NXFusion Mobile " + (engine["mobile_version"] ?? "")).font(.headline)
+            }
             Text(gpuText).font(.subheadline)
             Text("Installed shader chain: " + (engine["mobile_chain"] ?? "unknown")).font(.caption.monospaced())
             Text("Reviewed upstream chain: " + (engine["reviewed_latest_chain"] ?? "unknown")).font(.caption.monospaced())
@@ -45,8 +64,14 @@ struct NXFusionCompatibilityCard: View {
                 .font(.caption)
             Text("Known upstream blocker: Unreal's 62 GiB virtual reservation exceeds the documented iPhone alias layout. ASTC alone cannot fix this.")
                 .font(.caption)
-            Text("Built on iBuilder, nxnative and NX2Apple. Device and game compatibility vary.")
+            Text("Based on iBuilder by Absenti, nxnative and NX2Apple.")
                 .font(.caption)
+            if let file = Bundle.main.url(forResource: "iBuilder-LICENSE", withExtension: "txt"),
+               let license = try? String(contentsOf: file, encoding: .utf8) {
+                DisclosureGroup("iBuilder · MIT License") {
+                    Text(verbatim: license).font(.caption).textSelection(.enabled)
+                }
+            }
             NXFusionConnections()
         }
         .foregroundStyle(.primary)
