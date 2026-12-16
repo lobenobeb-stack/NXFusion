@@ -80,6 +80,13 @@ def main():
     f = sub.add_parser('build-fork', help='Apple Silicon source-fork compilation (not independent runtime)')
     f.add_argument('source', type=Path); f.add_argument('--engine', type=Path, required=True)
     f.add_argument('--title-id', required=True); f.add_argument('--version', required=True); f.add_argument('--out', type=Path, required=True); f.add_argument('--keys', type=Path)
+    runner = sub.add_parser('aot-run', help='Run a bounded ARM64 program on this desktop')
+    runner.add_argument('source', type=Path)
+    runner.add_argument('--raw', action='store_true')
+    runner.add_argument('--provider', type=Path)
+    runner.add_argument('--argument', type=lambda x: int(x, 0), default=0)
+    runner.add_argument('--budget', type=int, default=100000)
+    runner.add_argument('--kernel-events', action='store_true')
     aot = sub.add_parser('aot-source', help='Compile a small closed raw ARM64 instruction region to independent C++ source')
     aot.add_argument('source',type=Path);aot.add_argument('--out',type=Path,required=True);aot.add_argument('--kernel-events',action='store_true',help='Enable bounded single-threaded event SVC subset')
     aot.add_argument('--fast-dispatch',action='store_true',help='Use checked sequential instruction fallthrough')
@@ -139,7 +146,12 @@ def main():
     gc2.add_argument('baseline',type=Path);gc2.add_argument('candidate',type=Path);gc2.add_argument('--baseline-metadata',type=Path,required=True);gc2.add_argument('--candidate-metadata',type=Path,required=True);gc2.add_argument('--warmup',type=int,default=120);gc2.add_argument('--out',type=Path,required=True)
     a = p.parse_args()
     try:
-        if a.command=='aot-source':
+        if a.command=='aot-run':
+            from .run_aot import execute
+            result = execute(a.source, provider=a.provider, raw=a.raw, argument=a.argument,
+                             budget=a.budget, kernel=a.kernel_events)
+            print(json.dumps({'guest_x0': result, 'gameplay_verified': False}))
+        elif a.command=='aot-source':
             from .aot import translate_region
             if a.source.stat().st_size>16384:raise ValueError('Region exceeds 16 KiB AOT budget')
             code=a.source.read_bytes()
