@@ -114,8 +114,47 @@ def prepare(source,title,version,out,log=print):
         dump_json(job/'build-report.json',report)
     return job
 
+def inspect_ios_binary(stream, framework=False):
+    h=stream.read(32)
+    if len(h)!=32:raise BuildError('Short Mach-O header')
+    magic,cpu,sub,ft,ncmd,sz,_,_=struct.unpack('<8I',h)
+    if (magic,cpu,ft)!=(0xfeedfacf,0x100000c,6 if framework else 2) or sz>16*1024*1024 or ncmd>sz//8:raise BuildError('Expected arm64 Mach-O executable with bounded commands')
+    cmds=stream.read(sz)
+    if len(cmds)!=sz:raise BuildError('Truncated Mach-O commands')
+    p=0;platforms=[];entry=False
+    for i in range(ncmd):
+        if p+8>sz:raise BuildError('Malformed load command')
+        kind,size=struct.unpack_from('<II',cmds,p)
+        if size<8 or size%8 or p+size>sz:raise BuildError('Malformed load command size')
+        if kind==0x32:
+            if size<24 or struct.unpack_from("<I",cmds,p+20)[0] > (size-24)//8:raise BuildError("Invalid build-version command")
+            platforms.append(struct.unpack_from('<I',cmds,p+8)[0])
+        elif kind==0x25:
+            if size<16:raise BuildError('Invalid version command')
+            platforms.append(2)
+        elif kind in (0x24,0x2f,0x30):platforms.append(-1)
+        if kind==0x80000028:
+            if size<24 or entry:raise BuildError('Malformed LC_MAIN')
+            entry=True
+        p+=size
+    if p != sz or platforms != [2] or entry == framework:
+        raise BuildError("Expected an iOS device framework without LC_MAIN" if framework
+                         else "Expected an iOS device executable with LC_MAIN")
+
+
+def validate_probe(metadata, binary):
+    try:
+        info = plistlib.loads(metadata)
+    except (ValueError, plistlib.InvalidFileException) as error:
+        raise BuildError("Unreadable DmGameProbe metadata") from error
+    if (not isinstance(info, dict) or info.get("CFBundleExecutable") != "DmGameProbe"
+            or info.get("CFBundlePackageType") != "FMWK" or not info.get("CFBundleIdentifier")):
+        raise BuildError("Invalid DmGameProbe framework metadata")
+    inspect_ios_binary(binary, framework=True)
+
+
 def validate_ipa(path):
-    """Validate ZIP paths and main arm64 iOS Mach-O header/load commands (not signature or gameplay)."""
+    """Validate ZIP paths, game framework and main arm64 iOS Mach-O header/load commands (not signature or gameplay)."""
     path=Path(path)
     with zipfile.ZipFile(path) as z:
         names=z.namelist()
@@ -130,30 +169,19 @@ def validate_ipa(path):
         if not isinstance(exe,str) or not re.fullmatch(r'[^/\\:]+',exe) or exe in ('.','..'):raise BuildError('Invalid app executable name')
         name=plists[0].rsplit('/',1)[0]+'/'+exe
         if name not in names:raise BuildError('App executable missing from IPA')
-        with z.open(name) as f:
-            h=f.read(32)
-            if len(h)!=32:raise BuildError('Short Mach-O header')
-            magic,cpu,sub,ft,ncmd,sz,_,_=struct.unpack('<8I',h)
-            if (magic,cpu,ft)!=(0xfeedfacf,0x100000c,2) or sz>16*1024*1024 or ncmd>sz//8:raise BuildError('Expected arm64 Mach-O executable with bounded commands')
-            cmds=f.read(sz)
-            if len(cmds)!=sz:raise BuildError('Truncated Mach-O commands')
-        p=0;platforms=[];entry=False
-        for i in range(ncmd):
-            if p+8>sz:raise BuildError('Malformed load command')
-            kind,size=struct.unpack_from('<II',cmds,p)
-            if size<8 or size%8 or p+size>sz:raise BuildError('Malformed load command size')
-            if kind==0x32:
-                if size<24:raise BuildError('Invalid build-version command')
-                platforms.append(struct.unpack_from('<I',cmds,p+8)[0])
-            elif kind==0x25:
-                if size<16:raise BuildError('Invalid version command')
-                platforms.append(2)
-            elif kind in (0x24,0x2f,0x30):platforms.append(-1)
-            if kind==0x80000028:
-                if size<24:raise BuildError('Malformed LC_MAIN')
-                entry=True
-            p+=size
-        if p!=sz or not platforms or any(x!=2 for x in platforms) or not entry:raise BuildError('Main executable must declare only the iOS device platform and have LC_MAIN')
+        with z.open(name) as stream:
+            inspect_ios_binary(stream)
+        root = name.rsplit("/", 1)[0] + "/"
+        probe = root + "Frameworks/DmGameProbe.framework/"
+        members = [n for n in names if "dmgameprobe.framework" in n.casefold().split("/")]
+        if members or root + "ExportedGame/manifest.tsv" in names:
+            meta = probe + "Info.plist"
+            binary = probe + "DmGameProbe"
+            if (any(not n.startswith(probe) for n in members) or meta not in names
+                    or binary not in names or z.getinfo(meta).file_size > 1024*1024):
+                raise BuildError("Missing or misplaced DmGameProbe framework")
+            with z.open(binary) as stream:
+                validate_probe(z.read(meta), stream)
     return {'bundle_id':info.get('CFBundleIdentifier'),'sha256':sha(path),'bytes':path.stat().st_size,'validated':'archive_and_arm64_ios_structure_only'}
 
 def verify_build_artifact(path, report_path):

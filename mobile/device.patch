@@ -1,0 +1,443 @@
+diff --git a/crates/ibuilder-export/src/lib.rs b/crates/ibuilder-export/src/lib.rs
+index 38c7985..f55eea5 100644
+--- a/crates/ibuilder-export/src/lib.rs
++++ b/crates/ibuilder-export/src/lib.rs
+@@ -565,7 +565,9 @@ fn stamp_matches(stamp: &str, bundle: &Path, expected: Option<&str>) -> Result<(
+         want_fw = e.to_string();
+     }
+     let (have_fw, have_build) = (text_kv(stamp, "framework_id"), text_kv(stamp, "app_build"));
+-    let ok = if !want_fw.is_empty() && !have_fw.is_empty() {
++    let ok = if cfg!(target_os = "ios") {
++        !want_fw.is_empty() && want_fw != "dev" && want_fw == have_fw
++    } else if !want_fw.is_empty() && !have_fw.is_empty() {
+         want_fw == have_fw
+     } else {
+         !want_build.is_empty() && want_build == have_build
+diff --git a/crates/ibuilder-pipeline/src/boot.rs b/crates/ibuilder-pipeline/src/boot.rs
+index 084c0ad..c5e6004 100644
+--- a/crates/ibuilder-pipeline/src/boot.rs
++++ b/crates/ibuilder-pipeline/src/boot.rs
+@@ -173,6 +173,12 @@ pub fn boot_only(ctx: &mut Ctx) -> i32 {
+         );
+         return 3;
+     }
++    #[cfg(target_os = "ios")]
++    if !framework_matches("", read_framework_stamp(ctx).get_or("framework_id", ""),
++                          "", ctx.cfg.get_or("framework_id", "")) {
++        boot_only_consume(ctx, "NXFusion engine changed. Rebuild and export the player.");
++        return 3;
++    }
+     // A framework whose stamp names another app/host interface is never booted, whatever the config says of the app: a config left by an earlier build (an app updated since,
+     // whose launch did not rewrite it) still names that build's app, so the identity check below would take the framework for this app's own (review of 16f4fa1, bug 1b).
+     let stamped_abi = read_framework_stamp(ctx)
+@@ -323,20 +329,20 @@ pub fn boot_only(ctx: &mut Ctx) -> i32 {
+         );
+     }
+     mem_line("chain-end", &*ctx.log, &*ctx.mem);
+-    if rc == 0 { 0 } else { crate::chain::RC_FAILED }
++    if rc == 0 && guest == 0 { 0 } else { crate::chain::RC_FAILED }
+ }
+
+ /// What the chain does at its end with a built and signed framework (`PIPELINE_BOOT=1`): the player starts the game (trap 49): a build ends in the library, with the game ready. The boot also
+ /// needs a process that built nothing -- right after Grizzy's 13-minute build the guest stalled before its first frame (0 fps, a black screen), while a fresh launch played at 60 fps. Unless
+ /// `boot_after_build=1` (the harness), stage 5 is not started; if the memory left is below `boot_floor_mib` the boot is handed to the next launch (`gameapp.boot-only`); otherwise it runs here.
+-pub fn boot_after_build(ctx: &mut Ctx, framework: &Path, flat: &Path) {
++pub fn boot_after_build(ctx: &mut Ctx, framework: &Path, flat: &Path) -> i32 {
+     // the framework was just built by this app: its marker names the active host, never a `previous` left by a boot-only of this process (review of 16f4fa1, bug 5)
+     crate::sys::boot::set_marker_host(None);
+     let avail = ctx.mem.mem().available;
+     let floor = crate::util::mib_bytes(ctx.cfg.int_or("boot_floor_mib", 2500));
+     let modules = ctx.cfg.get_or("modules", "main subsdk0 sdk").to_string();
+     if ctx.cfg.get_or("boot_after_build", "0") != "1" {
+-        ctx.log("stage 5 not started: the game is built and signed; it starts when you tap Play (boot_after_build=0)");
++        ctx.log("NXFusion export pending signing and device validation (boot_after_build=0)");
+         release_memory("build-done", &*ctx.log, &*ctx.mem);
+         if fs::remove_file(ctx.docs.running()).is_ok() {
+             ctx.log("the chain finished (marker cleared): the run ends here, and the boot is its own launch");
+@@ -383,5 +389,9 @@ pub fn boot_after_build(ctx: &mut Ctx, framework: &Path, flat: &Path) {
+         if fs::remove_file(ctx.docs.running()).is_ok() {
+             ctx.log("the boot came back: interrupted-run marker cleared (this run did not end by a kill)");
+         }
++        if rc != 0 || guest != 0 {
++            return crate::chain::RC_FAILED;
++        }
+     }
++    0
+ }
+diff --git a/crates/ibuilder-pipeline/src/chain.rs b/crates/ibuilder-pipeline/src/chain.rs
+index cc9cc0d..6a37dfd 100644
+--- a/crates/ibuilder-pipeline/src/chain.rs
++++ b/crates/ibuilder-pipeline/src/chain.rs
+@@ -546,6 +546,23 @@ fn chain_inner(ctx: &mut Ctx) -> ChainReport {
+     }
+
+     ctx.status.clear();
++    #[cfg(target_os = "ios")]
++    {
++        let want = ctx.cfg.get_or("framework_id", "");
++        if want.is_empty() || want == "dev" {
++            ctx.log("NXFusion engine identity unavailable");
++            return report(ctx, RC_FAILED);
++        }
++        let stamp = crate::markers::read_framework_stamp(ctx);
++        if stamp.get_or("framework_id", "") != want {
++            // Discard only generated native code. Never clear the game or save directories.
++            let cache = ctx.docs.root().join("DmGameProbe.framework");
++            if cache.try_exists().unwrap_or(true) && fs::remove_dir_all(cache).is_err() {
++                ctx.log("NXFusion could not invalidate stale framework");
++                return report(ctx, RC_FAILED);
++            }
++        }
++    }
+     invalidate_previous_build(ctx);
+     ctx.timing.result = "failed".into();
+     if ctx.cancelled() {
+@@ -748,7 +765,15 @@ fn chain_inner(ctx: &mut Ctx) -> ChainReport {
+     ctx.log("process spawns: none (ibuilder-pipeline has no process API: no fork, exec, posix_spawn or system anywhere in the chain)");
+     let no_library = shader_library_failure(&ctx.status).map(String::from);
+
+-    if let Some(fw) = framework.clone().filter(|f| is_file(f)) {
++    let mut boot_rc = RC_OK;
++    let present = framework.as_ref().is_some_and(|f| is_file(f));
++    #[cfg(target_os = "ios")]
++    let all_ok = all_ok && ctx.status.get("shaders").is_some_and(|s| s == "ok")
++        && crate::markers::read_framework_stamp(ctx).get_or("framework_id", "")
++            == ctx.cfg.get_or("framework_id", "");
++    if !all_ok || !present {
++        let _ = fs::remove_file(ctx.docs.framework_stamp());
++    } else if let Some(fw) = framework.clone() {
+         let flat_p = flat.clone().unwrap_or_else(|| patched_dir(ctx));
+         write_pipeline_boot(
+             ctx,
+@@ -767,13 +792,13 @@ fn chain_inner(ctx: &mut Ctx) -> ChainReport {
+             }
+         } else if ctx.export_only {
+             // signed ad hoc (no identity on this install): iOS would refuse the dlopen from Documents; the build is for Export as its own app (the installer re-signs it)
+-            ctx.log("stage 5 NOT STARTED: the framework is signed ad hoc for export only (no .p12 here): Export it as its own app, or import your .p12 and sign it again to play inside iBuilder");
++            ctx.log("NXFusion requires player export, signing and device validation.");
+             if ctx.boot_enabled && fs::remove_file(ctx.docs.running()).is_ok() {
+                 ctx.log("the chain finished (marker cleared): the run ends here, with no boot");
+             }
+         } else if ctx.boot_enabled {
+             // Stage 5 in THIS process: the boot is called from here, because iOS reaps a UI-less app the moment the host returns. The guest runs inside this process.
+-            boot_after_build(ctx, &fw, &flat_p);
++            boot_rc = boot_after_build(ctx, &fw, &flat_p);
+         }
+     }
+     if let Some(e) = &assemble_error {
+@@ -789,8 +814,12 @@ fn chain_inner(ctx: &mut Ctx) -> ChainReport {
+     } else if no_library.is_some() {
+         RC_NO_SHADER_LIBRARY
+     } else {
+-        RC_OK
++        if !present || !all_ok { RC_FAILED } else { boot_rc }
+     };
++    if rc != RC_OK {
++        ctx.timing.result = format!("failed (rc={rc})");
++        let _ = fs::remove_file(ctx.docs.running());
++    }
+     let mut rep = report(ctx, rc);
+     rep.framework = framework;
+     rep.flat = flat;
+diff --git a/crates/ibuilder-pipeline/src/state.rs b/crates/ibuilder-pipeline/src/state.rs
+index 774b57e..6e0a6b5 100644
+--- a/crates/ibuilder-pipeline/src/state.rs
++++ b/crates/ibuilder-pipeline/src/state.rs
+@@ -124,6 +124,10 @@ pub fn framework_matches(
+     current_build: &str,
+     current_framework_id: &str,
+ ) -> bool {
++    #[cfg(target_os = "ios")]
++    if current_framework_id.is_empty() || current_framework_id == "dev" || stamp_framework_id.is_empty() {
++        return false;
++    }
+     if !current_framework_id.is_empty() && !stamp_framework_id.is_empty() {
+         return stamp_framework_id == current_framework_id;
+     }
+diff --git a/crates/ibuilder-pipeline/src/sys/boot.rs b/crates/ibuilder-pipeline/src/sys/boot.rs
+index 5e5e0da..cd0c802 100644
+--- a/crates/ibuilder-pipeline/src/sys/boot.rs
++++ b/crates/ibuilder-pipeline/src/sys/boot.rs
+@@ -733,6 +733,13 @@ fn boot_framework(&self, req: &BootRequest<'_>, v: &View<'_>) -> (i32, i32) {
+         // built, and a game built since would boot that one's code.
+         RELOAD_REFUSED.store(false, Ordering::SeqCst);
+         let fw_id = fwload::identify(req.framework, None);
++        #[cfg(target_os = "ios")]
++        if !fwload::installed_game(req.framework) {
++            log.line("NXFusion requires a signed, embedded player framework.");
++            crate::env::restore_boot_env();
++            redirect::restore_output();
++            return (3, -1);
++        }
+         if let Some(id) = &fw_id
+             && let Err(e) = fwload::check(id)
+         {
+diff --git a/crates/ibuilder-pipeline/src/sys/fwload.rs b/crates/ibuilder-pipeline/src/sys/fwload.rs
+index 1f67ce6..3c05c37 100644
+--- a/crates/ibuilder-pipeline/src/sys/fwload.rs
++++ b/crates/ibuilder-pipeline/src/sys/fwload.rs
+@@ -116,6 +116,15 @@ pub fn is_loaded_under(dir: &Path) -> bool {
+         .any(|l| l.path.starts_with(&canon) || l.path.starts_with(dir))
+ }
+
++// Only the installed player may supply native game code. dyld checks its signature.
++#[cfg(target_os = "ios")]
++pub fn installed_game(path: &Path) -> bool {
++    let Ok(exe) = std::env::current_exe().and_then(std::fs::canonicalize) else { return false };
++    let Some(app) = exe.parent() else { return false };
++    let expected = app.join("Frameworks/DmGameProbe.framework/DmGameProbe");
++    path.is_file() && path.canonicalize().is_ok_and(|p| p == expected)
++}
++
+ #[cfg(test)]
+ pub(crate) fn reset_for_tests() {
+     LOADED.lock().unwrap_or_else(|e| e.into_inner()).clear();
+diff --git a/crates/ibuilder-pipeline/src/sys/oodle.rs b/crates/ibuilder-pipeline/src/sys/oodle.rs
+index f885061..c13643a 100644
+--- a/crates/ibuilder-pipeline/src/sys/oodle.rs
++++ b/crates/ibuilder-pipeline/src/sys/oodle.rs
+@@ -329,6 +329,10 @@ fn open(
+                 (copy, copy_id, copy_shared)
+             }
+         };
++        #[cfg(target_os = "ios")]
++        if !super::fwload::installed_game(&load_path) {
++            return Err(PipelineError::failed("NXFusion cannot load generated Oodle code on iOS".to_string()));
++        }
+         let fw_c = CString::new(load_path.as_os_str().as_encoded_bytes())
+             .map_err(|_| PipelineError::failed("Oodle: invalid framework path"))?;
+
+diff --git a/ios-app/HyperCore/Build/BuildScreen.swift b/ios-app/HyperCore/Build/BuildScreen.swift
+index 10fcade..ce280db 100644
+--- a/ios-app/HyperCore/Build/BuildScreen.swift
++++ b/ios-app/HyperCore/Build/BuildScreen.swift
+@@ -198,7 +198,7 @@ struct BuildScreen: View {
+         let side: CGFloat = 250
+         let f = min(1, max(0.005, fraction))
+         let palette = CoverPalette.forItem(name: item.name, iconData: item.icon)
+-        let color: Color = failed ? Theme.error : finishedOK ? Theme.ok : (paused || continuing || cancelled) ? Theme.warn : palette.primary
++        let color: Color = failed ? Theme.error : finishedOK ? Theme.warn : (paused || continuing || cancelled) ? Theme.warn : palette.primary
+         return ZStack {
+             Circle().stroke(Color.white.opacity(0.10), lineWidth: 14)
+             Circle().trim(from: 0, to: f)
+@@ -242,7 +242,7 @@ struct BuildScreen: View {
+         if paused { return String(localized: "EN PAUSE") }
+         if cancelled { return String(localized: "ANNULÉ") }
+         if failed { return String(localized: "ARRÊTÉ") }
+-        return finishedOK ? String(localized: "CONSTRUIT") : String(localized: "PRÊT")
++        return finishedOK ? "VALIDATION PENDING" : String(localized: "PRÊT")
+     }
+
+     private var stepName: String {
+@@ -256,7 +256,7 @@ struct BuildScreen: View {
+         if paused { return String(localized: "Reprise possible") }
+         if cancelled { return String(localized: "Build annulé") }
+         if failed { return String(localized: "Voir le log") }
+-        return unsupported ? String(localized: "Pas encore pris en charge") : String(localized: "Prêt à jouer")
++        return unsupported ? String(localized: "Pas encore pris en charge") : (finishedOK ? "Export pending validation" : "NXFusion Mobile")
+     }
+
+     private var stepDetail: String {
+@@ -323,7 +323,7 @@ struct BuildScreen: View {
+         let left = est.left
+         return HStack(alignment: .top, spacing: 10) {
+             card("Temps restant") {
+-                Text(chain.running ? BuildClock.left(left) : finishedOK ? String(localized: "Terminé") : continuing ? String(localized: "À reprendre") : paused ? String(localized: "En pause") : cancelled ? String(localized: "Annulé") : failed ? String(localized: "Arrêté") : "—")
++                Text(chain.running ? BuildClock.left(left) : finishedOK ? "Export" : continuing ? String(localized: "À reprendre") : paused ? String(localized: "En pause") : cancelled ? String(localized: "Annulé") : failed ? String(localized: "Arrêté") : "—")
+                     .font(Theme.display(22, .bold)).foregroundStyle(Theme.text).minimumScaleFactor(0.6).lineLimit(1)
+                     .accessibilityIdentifier("build-time-left")
+                 Text(clockNote(left: left, rate: est.ratePerSec, elapsed: elapsed, now: now)).font(Theme.body(12)).foregroundStyle(Theme.muted).lineLimit(2)
+@@ -465,7 +465,7 @@ struct BuildScreen: View {
+                 barButton("Fermer", "chevron.down", .secondary, id: "build-close") { dismiss() }
+             } else {
+                 if let built = builtItem {
+-                    barButton("Jouer", "play.fill", .primary, id: "build-primary") { dismiss(); shelf.play(built) }
++                    barButton("Export IPA", "square.and.arrow.up", .primary, id: "build-primary") { dismiss(); shelf.sheet = built }
+                     barButton("Réglages & shaders", "bolt.fill", .secondary, id: "build-settings") { dismiss(); shelf.sheet = built }
+                 }
+                 barButton("Fermer", "chevron.down", .secondary, id: "build-close") { dismiss() }
+diff --git a/ios-app/HyperCore/Engine/BuildQueue.swift b/ios-app/HyperCore/Engine/BuildQueue.swift
+index ecbc5a2..2955eca 100644
+--- a/ios-app/HyperCore/Engine/BuildQueue.swift
++++ b/ios-app/HyperCore/Engine/BuildQueue.swift
+@@ -259,7 +259,7 @@ final class BuildQueue: ObservableObject {
+
+     private static func postEnded(name: String, rc: Int32?) {
+         switch rc {
+-        case 0: post(title: String(localized: "Build terminé"), body: String(localized: "\(name) : prêt à jouer."))
++        case 0: post(title: "NXFusion Mobile", body: "\(name) needs export, signing and device validation.")
+         case 75: post(title: String(localized: "Build prêt à continuer"), body: String(localized: "\(name) : étape 2 terminée, appuie pour continuer les shaders."))
+         case 131: post(title: String(localized: "Build en pause"), body: String(localized: "\(name) attend que tu le reprennes."))
+         case 130: break
+diff --git a/ios-app/HyperCore/Engine/ChainRunner.swift b/ios-app/HyperCore/Engine/ChainRunner.swift
+index 62e6824..ad3db89 100644
+--- a/ios-app/HyperCore/Engine/ChainRunner.swift
++++ b/ios-app/HyperCore/Engine/ChainRunner.swift
+@@ -604,7 +604,8 @@ final class ChainRunner: ObservableObject {
+
+             // stage 3 compacts and appends the CAS translation cache: no NAS delta export or import meanwhile (G-2.8)
+             await ShaderDeltaSyncLogic.CasAccess.shared.acquire()
+-            let rc = config.path.withCString { ibuilder_run_chain(handle, $0) }
++            let chainRC = config.path.withCString { ibuilder_run_chain(handle, $0) }
++            let rc = await MainActor.run { Self.candidateResult(chainRC) }
+             await ShaderDeltaSyncLogic.CasAccess.shared.release()
+             await MainActor.run { RunJournal.app("ibuilder_run_chain -> \(rc)") }
+             var status = [CChar](repeating: 0, count: 1024)
+@@ -646,22 +647,31 @@ final class ChainRunner: ObservableObject {
+                 self.lastResult = rc == 75
+                     ? String(localized: "étape 2 terminée : prêt pour la suite (shaders)")
+                     : (statusText.isEmpty ? String(localized: "code \(rc)") : String(localized: "code \(rc) · \(statusText.replacingOccurrences(of: "\n", with: " "))"))
+-                self.stageText = rc == 0 ? String(localized: "terminé") : rc == 75 ? String(localized: "prêt à continuer") : String(localized: "arrêté")
++                self.stageText = rc == 0 ? "NXFusion export pending signing and device validation" : rc == 75 ? String(localized: "prêt à continuer") : String(localized: "arrêté")
+                 self.running = false
+                 self.cleanupBuildResources(success: rc == 0)
+             }
+         }
+     }
+
+-    /// Plays the framework this app built (`Documents/DmGameProbe.framework`).  The boot runs inside
+-    /// `gameapp_run_chain` (the shim's own options: in-process boot, zsign, SPIRV-Cross, the bridge);
+-    /// the game view must already have handed its CAMetalLayer over.
+-    ///
+-    /// `game` is what the flag word belongs to: the accelerators are set here too, because a fresh
+-    /// launch goes straight to a boot with no build before it, and a flag that only reached the
+-    /// engine during a build would do nothing on that path.
++    // Zero permits export only. Device validation is a separate operation.
++    private static func candidateResult(_ code: Int32) -> Int32 {
++        guard code == 0 else { return code }
++        let identity = FrameworkCheck.appIdentity.frameworkId
++        guard !["", "dev"].contains(identity), FrameworkCheck.current().state == .fresh,
++              BuildSlots.activeIsWhole(), BuildSlots.owner()?.isEmpty == false else { return 5 }
++        return 0
++    }
++
+     func play(game: GameEntry? = nil) {
+         guard !running else { return }
++        guard ExportedGame.isPlayer, FrameworkCheck.parse(try? String(contentsOf: FrameworkCheck.stampURL, encoding: .utf8)).id == FrameworkCheck.appIdentity.frameworkId,
++              !["", "dev"].contains(FrameworkCheck.appIdentity.frameworkId) else {
++            lastRC = 3
++            playFailure = "NXFusion requires a signed player for this engine. Export the game, sign it and install it."
++            lastResult = playFailure ?? ""
++            return
++        }
+         running = true
+         lastRunWasReassembly = false
+         lastRunWasPlay = true
+@@ -771,10 +781,11 @@ final class ChainRunner: ObservableObject {
+                     await MainActor.run { self.finishReassemble(rc: code, text: String(localized: "échec réassemblage"), result: shown, extra: msg, ranJournal: true) }
+                     return
+                 }
+-                let rc = configPath.withCString { ibuilder_reassemble_host(handle, $0) }
++                let assemblyRC = configPath.withCString { ibuilder_reassemble_host(handle, $0) }
+                 // read at once, on this thread (the core keeps it per thread)
+                 var lastError = [CChar](repeating: 0, count: 1024)
+-                if rc != 0 { _ = ibuilder_last_error(&lastError, 1024) }
++                if assemblyRC != 0 { _ = ibuilder_last_error(&lastError, 1024) }
++                let rc = await MainActor.run { Self.candidateResult(assemblyRC) }
+                 var status = [CChar](repeating: 0, count: 1024)
+                 _ = ibuilder_chain_status(handle, &status, 1024)
+                 ibuilder_destroy(handle)
+diff --git a/ios-app/HyperCore/Engine/FrameworkCheck.swift b/ios-app/HyperCore/Engine/FrameworkCheck.swift
+index ac2ef4f..17effb0 100644
+--- a/ios-app/HyperCore/Engine/FrameworkCheck.swift
++++ b/ios-app/HyperCore/Engine/FrameworkCheck.swift
+@@ -63,6 +63,9 @@ enum FrameworkCheck {
+     /// The verdict for the framework stamped at `stampFile`, of the game `titleID` whose flags are `flags` (they choose its shader pack folder).
+     static func previousEngine(stampAt stampFile: URL, titleID: String, flags: UInt32) -> PreviousEngine {
+         let text = try? String(contentsOf: stampFile, encoding: .utf8)
++        guard parse(text).id == appIdentity.frameworkId, appIdentity.frameworkId != "dev" else {
++            return PreviousEngine(bootable: false, chain: "", reason: "NXFusion requires a fresh export.")
++        }
+         let pack = Engine.documents.appendingPathComponent("shaders")
+             .appendingPathComponent(Engine.cacheDir(word: flags))
+             .appendingPathComponent(titleID.uppercased())
+diff --git a/ios-app/HyperCore/Engine/PerfLog.swift b/ios-app/HyperCore/Engine/PerfLog.swift
+index c3915a5..3fac79f 100644
+--- a/ios-app/HyperCore/Engine/PerfLog.swift
++++ b/ios-app/HyperCore/Engine/PerfLog.swift
+@@ -68,6 +68,7 @@ final class PerfMeter: ObservableObject {
+     private var sessionPoints: [SessionPoint] = []
+     /// what the session runs with, taken at its start for the « réglages mesurés » history (`SessionHistory`)
+     private var sessionContext: SessionSummary?
++    private var launchReported = false
+     private var lastFrameCount: UInt64 = 0
+     private var lastFrameTick = Date()
+     private var ticksSinceSave = 0
+@@ -350,6 +351,14 @@ final class PerfMeter: ObservableObject {
+         if dt >= 0.4, let framesFn = Self.engineSymbol("dm_nvn_frame_count", as: (@convention(c) () -> UInt64).self) {
+             let cur = framesFn()
+             if lastFrameCount > 0 && cur >= lastFrameCount {
++                if !launchReported, cur > lastFrameCount, ExportedGame.isPlayer, NXFusionCoreHealth.status == 0,
++                   let token = ProcessInfo.processInfo.environment["NXFUSION_LAUNCH_CHECK"],
++                   UUID(uuidString: token) != nil {
++                    do {
++                        try Data(token.utf8).write(to: Engine.documents.appendingPathComponent("NXFusion.launch"), options: .atomic)
++                        launchReported = true
++                    } catch { /* Retry on the next advancing frame. */ }
++                }
+                 liveFps = Double(cur - lastFrameCount) / dt
+             }
+             lastFrameCount = cur
+diff --git a/ios-app/HyperCore/Library/Shelf.swift b/ios-app/HyperCore/Library/Shelf.swift
+index 8432250..bfd92e2 100644
+--- a/ios-app/HyperCore/Library/Shelf.swift
++++ b/ios-app/HyperCore/Library/Shelf.swift
+@@ -14,7 +14,7 @@ enum ShelfState: Hashable {
+         case .building: String(localized: "build en cours")
+         case .paused: String(localized: "build en pause")
+         case .notBuilt: String(localized: "sur l'\(DeviceCompat.deviceWord), pas construit")
+-        case .built: String(localized: "prêt à jouer")
++        case .built: "Export pending validation"
+         }
+     }
+ }
+@@ -601,6 +601,11 @@ final class Shelf: ObservableObject {
+     private var startingPlay = false
+
+     func play(_ item: ShelfItem) {
++        if !ExportedGame.isPlayer && item.state == .built {
++            sheet = item
++            notice = "NXFusion runs games as signed players. Export the IPA from the game settings."
++            return
++        }
+         if let why = DeviceCompat.blockReason { notice = why; return }
+         guard let g = item.game, g.built, item.state == .built, preparing == nil, !BootRefill.shared.isBusy, !startingPlay else { return }
+         startingPlay = true
+diff --git a/ios-app/HyperCore/System/ExportedGame.swift b/ios-app/HyperCore/System/ExportedGame.swift
+index 74b68d0..ff4e8cd 100644
+--- a/ios-app/HyperCore/System/ExportedGame.swift
++++ b/ios-app/HyperCore/System/ExportedGame.swift
+@@ -150,7 +150,7 @@ enum ExportedGame {
+         func say(_ s: String) { said.append(s); RunJournal.app("export : \(s)") }
+
+         // One marker per export (its timestamp): a newer export of the same game replaces the heavy files, the same one touches nothing.
+-        let exported = m["exported"] ?? "?"
++        let exported = (m["exported"] ?? "?") + "-" + (m["framework_id"] ?? "unknown")
+         let marker = docs.appendingPathComponent(".exported-game-\(tid)")
+         let done = (try? String(contentsOf: marker, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+         let fresh = done != exported
+@@ -167,7 +167,8 @@ enum ExportedGame {
+                 let rel = String(resolvedPath.dropFirst(smallRoot.count))
+                 let dest = docs.appendingPathComponent(rel)
+                 // hyperflags.tsv (the cache profile the shaders were built for) follows the IPA: the player has no screen to change it
+-                let isUserOwned = rel.hasSuffix("/settings.tsv") || rel.contains("/save/") || rel.contains("/saves/") || rel.contains("/save_device/") || rel.contains("/snapshots/") || rel.hasSuffix("/save.size") || rel.hasSuffix("/save_device.size")
++                let protected = ["save", "saves", "save_device", "snapshots", "settings.tsv", "save.size", "save_device.size"]
++                let isUserOwned = rel.lowercased().split(separator: "/").contains { protected.contains(String($0)) }
+                 let shouldOverwrite = rel == "gameapp.framework" || (fresh && !isUserOwned)
+                 if fm.fileExists(atPath: dest.path) && !shouldOverwrite { continue }
+                 try? fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+diff --git a/scripts/bundle-data.sh b/scripts/bundle-data.sh
+index c7714c5..5c52233 100755
+--- a/scripts/bundle-data.sh
++++ b/scripts/bundle-data.sh
+@@ -130,7 +130,9 @@ HOSTSHA="$(shasum -a 256 "$APP/host-prebuilt.dylib" 2>/dev/null | cut -d' ' -f1)
+ APP_BUILD="$(date -u +%Y%m%d-%H%M%S)-$(printf '%s' "$HOSTSHA" | cut -c1-8)"
+ # The framework id: what makes a built game "fresh" after an app update.  Here it is the engine host
+ # plus the translator chain -- the two things that change what a build produces and how it boots.
+-FRAMEWORK_ID="$(printf '%s%s' "$HOSTSHA" "$CHAIN" | shasum -a 256 | cut -c1-16)"
++[ "${#HOSTSHA}" = 64 ] && [ -n "$CHAIN" ] || exit 1
++ENGINE_REV="$(git -C "$ROOT" rev-parse HEAD)" || exit 1
++FRAMEWORK_ID="$(printf 'nxfusion-player-v1:%s:%s:%s' "$ENGINE_REV" "$HOSTSHA" "$CHAIN" | shasum -a 256 | cut -c1-16)"
+
+ # with the next engine the artifact says so, and which chain the Rust stage 3 builds libraries for (absent keys, as before, with the shipped engine: that plist is unchanged)
+ EXTRA_KEYS=""

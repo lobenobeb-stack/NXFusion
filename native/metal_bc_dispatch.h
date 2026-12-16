@@ -6,6 +6,7 @@ static inline id<MTLCommandBuffer> fusion_bc_submit(id<MTLCommandQueue> queue, i
                                      id<MTLBuffer> input, id<MTLBuffer> output, id<MTLBuffer> errors,
                                      FusionBCPlan plan, uint32_t w, uint32_t h, size_t first,
                                      uint32_t fmt, const uint8_t *src, size_t pitch, size_t start) {
+    if (!fusion_bc_window_valid(plan, w, h, fmt, pitch, first, start)) return nil;
     const size_t rows = fusion_bc_rows(plan, first);
     const size_t stride = plan.columns * sizeof(uint32_t);
     if (!rows || !src || !queue || !pipe || !input.contents || !output.contents || !errors.contents ||
@@ -60,7 +61,7 @@ static inline int fusion_bc_stream(id<MTLCommandQueue> queue, id<MTLComputePipel
     id<MTLBuffer> input, id<MTLBuffer> output, id<MTLBuffer> errors, FusionBCPlan plan,
     uint32_t w, uint32_t h, uint32_t fmt, const uint8_t *src, size_t pitch,
     uint32_t limit, uint32_t pf, FusionBCRepair repair, FusionBCPublish publish) {
-    if (!publish || !plan.rows || !plan.rows_per_strip || !plan.columns) return 0;
+    if (!publish || !fusion_bc_window_valid(plan, w, h, fmt, pitch, 0, 0)) return 0;
     const unsigned windows = fusion_bc_windows(&plan);
     const size_t step = plan.rows_per_strip;
     const size_t count = (plan.rows + step - 1) / step;

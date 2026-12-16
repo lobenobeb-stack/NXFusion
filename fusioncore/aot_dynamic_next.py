@@ -84,6 +84,9 @@ def discover(name, raw):
         need(symbol_name(sname),'Unsupported symbol name')
         if shndx:
             need(sname not in exports and image.contains(image.base+value,max(1,size)),'Invalid or duplicate defined symbol')
+            if kind == 2:
+                need(value % 4 == 0 and value + max(4, size) <= len(image.text),
+                     'Function symbol outside aligned module text')
             exports[sname]=value
         else:need(value==size==0,'Invalid undefined symbol')
         if idx in referenced:imports[idx]=sname

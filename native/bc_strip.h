@@ -47,6 +47,20 @@ static inline size_t fusion_bc_rows(FusionBCPlan p, size_t first) {
     return p.rows - first < p.rows_per_strip ? p.rows - first : p.rows_per_strip;
 }
 
+// Recheck the shape at submission. A mismatched format or wrapping pitch
+// must never reach CPU pointer arithmetic or Metal buffer offset calculations.
+static inline int fusion_bc_window_valid(FusionBCPlan p, uint32_t w, uint32_t h,
+        uint32_t fmt, size_t pitch, size_t first, size_t start) {
+    if (!w || !h || w > 8192 || h > 8192 ||
+        (fmt != 1 && fmt != 2 && fmt != 3 && fmt != 7)) return 0;
+    if (p.columns != (w+3)/4 || p.rows != (h+3)/4 ||
+        !p.rows_per_strip || p.rows_per_strip > p.rows ||
+        p.input_row != p.columns*(fmt == 1 ? 8 : 16) ||
+        p.output_row != p.columns*16 || first >= p.rows) return 0;
+    if (start && (start != p.rows_per_strip || (start*p.columns)%64)) return 0;
+    return fusion_bc_span(pitch, p.input_row, p.rows, SIZE_MAX);
+}
+
 // Split a large transfer into disjoint windows within the original scratch
 // budget. All second bindings, including the four-byte flags, start at a
 // 256-byte boundary. Keep small or tightly budgeted transfers single-buffered.

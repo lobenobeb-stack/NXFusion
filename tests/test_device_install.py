@@ -36,3 +36,52 @@ class SignedInstall(unittest.TestCase):
             run.assert_not_called()
             with self.assertRaises(BuildError):install(self.app,DEVICE,log=lambda _:None)
             self.assertEqual(run.call_count,1)
+
+    def add_probe(self, platform=2):
+        fw = self.app / 'Frameworks/DmGameProbe.framework'
+        fw.mkdir(parents=True)
+        (fw / 'Info.plist').write_bytes(plistlib.dumps(dict(
+            CFBundleIdentifier='org.nxfusion.fixture.DmGameProbe',
+            CFBundleExecutable='DmGameProbe', CFBundlePackageType='FMWK')))
+        command = struct.pack('<6I', 0x32, 24, platform, 0, 0, 0)
+        (fw / 'DmGameProbe').write_bytes(
+            struct.pack('<8I', 0xfeedfacf, 0x100000c, 0, 6, 1, 24, 0, 0) + command)
+        return fw
+
+    def test_framework_team_mismatch_blocks_install(self):
+        self.add_probe()
+        results = [SimpleNamespace(returncode=0, stderr=text) for text in
+                   ('', 'TeamIdentifier=APPTEAM', 'TeamIdentifier=OTHERTEAM')]
+        with patch('fusioncore.device_install.sys.platform', 'darwin'), patch(
+                'fusioncore.device_install.subprocess.run', side_effect=results) as run:
+            with self.assertRaisesRegex(BuildError, 'same Apple team'):
+                install(self.app, DEVICE, log=lambda _: None)
+            self.assertTrue(all(call.args[0][0].endswith('codesign') for call in run.call_args_list))
+
+    def test_ipa_framework_validation(self):
+        import zipfile
+        from fusioncore.build import validate_ipa
+
+        def package():
+            ipa = self.app.parent / 'test.ipa'
+            with zipfile.ZipFile(ipa, 'w') as archive:
+                for path in self.app.rglob('*'):
+                    if path.is_file():
+                        archive.write(path, 'Payload/Game.app/' + path.relative_to(self.app).as_posix())
+            return validate_ipa(ipa)
+
+        manifest = self.app / 'ExportedGame/manifest.tsv'
+        manifest.parent.mkdir()
+        manifest.touch()
+        with self.assertRaisesRegex(BuildError, 'missing|Missing'):
+            package()
+        fw = self.add_probe()
+        self.assertEqual(package()['bundle_id'], 'org.nxfusion.fixture')
+        binary = fw / 'DmGameProbe'
+        data = bytearray(binary.read_bytes())
+        struct.pack_into('<I', data, 40, 7)
+        binary.write_bytes(data)
+        with self.assertRaisesRegex(BuildError, 'iOS device framework'):
+            package()
+        with self.assertRaises(BuildError):
+            validate_app(self.app)

@@ -8,8 +8,11 @@ from urllib.request import Request, urlopen
 
 MATRIX=('ubuntu-latest','windows-latest','xcode-27')
 REQUIRED={
+    'metal-cache091.yml': ('sdk','gpu'),
+    'platform-checks.yml': ('Windows Studio installer','Studio DMG, phone client and device diagnostic'),
+    'mobile-nxfusion.yml': ('regression','build'),
     'source-checks.yml': ('source-checks',),
-    'core-tests.yml': tuple(f'test ({x})' for x in MATRIX),
+    'core-tests.yml': tuple(f'test ({x})' for x in MATRIX) + ('Pinned NVN renderer and sanitizers',),
     'texture-benchmark.yml': tuple(f'benchmark ({x})' for x in MATRIX),
     'mac-validation.yml': ('apple',),
 }

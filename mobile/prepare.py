@@ -233,6 +233,19 @@ def modifications(root,tracked,verify=True):
     identity(root,updates,get,verify)
     return updates
 
+def engine_revision(root):
+    """Hash the generated core and patched engine sources separately from UI assets."""
+    engine = hashlib.sha256()
+    for path in ('ios-app/HyperCore/Support/NXFusionCore.cpp',
+                 'ios-app/HyperCore/Support/NXFusionCore.h',
+                 'crates/ibuilder-export/src/lib.rs', 'crates/ibuilder-pipeline/src/boot.rs',
+                 'crates/ibuilder-pipeline/src/chain.rs', 'crates/ibuilder-pipeline/src/state.rs',
+                 'crates/ibuilder-pipeline/src/sys/boot.rs', 'crates/ibuilder-pipeline/src/sys/oodle.rs',
+                 'crates/ibuilder-pipeline/src/sys/fwload.rs'):
+        engine.update(hashlib.sha256((root / path).read_bytes()).digest())
+    return engine.hexdigest()
+
+
 def prepare(dest):
     dest=Path(dest).resolve()
     if dest.exists():raise ValueError('Choose a new directory; existing workspaces are not overwritten')
@@ -246,11 +259,28 @@ def prepare(dest):
     if git(dest,'status','--porcelain'):raise ValueError('Checkout is not clean')
     tracked=git(dest,'ls-files','-z').decode().strip('\0').split('\0')
     updates=modifications(dest,tracked)
+    # Generate native code only on the build host. Xcode compiles and signs it
+    # with the app. No code is created in the device's writable container.
+    import sys
+    sys.path.insert(0, str(HERE.parent))
+    from fusioncore.mobile_core import source
+    support = 'ios-app/HyperCore/Support/'
+    updates[support+'NXFusionCore.cpp'] = source().encode()
+    updates[support+'NXFusionCore.h'] = (HERE/'NXFusionCore.h').read_bytes()
+    bridge = support+'Bridging-Header.h'
+    updates[bridge] = (dest/bridge).read_bytes() + b'\n#import "NXFusionCore.h"\n'
+    project = 'ios-app/project.yml'
+    updates[project] = once(updates[project].decode(), '        PRODUCT_NAME: HyperCore',
+        '        CLANG_CXX_LANGUAGE_STANDARD: "c++17"\n        PRODUCT_NAME: HyperCore').encode()
     for name,data in updates.items():
         target=dest/name
         target.resolve().relative_to(dest)
         target.parent.mkdir(parents=True,exist_ok=True)
         target.write_bytes(data)
+    git(dest,"apply",str(HERE/"device.patch"))
+    script = dest/'scripts/bundle-data.sh'
+    revision = engine_revision(dest)
+    script.write_text(once(script.read_text(), 'nxfusion-player-v1:', 'nxfusion-player-v2:'+revision+':'))
     print(f'Prepared {len(updates)} files in isolated mobile checkout: {dest}')
     print('Underlying engine and third-party attribution retained. No game IPA has been built.')
 

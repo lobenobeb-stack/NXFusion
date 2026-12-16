@@ -11,6 +11,11 @@ int main(){
     assert(k.poll(mem,8,0,2,idx)==k.invalid_handle);
     assert(k.poll(mem,8,UINT64_MAX,1,idx)==k.invalid_pointer);
     assert(k.poll(mem,8,0,65,idx)==k.invalid_size);
+    assert(k.poll(nullptr,8,0,1,idx)==k.invalid_pointer);
+    assert(k.reset_signal(uint32_t(w))==k.invalid_handle);
+    uint64_t reset_regs[4]={r};
+    assert(k.dispatch(0x17,reset_regs,mem,8) && !reset_regs[0]);
+    assert(k.reset_signal(uint32_t(r))==k.invalid_state);
     assert(k.clear(uint32_t(r))==0);
     assert(k.poll(mem,8,0,1,idx)==k.timed_out);
     assert(k.close(uint32_t(w))==0 && k.close(uint32_t(w))==k.invalid_handle);

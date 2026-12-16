@@ -60,6 +60,12 @@ static void strips() {
         } catch (const std::exception&) {}
     }
     FusionBCPlan p{};
+    assert(fusion_bc_plan(&p, 256, 12, 8, 512, 1536, 1024, 3072, 1792, 1024));
+    assert(fusion_bc_window_valid(p,256,12,1,512,1,1));
+    assert(!fusion_bc_window_valid(p,256,12,3,512,1,1));
+    assert(!fusion_bc_window_valid(p,256,12,1,SIZE_MAX,1,1));
+    assert(!fusion_bc_window_valid(p,256,12,1,512,1,SIZE_MAX));
+    assert(!fusion_bc_window_valid(p,256,12,1,512,3,0));
     assert(!fusion_bc_plan(&p, 0, 1, 8, 8, 8, 16, 16, 32, 32));
     assert(!fusion_bc_plan(&p, 4, 8, 8, SIZE_MAX, SIZE_MAX, 16, 32, 64, 32));
     assert(!fusion_bc_plan(&p, 4, 8, 8, 8, 16, SIZE_MAX, SIZE_MAX, 64, 32));

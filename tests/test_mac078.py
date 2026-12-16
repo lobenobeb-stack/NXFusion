@@ -34,6 +34,32 @@ class Mac078Tests(unittest.TestCase):
         plist=plistlib.loads((app/'Contents/Info.plist').read_bytes());self.assertEqual(plist['CFBundleIdentifier'],'org.nxfusion.studio');self.assertEqual(plist['CFBundleShortVersionString'],'0.79')
         payload=app/'Contents/Resources/Studio';self.assertTrue((payload/'bootstrap.py').is_file());self.assertTrue((payload/'fusioncore/mac077.py').is_file());self.assertFalse((payload/'NXFusion.exe').exists());self.assertFalse((payload/'.github').exists())
         self.assertEqual((app/'Contents/MacOS/NXFusion').read_bytes(),b'fixture')
+    def test_universal_launcher_layout(self):
+        exe=self.root/'launcher'
+        exe.write_bytes(b'fixture')
+        app=mac_release.assemble(self.root/'Universal.app',exe,universal=True)
+        info=plistlib.loads((app/'Contents/Info.plist').read_bytes())
+        self.assertEqual(info['LSArchitecturePriority'],['arm64','x86_64'])
+
+    def test_dmg_verification_precedes_publication(self):
+        dest=self.root/'test.dmg'
+        def fake(*args):
+            self.assertFalse(dest.exists())
+            if args[1]=='create':
+                Path(args[-1]).write_bytes(b'candidate')
+            elif fail:
+                raise RuntimeError('corrupted')
+        with patch.object(mac_release,'run',side_effect=fake):
+            fail=True
+            with self.assertRaisesRegex(RuntimeError,'corrupted'):
+                mac_release.create_verified_dmg(self.root,dest)
+            self.assertFalse(dest.exists())
+            fail=False
+            mac_release.create_verified_dmg(self.root,dest)
+            self.assertEqual(dest.read_bytes(),b'candidate')
+            with self.assertRaises(FileExistsError):
+                mac_release.create_verified_dmg(self.root,dest)
+
     def test_mac_dmg_not_faked_on_linux(self):
         with patch.object(mac_release.sys,'platform','linux'):
             with self.assertRaises(RuntimeError):mac_release.build(self.root)

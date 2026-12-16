@@ -17,7 +17,7 @@ final class Launcher: NSObject, NSApplicationDelegate {
         guard let python = candidates.first(where: readyPython) else {
             let alert = NSAlert()
             alert.messageText = "Python 3.12 with Tcl/Tk is required"
-            alert.informativeText = "Install the Apple Silicon Python 3.12 package, or Homebrew python@3.12 and python-tk@3.12, then reopen NXFusion."
+            alert.informativeText = "Install the universal Python 3.12 package, or Homebrew python@3.12 and python-tk@3.12, then reopen NXFusion."
             alert.addButton(withTitle: "Python downloads")
             alert.addButton(withTitle: "Close")
             NSApp.activate(ignoringOtherApps: true)
@@ -56,7 +56,12 @@ final class Launcher: NSObject, NSApplicationDelegate {
         guard FileManager.default.isExecutableFile(atPath: path) else { return false }
         let probe = Process()
         probe.executableURL = URL(fileURLWithPath: path)
-        probe.arguments = ["-I", "-c", "import sys, tkinter, platform; assert sys.version_info[:2] == (3,12) and platform.machine() == 'arm64'"]
+        #if arch(x86_64)
+        let machine = "x86_64"
+        #else
+        let machine = "arm64"
+        #endif
+        probe.arguments = ["-I", "-c", "import sys, tkinter, platform; sys.exit(0 if sys.version_info[:2] == (3,12) and platform.machine() == '\(machine)' else 1)"]
         probe.standardOutput = FileHandle.nullDevice; probe.standardError = FileHandle.nullDevice
         do { try probe.run(); probe.waitUntilExit(); return probe.terminationStatus == 0 } catch { return false }
     }

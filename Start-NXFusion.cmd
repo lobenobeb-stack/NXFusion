@@ -31,7 +31,7 @@ echo Starting NXFusion Studio. Python packages are installed only in its private
 if errorlevel 1 (pause & exit /b 1)
 exit /b 0
 :manualpython
-echo Python setup was not completed. Install Python 3.12 x64 with Tcl/Tk from https://www.python.org/downloads/windows/ and reopen NXFusion.
+echo Python setup was not completed. Install 64-bit Python 3.12 with Tcl/Tk from https://www.python.org/downloads/windows/ and reopen NXFusion.
 pause
 exit /b 1
 :findpython

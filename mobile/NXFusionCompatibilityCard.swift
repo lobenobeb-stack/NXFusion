@@ -17,11 +17,22 @@ struct NXFusionMark: View {
     }
 }
 
+enum NXFusionCoreHealth {
+    static let status = nxfusion_core_check(UInt32.random(in: 0...65535))
+}
+
 /// Reports this device's actual Metal capabilities, not a guessed chip name.
 struct NXFusionCompatibilityCard: View {
     private let device = MTLCreateSystemDefaultDevice()
     private var engine: [String: String] {
         Bundle.main.object(forInfoDictionaryKey: "NXFusionEngineInfo") as? [String: String] ?? [:]
+    }
+    private var installedBuild: [String: String] {
+        guard let url = Bundle.main.url(forResource: "HyperBuild", withExtension: "plist"),
+              let data = try? Data(contentsOf: url),
+              let build = try? PropertyListDecoder().decode([String: String].self, from: data)
+        else { return [:] }
+        return build
     }
     private var catalogCount: Int? {
         guard let root = Bundle.main.resourceURL,
@@ -50,10 +61,24 @@ struct NXFusionCompatibilityCard: View {
                 NXFusionMark(size: 36)
                 Text("NXFusion Mobile " + (engine["mobile_version"] ?? "")).font(.headline)
             }
+            if NXFusionCoreHealth.status == 0 {
+                Text("NXFusion Core · CPU and event self-test passed").font(.caption)
+            } else {
+                Text("NXFusion Core self-test failed (code \(NXFusionCoreHealth.status))")
+                    .font(.caption).foregroundStyle(.orange)
+            }
             Text(gpuText).font(.subheadline)
-            Text("Installed shader chain: " + (engine["mobile_chain"] ?? "unknown")).font(.caption.monospaced())
+            let build = installedBuild
+            Text("Bundled engine ID  " + (build["framework_id"] ?? "unavailable"))
+                .font(.caption.monospaced()).textSelection(.enabled)
+            Text("Installed shader chain: " + (build["shader_chain"] ?? "unknown")).font(.caption.monospaced())
+            if build["framework_id"]?.isEmpty != false || build["framework_id"] == "dev"
+                || build["shader_chain"] == nil || build["shader_chain"] != engine["mobile_chain"] {
+                Text("Engine metadata is missing or mismatched. Reinstall a verified NXFusion build before exporting.")
+                    .font(.caption).foregroundStyle(.orange)
+            }
             Text("Reviewed upstream chain: " + (engine["reviewed_latest_chain"] ?? "unknown")).font(.caption.monospaced())
-            if let installed = engine["mobile_chain"], let reviewed = engine["reviewed_latest_chain"], installed != reviewed {
+            if let installed = build["shader_chain"], let reviewed = engine["reviewed_latest_chain"], installed != reviewed {
                 Text("A matched host and translator update is required before upgrading the engine.").font(.caption)
             }
             if let count = catalogCount {

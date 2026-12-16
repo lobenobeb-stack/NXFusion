@@ -1,7 +1,7 @@
-"""Build native x64 launchers with LLVM, using generated Win32 import libs and icon resources.
+"""Build native x64 and ARM64 launchers with LLVM, using generated Win32 import libs and icon resources.
 No SDK or binary redistributables needed. Source is included for reproducibility.
 """
-import argparse,struct,subprocess,tempfile
+import argparse,os,shutil,struct,subprocess,tempfile
 from pathlib import Path
 
 def record(typ,ident,data):
@@ -23,15 +23,27 @@ def res(icon,payload=None):
 
 def run(args):subprocess.run([str(x) for x in args],check=True)
 
-def build(root,out,installer=None,clang='clang++',linker='lld-link'):
+def build(root,out,installer=None,clang='clang++',linker='lld-link',arch='x64'):
+    target = {'x64': 'x86_64', 'arm64': 'aarch64'}[arch]
+    def tool(name):
+        found = shutil.which(name)
+        if not found and os.name == 'nt':
+            for env in ('ProgramFiles', 'ProgramW6432'):
+                if os.environ.get(env):
+                    found = shutil.which(name, path=str(Path(os.environ[env])/'LLVM/bin'))
+                    if found: break
+        if not found:
+            raise FileNotFoundError(f'Install LLVM with Clang and LLD. Missing {name}')
+        return found
+    clang, linker = tool(clang), tool(linker)
     root=Path(root).resolve();out=Path(out).resolve();out.parent.mkdir(parents=True,exist_ok=True)
     libs={'kernel32':['GetModuleFileNameW','GetSystemDirectoryW','GetFileAttributesW','ExitProcess','FindResourceW','LoadResource','SizeofResource','LockResource','GetTempPathW','GetTempFileNameW','CreateFileW','WriteFile','CloseHandle','DeleteFileW','SetEnvironmentVariableW','CreateProcessW','WaitForSingleObject','GetExitCodeProcess'],'shell32':['ShellExecuteW'],'user32':['MessageBoxW']}
     with tempfile.TemporaryDirectory() as t:
         d=Path(t);libpaths=[]
         for dll,exports in libs.items():
-            f=d/(dll+'.def');f.write_text('LIBRARY '+dll+'.dll\nEXPORTS\n'+'\n'.join(exports)+'\n');lib=d/(dll+'.lib');run([linker,'/lib','/def:'+str(f),'/machine:x64','/out:'+str(lib)]);libpaths.append(lib)
+            f=d/(dll+'.def');f.write_text('LIBRARY '+dll+'.dll\nEXPORTS\n'+'\n'.join(exports)+'\n');lib=d/(dll+'.lib');run([linker,'/lib','/def:'+str(f),'/machine:'+arch,'/out:'+str(lib)]);libpaths.append(lib)
         src=root/'windows-launcher'/('installer.cpp' if installer else 'launcher.cpp');obj=d/'launcher.obj';resource=d/'icon.res';resource.write_bytes(res(root/'assets/nxfusion.ico',installer))
-        run([clang,'--target=x86_64-pc-windows-msvc','-O2','-ffreestanding','-fno-exceptions','-fno-rtti','-fno-stack-protector','-c',src,'-o',obj]);run([linker,'/entry:entry','/subsystem:windows','/machine:x64','/nodefaultlib','/dynamicbase','/nxcompat','/out:'+str(out),obj,resource,*libpaths]);return out
+        run([clang,'--target='+target+'-pc-windows-msvc','-O2','-ffreestanding','-fno-exceptions','-fno-rtti','-fno-stack-protector','-c',src,'-o',obj]);run([linker,'/entry:entry','/subsystem:windows','/machine:'+arch,'/nodefaultlib','/dynamicbase','/nxcompat','/out:'+str(out),obj,resource,*libpaths]);return out
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('out');p.add_argument('--payload');a=p.parse_args();build(Path(__file__).resolve().parents[1],a.out,a.payload)
+    p=argparse.ArgumentParser();p.add_argument('out');p.add_argument('--payload');p.add_argument('--arch',choices=['x64','arm64'],default='x64');a=p.parse_args();build(Path(__file__).resolve().parents[1],a.out,a.payload,arch=a.arch)

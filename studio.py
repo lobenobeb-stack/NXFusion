@@ -1151,4 +1151,7 @@ class Studio(AnalysisStudio):
         if self.companion:
             network_ui.stop(self)
         super().destroy()
-if __name__=='__main__':Studio().mainloop()
+if __name__=='__main__':
+    from fusioncore.diagnostics import run_studio
+    state = Path(os.environ.get('LOCALAPPDATA', str(Path.home()/'.local/share')))
+    run_studio(lambda: Studio().mainloop(), state/'NXFusionVisualStudio'/'diagnostics')

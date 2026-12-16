@@ -21,7 +21,14 @@ def emit_fragment_msl(ir):
     return _emit(ir,fragment=True)
 
 
-def _emit(ir, *, fragment):
+def emit_compute(ir, backend="metal"):
+    """Lower validated float SSA. Non-Metal targets use 64 threads per group."""
+    if backend not in ("metal", "vulkan", "d3d12"):
+        raise ValueError("Unsupported compute backend")
+    return _emit(ir, fragment=False, backend=backend)
+
+
+def _emit(ir, *, fragment, backend="metal"):
     if (not isinstance(ir, dict) or set(ir) != {'ops', 'result'} or
             not isinstance(ir['ops'], list) or len(ir['ops']) > 512):
         raise ValueError('Expected bounded shader IR')
@@ -84,6 +91,15 @@ def _emit(ir, *, fragment):
                 expr = f'({refs[0]} != 0.0f) ? {refs[1]} : {refs[2]}'
             else:
                 expr = f'{unary.get(kind, kind)}({", ".join(refs)})'
+        if backend == 'vulkan':
+            if kind == 'saturate':
+                expr = f'clamp({refs[0]}, 0.0, 1.0)'
+            elif kind in ('abs','rsqrt'):
+                fn = 'abs' if kind == 'abs' else 'inversesqrt'
+                expr = f'{fn}({refs[0]})'
+        if backend == 'd3d12' and kind in ('abs','mix','fma'):
+            fn = {'abs':'abs','mix':'lerp','fma':'mad'}[kind]
+            expr = f'{fn}({", ".join(refs)})'
         seen.add(dst)
         definitions.append((dst, expr, refs, slot, texture))
 
@@ -123,6 +139,8 @@ def _emit(ir, *, fragment):
                       '    for (uint i=0;i<4;++i) output[i]=channels[min((params.y>>(i*3))&7u,5u)];',
                       '    return output;', '}', ''])
         return '\n'.join(lines)
+    if backend != 'metal':
+        return _desktop_compute(backend, live, sorted(slots), sorted(textures), reversed(body), result)
     args = ['device const float* src [[buffer(0)]]', 'device float* dst [[buffer(1)]]',
             'constant uint& count [[buffer(2)]]']
     args.extend(f'device const float* src{i} [[buffer({i})]]' for i in sorted(slots))
@@ -137,3 +155,43 @@ def _emit(ir, *, fragment):
                       f'    uint2 xy{i} = uint2(tid % w{i}, tid / w{i});',
                       f'    float4 pixel{i} = xy{i}.y < tex{i}.get_height() ? tex{i}.read(xy{i}) : float4(0.0f);'])
     return '\n'.join([*lines, *reversed(body), f'    dst[tid] = {result};', '}', ''])
+
+
+def _desktop_compute(backend, live, slots, textures, body, result):
+    # Keep the buffer ABI consistent with Metal. Reserve bindings 32..47
+    # for texture slots so they cannot collide with live storage buffers.
+    buffers = [(0, 'src')] if 'input' in live else []
+    buffers.extend((slot, f'src{slot}') for slot in slots)
+    if backend == 'vulkan':
+        lines = ['#version 450', 'layout(local_size_x=64) in;',
+                 'layout(std430,binding=1) writeonly buffer OutputData { float dst[]; };',
+                 'layout(std140,binding=2) uniform Params { uint count; };']
+        for slot, name in buffers:
+            lines.append(f'layout(std430,binding={slot}) readonly buffer Data{slot} {{ float {name}[]; }};')
+        for i in textures:
+            lines.append(f'layout(binding={32+i}) uniform sampler2D tex{i};')
+        lines.extend(['void main() {', '    uint tid = gl_GlobalInvocationID.x;',
+                      '    if (tid >= count) return;'])
+        for i in textures:
+            lines.extend([f'    uvec2 size{i} = uvec2(textureSize(tex{i}, 0));',
+                          f'    uvec2 xy{i} = uvec2(tid % size{i}.x, tid / size{i}.x);',
+                          f'    vec4 pixel{i} = xy{i}.y < size{i}.y ? texelFetch(tex{i}, ivec2(xy{i}), 0) : vec4(0.0);'])
+    else:
+        lines = ['RWStructuredBuffer<float> dst : register(u1);',
+                 'cbuffer Params : register(b2) { uint count; };']
+        for slot, name in buffers:
+            lines.append(f'StructuredBuffer<float> {name} : register(t{slot});')
+        for i in textures:
+            lines.append(f'Texture2D<float4> tex{i} : register(t{32+i});')
+        lines.extend(['[numthreads(64,1,1)]', 'void main(uint3 id : SV_DispatchThreadID) {',
+                      '    uint tid = id.x;', '    if (tid >= count) return;'])
+        for i in textures:
+            lines.extend([f'    uint w{i}, h{i}; tex{i}.GetDimensions(w{i}, h{i});',
+                          f'    uint2 xy{i} = uint2(tid % w{i}, tid / w{i});',
+                          f'    float4 pixel{i} = xy{i}.y < h{i} ? tex{i}.Load(int3(xy{i},0)) : float4(0,0,0,0);'])
+    # "input" is reserved in GLSL. SSA destinations can only be v[0-9]+.
+    if 'input' in live:
+        lines.append('    float sourceValue = src[tid];')
+    lines.extend(body)
+    lines.extend([f'    dst[tid] = {result};', '}', ''])
+    return re.sub(r'\binput\b', 'sourceValue', '\n'.join(lines))

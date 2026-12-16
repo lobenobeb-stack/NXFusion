@@ -38,6 +38,15 @@ class Mac077Tests(unittest.TestCase):
         cmds=struct.pack('<6I',0x32,24,platform,0,0,0)+struct.pack('<IIQQ',0x80000028,24,0,0)
         (d/'Game').write_bytes(struct.pack('<8I',0xfeedfacf,0x100000c,0,2,2,len(cmds),0,0)+cmds)
         return app
+    def test_truncated_tool_table(self):
+        app = self.make_app()
+        binary = app / 'Contents/MacOS/Game'
+        data = bytearray(binary.read_bytes())
+        struct.pack_into('<I', data, 52, 1)
+        binary.write_bytes(data)
+        with self.assertRaisesRegex(BuildError, 'LC_BUILD_VERSION'):
+            mac.validate_app(app, TID)
+
     def test_valid_app(self):self.assertIn('executable_sha256',mac.validate_app(self.make_app(),TID))
     def test_wrong_platform(self):
         with self.assertRaisesRegex(BuildError,'macOS'):mac.validate_app(self.make_app(2),TID)

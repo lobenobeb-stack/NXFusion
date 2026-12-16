@@ -197,17 +197,29 @@ struct State {
         const int64_t delta=int64_t(mag<<scale);
         return vector_mem(rt,0,rn,neg?-delta:delta,size,0,reading,false);
     }
-    bool pair(unsigned rt,unsigned rt2,unsigned rn,int64_t off,unsigned size,unsigned mode,bool reading){
-        // mode 1 post-index, 2 signed offset, 3 pre-index. No host pointers.
-        uint64_t base=read(rn,true),updated=base;
-        if(rn==31 && (base&15))return false;
-        if(base>sizeof(mem))return false;
-        if(off<0){auto n=uint64_t(-off);if(n>base)return false;updated=base-n;}
-        else{if(uint64_t(off)>sizeof(mem)-base)return false;updated=base+uint64_t(off);}
-        uint64_t a=mode==1?base:updated;
+    bool pair(unsigned rt,unsigned rt2,unsigned rn,int64_t off,unsigned size,unsigned mode,
+              bool reading,bool signed_words){
+        // Only commit register changes after validating both addresses and permissions.
+        const uint64_t base=read(rn,true);
+        uint64_t updated=0;
+        if((rn==31 && (base&15)) || (size!=4 && size!=8) ||
+           !fusion_guest::offset(base,off,sizeof(mem),updated))return false;
+        const uint64_t a=mode==1?base:updated;
         if(!vm.allowed(a,uint64_t(size)*2,reading?fusion_guest::read_access:fusion_guest::write_access))return false;
-        if(reading){uint64_t x=0,y=0;for(unsigned i=0;i<size;++i){x|=uint64_t(mem[a+i])<<(i*8);y|=uint64_t(mem[a+size+i])<<(i*8);}write(rt,x,size*8);write(rt2,y,size*8);}
-        else{uint64_t x=read(rt),y=read(rt2);for(unsigned i=0;i<size;++i){mem[a+i]=uint8_t(x>>(i*8));mem[a+size+i]=uint8_t(y>>(i*8));}}
+        if(reading){
+            uint64_t x=0,y=0;
+            if(!fusion_guest::read(mem,sizeof(mem),a,size,x) ||
+               !fusion_guest::read(mem,sizeof(mem),a+size,size,y))return false;
+            if(signed_words){
+                x=fusion_guest::sign_extend(x,4);
+                y=fusion_guest::sign_extend(y,4);
+            }
+            write(rt,x,signed_words?64:size*8);
+            write(rt2,y,signed_words?64:size*8);
+        }else{
+            fusion_guest::write(mem,sizeof(mem),a,size,read(rt));
+            fusion_guest::write(mem,sizeof(mem),a+size,size,read(rt2));
+        }
         if(mode!=2)write(rn,updated,64,true);
         return true;
     }
@@ -285,7 +297,7 @@ def translate_region(code, *, kernel=False, paged_memory=False, _image=None, cod
         elif w&0xffe0001f==0xd4000001 and kernel:
             call=w>>5&0xffff
             if call==7:s='*out=0;return 0;';go='' # ExitProcess in the bounded fixture
-            elif call in (0x11,0x12,0x16,0x18,0x45):s=f'if(!s.kernel_call({call}))return 5;'
+            elif call in (0x11,0x12,0x16,0x17,0x18,0x45):s=f'if(!s.kernel_call({call}))return 5;'
             else:raise TranslationError(f'Unsupported SVC 0x{call:x} at 0x{pc:x}')
         elif _image is not None and (relative := emit_pc_relative(w,pc,_image)) is not None:s=relative
         elif w&0x9f000000==0x10000000:
@@ -362,12 +374,12 @@ def translate_region(code, *, kernel=False, paged_memory=False, _image=None, cod
         elif w&0x7fe0fc00==0x1ac00800:
             den=f'(s.read({rm})&State::mask({bits}))';num=f'(s.read({rn})&State::mask({bits}))';s=write(f'{den}?{num}/{den}:0')
         elif w&0x3e000000==0x28000000:
-            # Integer STP/LDP (no SIMD, LDPSW or non-temporal forms).
+            # Integer STP/LDP and LDPSW. Reject non-temporal forms and STGP.
             opc=w>>30;mode=w>>23&3;reading=bool(w&(1<<22));rt2=w>>10&31
-            if opc not in (0,2) or mode==0 or (reading and rd==rt2) or (mode!=2 and rn!=31 and rn in (rd,rt2)):
+            if opc==3 or (opc==1 and not reading) or mode==0 or (reading and rd==rt2) or (mode!=2 and rn!=31 and rn in (rd,rt2)):
                 raise TranslationError('Unsupported or overlapping pair access')
             size=8 if opc==2 else 4;off=sext(w>>15&127,7)*size
-            s=f'if(!s.pair({rd},{rt2},{rn},{off},{size},{mode},{str(reading).lower()}))return 2;'
+            s=f'if(!s.pair({rd},{rt2},{rn},{off},{size},{mode},{str(reading).lower()},{str(opc==1).lower()}))return 2;'
         elif w&0x3fe00800==0x1a800000:
             # CSEL, CSINC, CSINV, CSNEG.
             alt=f's.read({rm})';op=((w>>30&1)<<1)|(w>>10&1)

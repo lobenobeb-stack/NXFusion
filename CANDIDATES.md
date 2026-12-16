@@ -8,10 +8,11 @@ with the installer line in SHA256SUMS on Windows.
 
 ## Studio and mobile
 
-- Windows x64 includes a native setup EXE, a ZIP containing that same installer,
+- Windows x64 and ARM64 builds each include a native setup EXE, a ZIP containing that same installer,
   a Studio payload and a complete tracked-source archive. The installer is unsigned.
-- The macOS DMG contains the ad hoc signed Apple Silicon app for macOS 26.6+.
-  It has no Developer ID or notarization. Both launchers use Python 3.12 with
+- The macOS workflow targets Apple Silicon and universal Studio launcher DMGs for macOS 26.6+.
+  Intel launch support does not extend to native game builds.
+  The app has no Developer ID or notarization. Both launchers use Python 3.12 with
   Tk. See LAUNCHER-WORKBENCH.md for build setup and recovery.
 - NXFusion Mobile is built by the separate Mobile workflow. The two Apple test
   IPAs here are standalone diagnostics for iOS 26+. All device packages require
