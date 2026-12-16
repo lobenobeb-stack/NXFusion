@@ -9,7 +9,8 @@ def recent_jobs(root, limit=20):
     root=Path(root).expanduser()
     if not root.is_dir():return []
     found=[]
-    for p in list(root.glob('windows-*/build-report.json'))+list(root.glob('fusion075-*/build-report.json'))+list(root.glob('fusion076-*/build-report.json'))+list(root.glob('fusion077-mac-*/build-report.json')):
+    patterns=('windows-*','fusion075-*','fusion076-*','fusion077-mac-*','NXFusion-*-Windows-*','NXFusion-*-Mac-*')
+    for p in (file for pattern in patterns for file in root.glob(pattern+'/build-report.json')):
         try:
             if p.is_symlink() or p.parent.is_symlink() or p.stat().st_size>2*1024*1024:continue
             found.append((p.stat().st_mtime_ns,p))

@@ -13,7 +13,7 @@ final class Launcher: NSObject, NSApplicationDelegate {
             fail("The NXFusion Studio payload is missing. Re-extract the official package.")
             return
         }
-        let candidates = ["/opt/homebrew/bin/python3.12", "/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12", "/usr/local/bin/python3.12"]
+        let candidates = ["/opt/homebrew/opt/python@3.12/bin/python3.12", "/opt/homebrew/bin/python3.12", "/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12", "/usr/local/bin/python3.12"]
         guard let python = candidates.first(where: readyPython) else {
             let alert = NSAlert()
             alert.messageText = "Python 3.12 with Tcl/Tk is required"
@@ -34,7 +34,7 @@ final class Launcher: NSObject, NSApplicationDelegate {
             logURL = url; logFile = handle
             let process = Process()
             process.executableURL = URL(fileURLWithPath: python)
-            process.arguments = [root.appendingPathComponent("bootstrap.py").path]
+            process.arguments = ["-I", root.appendingPathComponent("bootstrap.py").path, "--window"]
             process.currentDirectoryURL = root
             process.standardOutput = handle; process.standardError = handle
             var env = ProcessInfo.processInfo.environment

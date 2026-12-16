@@ -3,7 +3,8 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, colorchooser, simpledialog
 from pathlib import Path
 import json, os, sys, shutil, queue, uuid, re, threading, time, platform, random
-from fusioncore import network_ui
+from fusioncore import desktop, network_ui
+from fusioncore.release import VERSION
 from fusioncore.build import prepare, fork_build
 from PIL import Image, ImageTk, ImageOps, ImageDraw, ImageFont, ImageEnhance, ImageFilter
 from analysis_studio import Studio as AnalysisStudio
@@ -24,7 +25,7 @@ THEMES={
  'Anime Sakura':('#241523','#39273e','#50354c','#ffb1d8','#fff5fc','#dfbad6'),
  'Fusion Aurora':('#0a1326','#152438','#205066','#7ce6df','#f2f9ff','#a8c3d1'),
  'Anime Night':('#101126','#21223e','#32345b','#b3a1ff','#f4efff','#b6b3d7')}
-DEFAULT={'theme':'Midnight','accent':'','wallpaper':'','dim':45,'blur':8,'games':[],'favorites':[],'console_expanded':True,'library_sort':'Built first'}
+DEFAULT={'theme':'Midnight','accent':'','wallpaper':'','dim':45,'blur':8,'games':[],'favorites':[],'console_expanded':True,'library_sort':'Built first','classic_layout':False,'desktop_view':'Grid'}
 BASE=Path(os.environ.get('LOCALAPPDATA',str(Path.home()/'.local/share')))/'NXFusionVisualStudio'
 
 def load_state(path):
@@ -43,6 +44,8 @@ def load_state(path):
     for k,hi in [('dim',80),('blur',30)]:
         try:s[k]=max(0,min(hi,int(s[k])))
         except (TypeError,ValueError):s[k]=DEFAULT[k]
+    if type(s.get('classic_layout')) is not bool:s['classic_layout']=False
+    if s.get('desktop_view') not in ('Grid','List'):s['desktop_view']='Grid'
     if type(s['console_expanded']) is not bool:s['console_expanded']=True
     if s['library_sort'] not in ORDERS:s['library_sort']='Favorites first'
     return s
@@ -72,6 +75,7 @@ def placeholder(name,size,accent,bg):
     return im
 
 def art_image(path,name,size,accent,bg):
+    if not path:return placeholder(name,size,accent,bg)
     try:
         with Image.open(path) as im:return ImageOps.fit(ImageOps.exif_transpose(im).convert('RGB'),size,method=Image.Resampling.LANCZOS)
     except (OSError,TypeError,ValueError):return placeholder(name,size,accent,bg)
@@ -111,13 +115,18 @@ def theme_art(theme,size,accent=None):
 
 class Studio(AnalysisStudio):
     def __init__(self,base=BASE):
+        # A previous workspace may still be referenced by a cycle of callbacks.
+        # Finalize abandoned Tcl interpreters here before starting any workers.
+        import gc
+        gc.collect()
         tk.Tk.__init__(self);self.base=Path(base);self.path=self.base/'library.json';self.data=load_state(self.path)
-        self.title('NXFusion | Core Studio 0.78');self.geometry('1200x820');self.minsize(900,650)
+        self.title(f'NXFusion Studio {VERSION}');self.geometry('1200x820');self.minsize(900,650)
         try:
             self.app_icon=ImageTk.PhotoImage(Image.open(Path(__file__).resolve().parent/'assets'/'nxfusion.png'));self.iconphoto(True,self.app_icon)
         except OSError:pass
         self.companion=None;self.online_result=tk.StringVar()
         self.events=queue.Queue();self.running=False;self.queue_active=False;self.last_output=None;self.status=tk.StringVar(value='Ready');self.stage=tk.StringVar(value='Awaiting game input')
+        self.build_percent=tk.DoubleVar(value=0)
         self.queue_error = None
         try:
             self.build_queue = BuildQueue(self.base/'build-queue')
@@ -125,7 +134,10 @@ class Studio(AnalysisStudio):
             self.build_queue = BuildQueue()
             self.queue_error = str(exc)
         self.vars={k:tk.StringVar(value=v) for k,v in [('Executable',''),('Title ID',''),('Game name',''),('Update version','Auto'),('Output directory',str(Path.home()/'Downloads'/'NXFusion-Profiles'))]}
-        self.selected=None;self.page='Home';self.photos=[];self.fav_only=False;self.fullscreen=False;self.library_view=None;self.search=tk.StringVar();self.search.trace_add('write',lambda *_:self.refresh_cards() if self.page in ('Library','Console') else None)
+        # One executor for the entire window. Page switches only cancel queued art.
+        self.art_loader=desktop.art_loader()
+        self.selected=None;self.page='Home';self.photos=[];self.fav_only=False;self.fullscreen=False;self.library_view=None;self.search=tk.StringVar()
+        self.search_trace=self.search.trace_add('write',lambda *_:self.refresh_cards() if self.page in ('Library','Console') else None)
         self.shell=tk.Frame(self);self.shell.pack(fill='both',expand=True)
         self.sidebar=tk.Frame(self.shell,width=192);self.sidebar.pack(side='left',fill='y');self.sidebar.pack_propagate(False)
         self.main=tk.Frame(self.shell);self.main.pack(side='left',fill='both',expand=True)
@@ -138,7 +150,11 @@ class Studio(AnalysisStudio):
         self.button(bar,'Save',self.save_log).pack(side='right');self.button(bar,'Clear',self.clear_log).pack(side='right',padx=5)
         self.log=tk.Text(self.console,height=6,bg='#10121a',fg='#d6deeb',font=('Consolas',10),relief='flat',wrap='word',padx=12,pady=6,state='disabled');self.log.pack(fill='both',expand=True,padx=12,pady=(0,10));self.log.tag_configure('ok',foreground='#9ae6b4');self.log.tag_configure('error',foreground='#ff9b9b');self.log.tag_configure('info',foreground='#b7c6ff')
         self.style=ttk.Style(self);self.style.theme_use('clam');self.progress=ttk.Progressbar(bar,mode='indeterminate',length=90);self.progress.pack(side='right',padx=8)
-        self.apply_theme();self.set_console(self.data['console_expanded']);self.show('Library');self.bind('<F11>',lambda _:self.toggle_fullscreen());self.bind('<Escape>',lambda _:self.exit_fullscreen());self.write('NXFusion Core initialized. Library artwork and appearance are stored locally.','ok');self.write('For game IPAs: Studio → Build → Build IPA. Independent analysis does not produce commercial game IPAs.','info');self.after(100,self.poll);self.protocol('WM_DELETE_WINDOW',self.close);self.bind_all('<MouseWheel>',self.scroll_wheel,add='+');self.bind_all('<Button-4>',self.scroll_wheel,add='+');self.bind_all('<Button-5>',self.scroll_wheel,add='+')
+        self.topbar=None
+        modifier='Command' if sys.platform=='darwin' else 'Control'
+        self.bind(f'<{modifier}-f>',self.find_game)
+        self.bind(f'<{modifier}-o>',lambda _:self.import_game())
+        self.apply_theme();self.set_console(self.data['console_expanded']);self.show('Library');self.bind('<F11>',lambda _:self.toggle_fullscreen());self.bind('<Escape>',lambda _:self.exit_fullscreen());self.write(f'NXFusion Studio {VERSION} initialized. Library artwork and appearance are stored locally.','ok');self.write('Choose Builds to create a package or open Advanced tools for independent analysis.','info');self.poll_id=self.after(100,self.poll);self.protocol('WM_DELETE_WINDOW',self.close);self.bind_all('<MouseWheel>',self.scroll_wheel,add='+');self.bind_all('<Button-4>',self.scroll_wheel,add='+');self.bind_all('<Button-5>',self.scroll_wheel,add='+')
         if self.queue_error:
             self.write('Queue unavailable. '+self.queue_error, 'error')
         elif self.build_queue.pending or self.build_queue.failed:
@@ -159,13 +175,26 @@ class Studio(AnalysisStudio):
     def label(self,p,text,sz=11,muted=False,bold=False,bg=None,**kw):
         return tk.Label(p,text=text,bg=bg or self.palette[0],fg=self.palette[5 if muted else 4],font=('Segoe UI',sz,'bold' if bold else 'normal'),**kw)
     def draw_nav(self):
+        if not self.data['classic_layout']:return
         for w in self.sidebar.winfo_children():w.destroy()
         bg,panel,field,accent,fg,muted=self.palette
         self.label(self.sidebar,'NXFUSION',22,bold=True,bg=panel).pack(anchor='w',padx=18,pady=(25,0));self.label(self.sidebar,'V I S U A L  S T U D I O',8,True,bg=panel).pack(anchor='w',padx=18,pady=(2,28))
         self.label(self.sidebar,'WORKSPACE',9,True,bg=panel).pack(anchor='w',padx=18,pady=(0,6))
         for icon,name in [('⌂','Home'),('▦','Library'),('⌘','Build'),('▤','Queue'),('▤','History'),('▣','Console'),('↔','Network'),('≡','Diagnostics'),('◈','Appearance')]:
             b=self.button(self.sidebar,f'{icon}   {name}',lambda n=name:self.show(n),self.page==name);b.configure(anchor='w');b.pack(fill='x',padx=12,pady=4)
-        self.label(self.sidebar,'v0.78  /  CONSOLE UI\nLocal workspace',9,True,bg=panel,justify='left').pack(side='bottom',anchor='w',padx=18,pady=22)
+        self.button(self.sidebar,'New layout',self.toggle_layout).pack(side='bottom',fill='x',padx=12,pady=10)
+    def toggle_layout(self):
+        self.data['classic_layout']=not self.data['classic_layout']
+        self.persist()
+        self.show('Library')
+    def find_game(self,event=None):
+        if self.data['classic_layout'] or self.grab_current() is not None:return
+        if self.page!='Library':self.show('Library')
+        entry=self.library_view.search
+        if entry is None:return 'break'
+        entry.focus_set()
+        entry.select_range(0,'end')
+        return 'break'
     def scroll_wheel(self,event):
         w=event.widget
         if isinstance(w,(tk.Text,tk.Entry,ttk.Combobox,tk.Scale)):return
@@ -180,7 +209,12 @@ class Studio(AnalysisStudio):
         if canvas is None or not canvas.winfo_exists():return
         n=getattr(event,'num',None);delta=getattr(event,'delta',0)
         direction=-1 if n==4 or delta>0 else 1 if n==5 or delta<0 else 0
-        if direction:canvas.yview_scroll(direction*3,'units');return 'break'
+        if direction:
+            amount=3
+            if isinstance(self.library_view,desktop.Library):
+                amount=min(120,max(1,abs(delta)*5)) if sys.platform=='darwin' else 56
+            canvas.yview_scroll(direction*amount,'units')
+            return 'break'
     def set_console(self,expanded):
         self.console.configure(height=180 if expanded else 48)
         if expanded:self.log.pack(fill='both',expand=True,padx=12,pady=(0,10))
@@ -194,14 +228,25 @@ class Studio(AnalysisStudio):
         if self.library_view is not None:
             if self.library_view.pending is not None and self.library_view.canvas.winfo_exists():self.library_view.canvas.after_cancel(self.library_view.pending)
             self.library_view=None
-        if page=='Console':
-            self.sidebar.pack_forget();self.console.pack_forget()
-        else:
-            if not self.sidebar.winfo_manager():self.sidebar.pack(side='left',fill='y',before=self.main)
-            if not self.console.winfo_manager():self.console.pack(side='bottom',fill='x',before=self.content)
+        classic=self.data['classic_layout']
+        if self.topbar is not None:
+            self.topbar.destroy()
+            self.topbar=None
+        if page=='Console' or not classic:
+            self.sidebar.pack_forget()
+        elif not self.sidebar.winfo_manager():
+            self.sidebar.pack(side='left',fill='y',before=self.main)
+        if page=='Console' or (page=='Library' and not classic):
+            self.console.pack_forget()
+        elif not self.console.winfo_manager():
+            self.console.pack(side='bottom',fill='x',before=self.content)
+        if not classic and page!='Console':
+            self.topbar=tk.Frame(self.main)
+            self.topbar.pack(side='top',fill='x',before=self.content)
+            desktop.navigation(self,self.topbar)
         for w in self.content.winfo_children():w.destroy()
         self.photos=[];self.content.configure(bg=self.palette[0])
-        if page in ('Home','Build','Queue','History','Network','Diagnostics'):
+        if page in ('Home','Build','Advanced','Queue','History','Network','Diagnostics'):
             outer=self.content;canvas=tk.Canvas(outer,bg=self.palette[0],highlightthickness=0);canvas.pack(side='left',fill='both',expand=True)
             sb=ttk.Scrollbar(outer,orient='vertical',command=canvas.yview);sb.pack(side='right',fill='y');canvas.configure(yscrollcommand=sb.set)
             body=tk.Frame(canvas,bg=self.palette[0]);item=canvas.create_window((0,0),window=body,anchor='nw')
@@ -214,7 +259,7 @@ class Studio(AnalysisStudio):
         else:
             self.scroll_canvas=None;getattr(self,'page_'+page.lower())()
     def page_home(self):
-        self.header('Welcome to NXFusion','Core Studio  •  Registered-profile engine 0.78')
+        self.header('Welcome to NXFusion',f'Studio {VERSION}  •  Registered profiles')
         bg,panel,field,accent,fg,muted=self.palette
         hero=tk.Canvas(self.content,height=160,bg=panel,highlightthickness=0);hero.pack(fill='x',padx=25,pady=(0,14))
         def paint(e):
@@ -376,7 +421,8 @@ class Studio(AnalysisStudio):
     def header(self,title,sub):
         row=tk.Frame(self.content,bg=self.palette[0]);row.pack(fill='x',padx=25,pady=(20,12));self.label(row,title,24,bold=True).pack(anchor='w');self.label(row,sub,10,True).pack(anchor='w',pady=(3,0));return row
     def page_library(self):
-        self.library_view=DesktopLibrary(self,self.content)
+        view=DesktopLibrary if self.data['classic_layout'] else desktop.Library
+        self.library_view=view(self,self.content)
     def page_console(self):
         self.library_view=ConsoleLibrary(self,self.content)
     def toggle_fullscreen(self):
@@ -389,10 +435,6 @@ class Studio(AnalysisStudio):
         f=self.data['favorites'];self.data['favorites']=[x for x in f if x!=gid] if gid in f else f+[gid];self.persist();self.refresh_cards()
     def page_network(self):
         network_ui.network_page(self)
-    def destroy(self):
-        if getattr(self, 'companion', None):
-            self.companion.stop()
-        super().destroy()
     def set_selected(self,g):
         self.selected=g['id'];self.vars['Executable'].set(g['module']);self.vars['Title ID'].set(g['title_id']);self.vars['Game name'].set(g['name']);self.vars['Update version'].set(g.get('version') or 'Auto')
     def install_signed_ios(self):
@@ -433,9 +475,31 @@ class Studio(AnalysisStudio):
     def import_game(self):self.edit_game(None)
     def edit_game(self,g):
         if self.running:messagebox.showinfo('Busy','Finish the current analysis first.');return
-        old=g or {};w=tk.Toplevel(self);w.title('Edit game' if g else 'Import game');w.transient(self);w.grab_set();w.configure(bg=self.palette[0]);w.geometry('760x580');fields={k:tk.StringVar(value=old.get(k,v)) for k,v in [('name',''),('module',''),('title_id',''),('version','Auto'),('platform','Switch / Switch 2'),('cover',''),('icon',''),('backdrop',''),('artifact','')]}
+        old=g or {}
+        w=tk.Toplevel(self)
+        w.title('Game details' if g else 'Add a game')
+        w.transient(self)
+        w.grab_set()
+        w.configure(bg=self.palette[0])
+        w.bind('<Escape>',lambda event:w.destroy())
+        fields={k:tk.StringVar(value=old.get(k,v)) for k,v in [
+            ('name',''),('module',''),('title_id',''),('version','Auto'),('platform','Switch / Switch 2'),
+            ('cover',''),('icon',''),('backdrop',''),('artifact','')]}
+        if not self.data['classic_layout']:
+            heading=tk.Frame(w,bg=self.palette[0])
+            heading.pack(fill='x',padx=18,pady=(18,10))
+            self.label(heading,'Game details' if g else 'Add a game',17,bold=True).pack(side='left')
+            self.label(heading,'NXFusion',11,True).pack(side='right')
+        extra=None
         for k,title in [('name','Game name'),('module','Game file / ExeFS main'),('title_id','Title ID (optional)'),('version','Update (Auto or vN)'),('platform','Platform'),('cover','Cover artwork'),('icon','Game icon'),('backdrop','Wide game backdrop'),('artifact','Existing .ipa / .app')]:
-            r=tk.Frame(w,bg=self.palette[0]);r.pack(fill='x',padx=18,pady=5);self.label(r,title,10,True,width=20,anchor='w').pack(side='left');tk.Entry(r,textvariable=fields[k],bg=self.palette[2],fg=self.palette[4],insertbackground=self.palette[4],relief='flat').pack(side='left',fill='x',expand=True,ipady=5)
+            if k=='title_id' and not self.data['classic_layout']:
+                extra=tk.Frame(w,bg=self.palette[0])
+            parent=w if extra is None or k=='artifact' else extra
+            r=tk.Frame(parent,bg=self.palette[0])
+            r.pack(fill='x',padx=18,pady=4)
+            self.label(r,title,10,True,width=20,anchor='w').pack(side='left')
+            tk.Entry(r,textvariable=fields[k],bg=self.palette[2],fg=self.palette[4],width=32,
+                     insertbackground=self.palette[4],relief='flat').pack(side='left',fill='x',expand=True,ipady=6)
             if k in ('module','cover','icon','backdrop','artifact'):
                 def pick(k=k):
                     p=filedialog.askopenfilename(parent=w,filetypes=[('Images','*.png *.jpg *.jpeg *.webp')] if k not in ('module','artifact') else [('All files','*')]);
@@ -460,6 +524,9 @@ class Studio(AnalysisStudio):
                             found=inspect_art(src);d['icon']=store_icon(found['icon'],self.base)
                             if d['icon']:break
                 d['id']=old.get('id',uuid.uuid4().hex);d['title_id']=d['title_id'].upper()
+                if not g:
+                    self.desktop_filter=desktop.FILTERS[0]
+                    self.search.set('')
                 self.data['games']=[x for x in self.data['games'] if x['id']!=d['id']]+[d];self.persist();w.destroy();self.show('Library');self.select(d);self.write('Library entry saved: '+d['name'],'ok')
             except Exception as e:messagebox.showerror('Import failed',str(e),parent=w)
         def detect():
@@ -472,12 +539,29 @@ class Studio(AnalysisStudio):
                         fields['icon'].set(store_icon(found['icon'],self.base));messagebox.showinfo('Artwork','Local game icon found.',parent=w);return
                 messagebox.showinfo('Artwork','No standalone icon found. Compiled asset catalogs and encrypted packages are not decoded by the artwork browser.',parent=w)
             except Exception as e:messagebox.showerror('Artwork',str(e),parent=w)
+        if not self.data['classic_layout']:
+            def toggle():
+                if extra.winfo_manager():
+                    extra.pack_forget()
+                    details.configure(text='+  Artwork and game settings')
+                else:
+                    extra.pack(fill='x',before=actions)
+                    details.configure(text='−  Artwork and game settings')
+            details=self.button(w,'+  Artwork and game settings',toggle)
+            details.pack(anchor='w',padx=18,pady=8)
+        w.minsize(710,0)
+        w.resizable(True,False)
         actions=tk.Frame(w,bg=self.palette[0]);actions.pack(fill='x',padx=18,pady=12);self.button(actions,'Save game',save,True).pack(side='right');self.button(actions,'Detect local icon',detect).pack(side='right',padx=6)
+        if g and not self.data['classic_layout']:toggle()
+        self.button(actions,'Cancel',w.destroy).pack(side='right')
         if g:
             def remove():
                 if messagebox.askyesno('Remove entry','Remove from library? Original game files remain untouched.',parent=w):self.data['games']=[x for x in self.data['games'] if x['id']!=g['id']];self.data['favorites']=[x for x in self.data['favorites'] if x!=g['id']];self.selected=None;self.persist();w.destroy();self.show('Library')
             self.button(actions,'Remove',remove).pack(side='left')
     def page_build(self):
+        if self.data['classic_layout']:return self.page_advanced()
+        desktop.build_page(self,self.content)
+    def page_advanced(self):
         self.header('Build studio','Local IPA builder · Registered games and updates' if sys.platform!='darwin' else 'Apple Silicon · Registered games and updates')
         f=tk.Frame(self.content,bg=self.palette[1],padx=16,pady=12);f.pack(fill='x',padx=25);self.label(f,'GAME INPUT',11,bold=True,bg=self.palette[1]).pack(anchor='w',pady=(0,5))
         def field(parent,k,label):
@@ -578,7 +662,7 @@ class Studio(AnalysisStudio):
         def work():
             path,count=inventory(self.base,out,log=lambda line:self.events.put(('line',line)))
             return (f'{count} registered profiles; gameplay not verified.',str(path.parent))
-        self.run('Preparing v0.76 game profile inventory',work)
+        self.run('Preparing registered game profiles',work)
     def start_next_windows(self,enqueue=False):
         if self.running and not enqueue:return
         args=self.build_inputs(auto=True)
@@ -592,7 +676,7 @@ class Studio(AnalysisStudio):
         if is_package:
             keys=filedialog.askopenfilename(title='Select authorized local key file')
             if not keys:return
-        if not messagebox.askyesno('NXFusion 0.76 Build IPA','Build this registered game using the newer pinned backend? First use downloads the reviewed source and dependencies. Close any older NXFusion build first. The new upstream revision is not yet a merged release. Existing games and settings remain.'):return
+        if not messagebox.askyesno(f'NXFusion {VERSION} • Build IPA','Build this registered game for iPhone? First use downloads the reviewed source and dependencies. Close any older NXFusion build first. The new upstream revision is not yet a merged release. Existing games and settings remain.'):return
         game_id=self.selected if any(g['id']==self.selected and g['module']==args[0] for g in self.data['games']) else None
         work=self.build_work('windows',chip,args,keys,game_id)
         self.submit_build('Windows IPA · '+(self.vars['Game name'].get() or Path(args[0]).stem),work,enqueue,args=args,backend='windows',target=chip)
@@ -752,10 +836,16 @@ class Studio(AnalysisStudio):
         else:p=filedialog.askopenfilename(title='Select unencrypted NUP or extracted executable',filetypes=[('Game packages','*.nup *.nsp *.xci *.nsz *.xcz'),('NSO executable','*.nso'),('All files','*')])
         if p:
             self.vars[k].set(p)
-            if k=='Executable':self.vars['Title ID'].set('');self.vars['Update version'].set('Auto')
+            if k=='Executable':self.reset_source(p)
     def pick_source_folder(self):
         p=filedialog.askdirectory(title='Select extracted ExeFS or game folder')
-        if p:self.vars['Executable'].set(p);self.vars['Title ID'].set('');self.vars['Update version'].set('Auto')
+        if p:self.reset_source(p)
+    def reset_source(self,path):
+        self.selected=None
+        self.vars['Executable'].set(path)
+        self.vars['Game name'].set('')
+        self.vars['Title ID'].set('')
+        self.vars['Update version'].set('Auto')
     def build_inputs(self,auto=False):
         source,tid,name,ver,output=(v.get().strip() for v in self.vars.values())
         if not source or not Path(source).exists() or not output or (tid and not re.fullmatch(r'[0-9a-fA-F]{16}',tid)) or (ver.lower() not in ('','auto') and not re.fullmatch(r'v\d+',ver)):
@@ -1094,6 +1184,8 @@ class Studio(AnalysisStudio):
         if self.companion:self.companion.set_state('working')
         self.running=True;self.status.set('Working');self.stage.set(label)
         if hasattr(self,'analyze') and self.analyze.winfo_exists():self.analyze.configure(state='disabled')
+        self.build_percent.set(0)
+        self.progress.configure(mode='indeterminate')
         self.progress.start(15);self.write(label,'info')
         def work():
             try:self.events.put(('done',fn()))
@@ -1114,7 +1206,27 @@ class Studio(AnalysisStudio):
                 continue
             if k=='line':
                 self.write(v)
-                if re.match(r'^(?:\[\d{2}:\d{2}:\d{2}\]\s*)?(?:[✓✗]\s*)?\[\d+/\d+\]',v) or v.startswith(('[Phase]','[Integrity]')):self.stage.set(v[:300])
+                event=re.fullmatch(r'\[(?:RomFS|Integrity)\] (\d{1,20})/(\d{1,20}) bytes \| (.+?) \| ([\d.]+) MiB/s',v)
+                if event:
+                    done,total=map(int,event.group(1,2))
+                    action=event[3]
+                    percent=min(100,100*done/total) if total else 0
+                    self.progress.stop()
+                    self.progress.configure(mode='determinate',value=percent)
+                    self.build_percent.set(percent)
+                    units,unit=('GiB',2**30) if total>=2**30 else ('MiB',2**20)
+                    rate=f'  ·  {event[4]} MiB/s' if action!='Verified' else ''
+                    prefix='RomFS  ·  ' if v.startswith('[RomFS]') else ''
+                    self.stage.set(f'{prefix}{action}  ·  {done/unit:.2f} / {total/unit:.2f} {units}  ·  {percent:.1f}%{rate}')
+                    continue
+                if re.match(r'^(?:\[\d{2}:\d{2}:\d{2}\]\s*)?(?:[✓✗]\s*)?\[\d+/\d+\]',v) or v.startswith(('[Phase]','[Integrity]')):
+                    if str(self.progress['mode'])=='determinate':
+                        if 'unpacking:' in v:
+                            continue
+                        self.build_percent.set(0)
+                        self.progress.configure(mode='indeterminate')
+                        self.progress.start(15)
+                    self.stage.set(v[:300])
                 continue
             if k=='artifact':
                 gid,artifact=v
@@ -1131,7 +1243,7 @@ class Studio(AnalysisStudio):
                 continue
             queued=not self.queue_error and self.build_queue.active is not None
             if self.companion:self.companion.set_state('complete' if k=='done' else 'failed')
-            self.running=False;self.progress.stop()
+            self.running=False;self.progress.stop();self.build_percent.set(0);self.progress.configure(mode='indeterminate')
             if hasattr(self,'analyze') and self.analyze.winfo_exists():self.analyze.configure(state='normal')
             if k=='done':
                 msg,out=v;self.last_output=out or self.last_output;self.write(msg,'ok');self.status.set('Job complete');self.stage.set('Job complete — review output')
@@ -1145,10 +1257,24 @@ class Studio(AnalysisStudio):
                 if k!='done':self.queue_active=False
                 if self.page=='Queue':self.show('Queue')
                 if self.queue_active:self.after_idle(self.advance_queue)
-        self.after(100,self.poll)
+        self.poll_id=self.after(100,self.poll)
     def destroy(self):
+        self.after_cancel(self.poll_id)
+        self.search.trace_remove('write',self.search_trace)
+        self.art_loader.shutdown(wait=True,cancel_futures=True)
+        if self.library_view is not None and self.library_view.pending is not None:
+            self.library_view.canvas.after_cancel(self.library_view.pending)
         self.build_queue.close()
         if self.companion:
-            network_ui.stop(self)
+            self.companion.stop()
+            self.companion=None
         super().destroy()
+        # Tcl interpreters, images and variables must be finalized on this thread.
+        # Widgets and variables both hold their parent, even after Tcl destroys them.
+        self.library_view=None
+        self.vars.clear()
+        self.photos.clear()
+        for key,value in list(vars(self).items()):
+            if isinstance(value,(tk.Misc,tk.Variable,ttk.Style,ImageTk.PhotoImage,tk.PhotoImage)):
+                setattr(self,key,None)
 if __name__=='__main__':Studio().mainloop()

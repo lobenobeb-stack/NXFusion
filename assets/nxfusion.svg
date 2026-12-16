@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="sky" x2=".77" y2="1">
+      <stop stop-color="#332864"/><stop offset=".47" stop-color="#171638"/><stop offset="1" stop-color="#090e23"/>
+    </linearGradient>
+    <linearGradient id="dawn" x1="0" y1=".95" x2=".8" y2=".1">
+      <stop stop-color="#946aff"/><stop offset=".55" stop-color="#b89aff"/><stop offset="1" stop-color="#78efff"/>
+    </linearGradient>
+    <linearGradient id="snow" x1="0" y1=".05" x2=".1" y2=".96">
+      <stop stop-color="white"/><stop offset=".7" stop-color="#f3efff"/><stop offset="1" stop-color="#cbc7ff"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#sky)"/>
+  <g transform="translate(84 0) skewX(-9)">
+    <path fill="url(#snow)" d="M175 754V267H293L433 510V267H547V754H432L289 509V754Z"/>
+    <path fill="url(#dawn)" d="M592 267H909L866 381H592ZM592 451H843L802 565H706V754H592Z"/>
+  </g>
+</svg>

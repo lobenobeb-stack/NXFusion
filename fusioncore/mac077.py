@@ -5,11 +5,13 @@ from .build import BuildError, dump_json, validate_ipa, sha
 from .engine import git
 from .auto_input import detect
 from . import package_identity
+from .release import NAME, VERSION
+from .nup_stream import checkpoint_path
 from .mac_programs079 import select_nup_version, program_args
 from .game_compat import profile, audit
 from .next_windows import (UPSTREAM, REPO as ADAPTER_REPO, PIN as WINDOWS_PIN, package_input,
                            select_profile, check_nup_modules, verify_built_modules, verify_bundle, catalog)
-from .windows_build import input_fingerprint, run_stream, env_for
+from .windows_build import input_fingerprint, run_stream, env_for, integrity_line
 from . import mac_reliability as reliability
 from . import p3r_mac079 as p3r
 from . import production_graphics as production
@@ -212,15 +214,15 @@ def build(base,source,title,version,out,target='ios',keys=None,log=print):
     source=Path(source).resolve(strict=True);out=Path(out).resolve()
     if package_input(source):source=package_identity.package_folder(source)
     if source.is_dir() and out.is_relative_to(source):raise BuildError('Choose output outside game input.')
-    out.mkdir(parents=True,exist_ok=True);job=Path(tempfile.mkdtemp(prefix='fusion077-mac-',dir=out));slot,_,_=locations(base)
+    out.mkdir(parents=True,exist_ok=True);job=Path(tempfile.mkdtemp(prefix=NAME+'-Mac-',dir=out));slot,_,_=locations(base)
     pending=job/('game.pending.ipa' if target=='ios' else 'game.pending.app');final=job/('game.ipa' if target=='ios' else 'game.app')
     started=time.monotonic();stage='setup';cache=None;shared_cache=False
-    report={'schema':1,'status':'started','engine_pin':PIN,'target':target,'playable_verified':False,'builder_version':'0.79'}
+    report={'schema':1,'status':'started','engine_pin':PIN,'target':target,'playable_verified':False,'builder_version':VERSION}
     with (job/'build.log').open('w',encoding='utf-8',buffering=1) as f:
         def emit(line):
             line=reliability.redact(line,keys)
             f.write(line+'\n');log(line)
-        def progress(n,count,seconds):emit(f'[Integrity] {n/1024**3:.2f} GiB, {count} files, {seconds:.0f}s')
+        def progress(n,count,seconds):emit(integrity_line(input_size,n,count,seconds))
         try:
             with lock(slot):
                 root,python,env=prepare(base,emit)
@@ -232,6 +234,7 @@ def build(base,source,title,version,out,target='ios',keys=None,log=print):
                 stage='toolchain'
                 tool=preflight(slot,env,emit,target);report['toolchain']=tool
                 stage='input'
+                input_size=source.stat().st_size if source.is_file() else None
                 emit('[Phase] Hashing game input');manifest=input_fingerprint(source,progress=progress);report['input_manifest']=manifest
                 # Do not share keyed inputs; cache otherwise scoped to source bytes, engine, target and tools.
                 production_variant=production.variant()
@@ -254,7 +257,11 @@ def build(base,source,title,version,out,target='ios',keys=None,log=print):
                     with production.engine(prepared_root,job,production_variant,report,emit) as compile_root:
                         cmd[2]=compile_root/'scripts/build_ipa_from_nsp.py'
                         cmd,build_env=p3r.configure(cmd,env,p3r_active)
+                        if source.suffix.lower()=='.nup':
+                            checkpoint=checkpoint_path(slot if shared_cache else job,manifest,PIN)
+                            cmd[2:2]=[Path(__file__).with_name('nup_stream.py'),checkpoint]
                         command(cmd,compile_root,build_env,emit)
+                emit('[Phase] Rechecking input integrity after build')
                 stage='validation'
                 if input_fingerprint(source,progress=progress)!=manifest:raise BuildError('Input changed during compilation.')
                 report['extracted_module_checks']=verify_built_modules(root,cache,title,version,p,False)
@@ -277,7 +284,7 @@ def build(base,source,title,version,out,target='ios',keys=None,log=print):
 def inventory(base,out,log=print):
     require_mac();slot,_,_=locations(base)
     with lock(slot):root=fetch(base,log);entries=catalog(root)
-    dest=Path(out).resolve();dest.mkdir(parents=True,exist_ok=True);p=dest/'NXFusion-v077-mac-profiles.json'
+    dest=Path(out).resolve();dest.mkdir(parents=True,exist_ok=True);p=dest/f'{NAME}-mac-profiles.json'
     dump_json(p,{'engine':PIN,'profile_count':len(entries),'profiles':entries,'gameplay_verified':False});return p,len(entries)
 
 

@@ -6,7 +6,7 @@ import sys
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-MATRIX=('ubuntu-latest','windows-latest','macos-latest')
+MATRIX=('ubuntu-latest','windows-latest','xcode-27')
 REQUIRED={
     'source-checks.yml': ('source-checks',),
     'core-tests.yml': tuple(f'test ({x})' for x in MATRIX),

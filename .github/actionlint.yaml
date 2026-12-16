@@ -1,0 +1,5 @@
+# The current Actions Apple Silicon image is newer than actionlint's label list.
+self-hosted-runner:
+  labels:
+    - xcode-27
+    - xcode-27-xlarge

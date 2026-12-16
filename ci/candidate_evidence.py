@@ -10,6 +10,7 @@ import subprocess
 import zipfile
 
 from ci.package_release import ROOT
+from fusioncore.release import NAME, VERSION
 
 DOCS = ('LICENSE', 'UPSTREAM-LICENSE.txt', 'THIRD-PARTY-NOTICES.md', 'CANDIDATES.md',
         'LAUNCHER-WORKBENCH.md', 'DEVICE-GPU-VERIFY.md')
@@ -54,15 +55,15 @@ def check_source(archive, commit):
 
 
 def verify_windows(folder):
-    exe = folder / 'NXFusion-v077-Setup.exe'
-    payload = folder / 'NXFusion-v077-Full-Studio-Source.zip'
-    archive = folder / 'NXFusion-v077-Windows-Setup.zip'
+    exe = folder / f'{NAME}-Setup.exe'
+    payload = folder / f'{NAME}-Full-Studio-Source.zip'
+    archive = folder / f'{NAME}-Windows-Setup.zip'
     raw = exe.read_bytes()
     offset, = struct.unpack_from('<I', raw, 60)
     if raw[:2] != b'MZ' or raw[offset:offset+6] != b'PE\0\0\x64\x86':
         raise ValueError('Expected a native x64 installer')
     check_zip(payload, ['studio.py','bootstrap.py','NXFusion.exe','fusioncore/build_queue.py',
-                        'fusioncore/dependencies.py','LICENSE','UPSTREAM-LICENSE.txt'])
+                        'fusioncore/dependencies.py','fusioncore/nup_stream.py','fusioncore/release.py','LICENSE','UPSTREAM-LICENSE.txt'])
     check_zip(archive, [exe.name])
     with zipfile.ZipFile(archive) as z:
         if z.read(exe.name) != raw or payload.read_bytes() not in raw:
@@ -71,7 +72,7 @@ def verify_windows(folder):
 
 
 def verify_apple(folder, commit):
-    files = [folder / 'NXFusion-v079-macOS-arm64.dmg']
+    files = [folder / f'{NAME}-macOS-arm64.dmg']
     checks = []
     subprocess.run(['hdiutil', 'verify', files[0]], check=True)
     checks.append('DMG verification')
@@ -95,12 +96,27 @@ def bundle(target, folder):
         raise RuntimeError('Tracked source changed during packaging')
     if target == 'windows':
         files, checks = verify_windows(folder)
-        archive = folder / 'NXFusion-source.zip'
+        archive = folder / f'{NAME}-source.zip'
         subprocess.run(['git','-c','core.autocrlf=false','-c','core.eol=lf','archive','--format=zip','-o',archive,commit],cwd=ROOT,check=True)
         check_zip(archive, ['studio.py','mobile/pins.json','native/a64_simd_next.hpp','LICENSE'])
         check_source(archive, commit)
         files.append(archive)
         checks.append('Git source blob equality, Unix launch modes and CRC')
+    elif target == 'mac-launcher':
+        archive = folder / f'{NAME}-Mac-Studio.zip'
+        check_zip(archive, ['Start-NXFusion.command','studio.py','bootstrap.py',
+                            'fusioncore/nup_stream.py','fusioncore/release.py'])
+        with zipfile.ZipFile(archive) as z:
+            entry = z.getinfo('Start-NXFusion.command')
+            if not (entry.external_attr >> 16) & 0o111 or b'\r' in z.read(entry):
+                raise ValueError('Invalid macOS launcher mode or line endings')
+            if any(name.lower().endswith(('.cmd','.exe','.bat')) for name in z.namelist()):
+                raise ValueError('Unexpected Windows binaries in Mac Studio')
+        files, checks = [archive], ['Mac launcher source ZIP, executable mode, LF, CRC']
+    elif target == 'mac-dmg':
+        files = [folder / f'{NAME}-macOS-arm64.dmg']
+        subprocess.run(['hdiutil', 'verify', files[0]], check=True)
+        checks = ['DMG verification']
     else:
         files, checks = verify_apple(folder, commit)
     for doc in DOCS:
@@ -111,7 +127,7 @@ def bundle(target, folder):
             raise ValueError('Missing or empty candidate file')
         records[path.relative_to(folder).as_posix()] = dict(bytes=path.stat().st_size, sha256=digest(path))
     report = folder / 'candidate-report.json'
-    report.write_text(json.dumps(dict(schema=1, source_commit=commit, system=platform.platform(),
+    report.write_text(json.dumps(dict(schema=1, studio_version=VERSION, source_commit=commit, system=platform.platform(),
                          python=platform.python_version(), target=target, checks_passed=checks,
                          files=records, physical_device_tested=False, gameplay_verified=False),
                          indent=2, sort_keys=True)+'\n', encoding='utf-8')
@@ -129,7 +145,7 @@ def bundle(target, folder):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('target',choices=['windows','apple'])
+    parser.add_argument('target',choices=['windows','apple','mac-launcher','mac-dmg'])
     parser.add_argument('--out',default='dist')
     args = parser.parse_args()
     bundle(args.target, args.out)

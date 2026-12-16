@@ -82,6 +82,13 @@ def doctor(root,log=print,workers=1):
     root=Path(root).resolve();status(root)
     return run_stream([sys.executable,'-u',root/'win/doctor.py'],root,env_for(workers),log)
 
+def integrity_line(total, read, files, seconds):
+    if total and read <= total:
+        rate=read / (1024**2 * max(seconds, .001))
+        return f'[Integrity] {read}/{total} bytes | Checking input | {rate:.1f} MiB/s'
+    return f'[Integrity] Read {read/1024**3:.2f} GiB, {files} completed files, {seconds:.0f}s'
+
+
 def input_fingerprint(source, progress=None):
     """Hash the actual bytes and relative paths, not timestamps alone.
     Never follow directory links or special files. Read only the input tree.
