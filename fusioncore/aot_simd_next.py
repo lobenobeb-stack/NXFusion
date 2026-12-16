@@ -44,6 +44,16 @@ def emit_simd(w):
             return f'if(!fusion_simd::floating(s.vec,{rd},{rn},{rm},{n},{op}))return 6;'
     logic=w&0xbfe0fc00
     width = 16 if w & (1 << 30) else 8
+    # Pairwise reductions concatenate the two source registers before pairing.
+    if w & 0xbf20fc00 == 0x0e20bc00:
+        lane = 1 << ((w >> 22) & 3)
+        if lane == width:
+            raise TranslationError('Reserved single-lane ADDP')
+        return f'fusion_simd::add_pairs<{width},{lane}>(s.vec,{rd},{rn},{rm});'
+    if w & 0xbfa0fc00 == 0x2e20d400:
+        if width == 8 and w & (1 << 22):
+            raise TranslationError('Reserved single-lane FADDP')
+        return f'if(!fusion_simd::add_pairs<{width},{8 if w & (1<<22) else 4},{types},true>(s.vec,{rd},{rn},{rm}))return 6;'
     permutation = _PERMUTE.get(w & 0xbf20fc00)
     if permutation is not None:
         lane = 1 << ((w >> 22) & 3)

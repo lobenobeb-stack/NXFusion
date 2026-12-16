@@ -14,10 +14,14 @@ def source_files(root=ROOT):
         files.extend(p for p in (root/name).rglob('*') if p.is_file() and not any(part in ('__pycache__','.git','.pytest_cache','build','native-build') for part in p.relative_to(root).parts))
     return sorted({p for p in files if p.is_file() and not p.is_symlink() and p.suffix not in ('.pyc','.pyo','.o','.obj','.dll','.ipa','.nup','.nsp','.xci','.keys','.p12')})
 
-def write_source(dest,root=ROOT):
+def write_source(dest,root=ROOT,launcher=None):
     root=Path(root);dest=Path(dest);dest.parent.mkdir(parents=True,exist_ok=True)
     with zipfile.ZipFile(dest,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:
+        if launcher:
+            z.write(launcher, 'NXFusion.exe')
         for p in source_files(root):
+            if launcher and p == root/'NXFusion.exe':
+                continue
             name=p.relative_to(root).as_posix()
             if p.suffix in ('.sh','.command'):
                 info=zipfile.ZipInfo.from_file(p,name)
@@ -31,13 +35,16 @@ def write_source(dest,root=ROOT):
             if n not in z.namelist():raise RuntimeError('Missing packaged file '+n)
     return dest
 
-def build_windows(out):
+def build_windows(out, arch='x64'):
     import importlib.util
     spec=importlib.util.spec_from_file_location('build_pe',ROOT/'windows-launcher/build_pe.py');mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
-    mod.build(ROOT,ROOT/'NXFusion.exe')
-    payload=write_source(out/'NXFusion-v077-Full-Studio-Source.zip')
-    exe=mod.build(ROOT,out/'NXFusion-v077-Setup.exe',installer=payload)
-    archive=out/'NXFusion-v077-Windows-Setup.zip'
+    import tempfile
+    prefix = 'NXFusion-v077' + ('-arm64' if arch == 'arm64' else '')
+    with tempfile.TemporaryDirectory() as temp:
+        launcher = mod.build(ROOT, Path(temp)/'NXFusion.exe', arch=arch)
+        payload = write_source(out/(prefix+'-Full-Studio-Source.zip'), launcher=launcher)
+        exe = mod.build(ROOT, out/(prefix+'-Setup.exe'), installer=payload, arch=arch)
+    archive = out/(prefix+'-Windows-Setup.zip')
     with zipfile.ZipFile(archive,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:z.write(exe,exe.name);z.write(ROOT/'UPDATE-077.md','README-077.md')
     with zipfile.ZipFile(archive) as z:
         if z.testzip():raise RuntimeError('Windows archive integrity check failed')
@@ -45,5 +52,6 @@ def build_windows(out):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--out',default='dist');p.add_argument('--windows',action='store_true');a=p.parse_args();out=Path(a.out).resolve();out.mkdir(parents=True,exist_ok=True)
-    if a.windows:print(build_windows(out))
+    if a.windows:
+        for arch in ("x64","arm64"):print(build_windows(out,arch))
     else:print(write_source(out/'NXFusion-v077-Mac-Studio.zip'))

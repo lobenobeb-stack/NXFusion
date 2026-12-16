@@ -16,7 +16,7 @@ engine. Its Cargo package version of 0.1.0 alone cannot identify an engine build
    player's own profile. Keep game data and signing material off public runners.
 3. Unlock the paired phone with Developer Mode enabled. Start playback if
    prompted during the launch check. The check polls for a unique receipt
-   written only when the engine frame counter advances during this launch.
+   written only when the linked Core arithmetic and event test passes and the engine frame counter advances during this launch.
 
 ```sh
 python3 mobile/device.py Builder/Payload/*.app builder.mobileprovision "$CERT_SHA1" "$UDID"
@@ -30,7 +30,7 @@ install a temporary signed copy. They leave the input app unchanged. The player
 command terminates any running instance before launching it.
 
 We derive the framework ID from the pinned engine revision, host digest, shader
-chain and packaging revision. Missing or mismatched IDs require rebuilding and
+chain, generated Core code, patched engine sources and packaging revision. Missing or mismatched IDs require rebuilding and
 exporting again. Keep the same signing team and bundle ID and install over the
 previous version to retain the app container. Back up saves before testing.
 We invalidate generated code separately from saves, snapshots and settings.

@@ -173,6 +173,24 @@ inline bool vector_fp(File& file, unsigned rd, unsigned rn, unsigned rm, unsigne
     file.v[rd] = result;
     return true;
 }
+// Stage the entire output so an aliased destination or a late FP fault
+// cannot change an unread input. Unsigned addition wraps at the lane width.
+template<unsigned bytes, unsigned lane, class F=void, class U=uint64_t, bool fp=false>
+inline bool add_pairs(File& file, unsigned rd, unsigned rn, unsigned rm) {
+    static_assert((bytes==8 || bytes==16) && lane && bytes%(2*lane)==0);
+    Reg result{};
+    for (unsigned i=0; i<bytes; i+=lane) {
+        const Reg& src = file.v[i < bytes/2 ? rn : rm];
+        const unsigned pos = (2*i)%bytes;
+        const U a = U(src.get(pos,lane)), b = U(src.get(pos+lane,lane));
+        U sum{};
+        if constexpr (!fp) sum = a+b;
+        else if (!binary<F,U>(a,b,0,sum)) return false;
+        result.put(i,lane,sum);
+    }
+    file.v[rd] = result;
+    return true;
+}
 inline bool floating(File& v,unsigned rd,unsigned rn,unsigned rm,unsigned n,unsigned op){
     if(n==4){uint32_t r=0;if(!binary<float,uint32_t>(uint32_t(v.get(rn,n)),uint32_t(v.get(rm,n)),op,r))return false;v.scalar(rd,n,r);}
     else{uint64_t r=0;if(!binary<double,uint64_t>(v.get(rn,n),v.get(rm,n),op,r))return false;v.scalar(rd,n,r);}return true;

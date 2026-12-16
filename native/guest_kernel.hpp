@@ -26,10 +26,19 @@ struct FusionKernel {
         *h={};return 0;}
     uint32_t signal(uint32_t id){auto*h=lookup(id);if(!h||!h->writable)return invalid_handle;events[h->event].signaled=true;return 0;}
     uint32_t clear(uint32_t id){auto*h=lookup(id);if(!h)return invalid_handle;events[h->event].signaled=false;return 0;}
+    static constexpr uint32_t invalid_state=0xfa01;
+    uint32_t reset_signal(uint32_t id) {
+        auto* h=lookup(id);
+        if(!h || h->writable)return invalid_handle;
+        auto& event=events[h->event];
+        if(!event.signaled)return invalid_state;
+        event.signaled=false;
+        return 0;
+    }
     // Zero-time polling only. Validate every handle before returning a match.
     uint32_t poll(const uint8_t*mem,uint64_t size,uint64_t at,uint32_t count,uint64_t &index){
         if(count>64)return invalid_size;
-        if(count && (at>size||uint64_t(count)*4>size-at))return invalid_pointer;
+        if(count && (!mem||at>size||uint64_t(count)*4>size-at))return invalid_pointer;
         uint32_t first=64;
         for(uint32_t i=0;i<count;++i){uint32_t id=0;for(unsigned j=0;j<4;++j)id|=uint32_t(mem[at+4*i+j])<<(8*j);
             auto*h=lookup(id);if(!h||h->writable)return invalid_handle;
@@ -40,6 +49,7 @@ struct FusionKernel {
     // false = unsupported operation, not a fabricated guest success.
     bool dispatch(unsigned call,uint64_t *r,const uint8_t*mem,uint64_t size){
         switch(call){
+        case 0x17:r[0]=reset_signal(uint32_t(r[0]));return true;
         case 0x45:r[0]=create(r[1],r[2]);return true;
         case 0x11:r[0]=signal(uint32_t(r[0]));return true;
         case 0x12:r[0]=clear(uint32_t(r[0]));return true;

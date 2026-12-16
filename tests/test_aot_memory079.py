@@ -43,6 +43,16 @@ class MemoryExecutionTests(unittest.TestCase):
             p=Path(tmp);(p/'test.cpp').write_text(source,encoding='utf-8')
             subprocess.run([self.compiler,'-std=c++17','-Wall','-Wextra','-Werror',str(p/'test.cpp'),'-o',str(p/'test')],check=True,capture_output=True,text=True,timeout=60)
             subprocess.run([str(p/'test')],check=True,timeout=5)
+    def test_ldpsw_signed_pair(self):
+        # STR X0,[X1] then LDPSW X0,X2,[X1]. Check each result independently.
+        pair = 0x69400820
+        words = [mov(1,16),unsigned(3,0,1,0,0),pair]
+        self.run_code(words+[RET],0x80000000ffffffff,0,0xffffffffffffffff)
+        self.run_code(words+[0xaa0203e0,RET],0x80000000ffffffff,0,0xffffffff80000000)
+        self.run_code([mov(1,4092),pair,RET],0,2)
+        with self.assertRaises(TranslationError):
+            translate_region(region(pair & ~(1<<22),RET))
+
     def test_pre_post_roundtrip(self):
         self.run_code([mov(1,16),imm(3,0,1,0,-8,3),imm(3,1,1,0,8,1),RET],123456,0,123456)
     def test_negative_unscaled(self):

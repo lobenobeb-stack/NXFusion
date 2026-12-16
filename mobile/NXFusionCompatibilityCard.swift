@@ -17,6 +17,10 @@ struct NXFusionMark: View {
     }
 }
 
+enum NXFusionCoreHealth {
+    static let status = nxfusion_core_check(UInt32.random(in: 0...65535))
+}
+
 /// Reports this device's actual Metal capabilities, not a guessed chip name.
 struct NXFusionCompatibilityCard: View {
     private let device = MTLCreateSystemDefaultDevice()
@@ -56,6 +60,12 @@ struct NXFusionCompatibilityCard: View {
             HStack(spacing: 10) {
                 NXFusionMark(size: 36)
                 Text("NXFusion Mobile " + (engine["mobile_version"] ?? "")).font(.headline)
+            }
+            if NXFusionCoreHealth.status == 0 {
+                Text("NXFusion Core · CPU and event self-test passed").font(.caption)
+            } else {
+                Text("NXFusion Core self-test failed (code \(NXFusionCoreHealth.status))")
+                    .font(.caption).foregroundStyle(.orange)
             }
             Text(gpuText).font(.subheadline)
             let build = installedBuild

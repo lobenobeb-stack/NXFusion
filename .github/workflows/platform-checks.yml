@@ -18,7 +18,6 @@ jobs:
       - run: python -m unittest tests.test_build tests.test_device_install tests.test_mac077 -v
       - shell: pwsh
         run: |
-          $env:Path = "C:\Program Files\LLVM\bin;$env:Path"
           python -m ci.package_release --windows --out dist
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Expand-Archive dist/NXFusion-v077-Full-Studio-Source.zip "$env:RUNNER_TEMP\Studio"
@@ -50,8 +49,9 @@ jobs:
           set -euo pipefail
           python -m unittest discover -s mobile/tests -v
           python -m unittest tests.test_studio_network -v
-          xcrun --sdk iphoneos swiftc -swift-version 5 -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -typecheck mobile/NXFusionCompatibilityCard.swift mobile/NXFusionOnline.swift
+          xcrun --sdk iphoneos swiftc -swift-version 5 -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -import-objc-header mobile/NXFusionCore.h -typecheck mobile/NXFusionCompatibilityCard.swift mobile/NXFusionOnline.swift
       - run: python -m ci.mac_release --out dist
+      - run: python -m ci.mac_release --universal --out dist
       - run: python -m ci.aot_device_candidate --out dist/aot-device
       - run: python -m ci.ios_gpu_diagnostic --out dist/ios-gpu
       - run: python -m ci.candidate_evidence apple

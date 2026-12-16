@@ -367,7 +367,7 @@ index c3915a5..3fac79f 100644
          if dt >= 0.4, let framesFn = Self.engineSymbol("dm_nvn_frame_count", as: (@convention(c) () -> UInt64).self) {
              let cur = framesFn()
              if lastFrameCount > 0 && cur >= lastFrameCount {
-+                if !launchReported, cur > lastFrameCount, ExportedGame.isPlayer,
++                if !launchReported, cur > lastFrameCount, ExportedGame.isPlayer, NXFusionCoreHealth.status == 0,
 +                   let token = ProcessInfo.processInfo.environment["NXFUSION_LAUNCH_CHECK"],
 +                   UUID(uuidString: token) != nil {
 +                    do {

@@ -11,7 +11,7 @@ import zipfile
 
 from ci.package_release import ROOT
 
-DOCS = ('LICENSE', 'UPSTREAM-LICENSE.txt', 'THIRD-PARTY-NOTICES.md', 'CANDIDATES.md',
+DOCS = ('STABLE-REQUIREMENTS.md', 'LICENSE', 'UPSTREAM-LICENSE.txt', 'THIRD-PARTY-NOTICES.md', 'CANDIDATES.md',
         'LAUNCHER-WORKBENCH.md', 'DEVICE-GPU-VERIFY.md')
 
 
@@ -54,27 +54,40 @@ def check_source(archive, commit):
 
 
 def verify_windows(folder):
-    exe = folder / 'NXFusion-v077-Setup.exe'
-    payload = folder / 'NXFusion-v077-Full-Studio-Source.zip'
-    archive = folder / 'NXFusion-v077-Windows-Setup.zip'
-    raw = exe.read_bytes()
-    offset, = struct.unpack_from('<I', raw, 60)
-    if raw[:2] != b'MZ' or raw[offset:offset+6] != b'PE\0\0\x64\x86':
-        raise ValueError('Expected a native x64 installer')
-    check_zip(payload, ['studio.py','bootstrap.py','NXFusion.exe','fusioncore/build_queue.py',
-                        'fusioncore/dependencies.py','LICENSE','UPSTREAM-LICENSE.txt'])
-    check_zip(archive, [exe.name])
-    with zipfile.ZipFile(archive) as z:
-        if z.read(exe.name) != raw or payload.read_bytes() not in raw:
-            raise ValueError('Installer content mismatch')
-    return [exe, payload, archive], ['PE x64', 'embedded Studio payload', 'setup ZIP']
+    files, checks = [], []
+    for arch, suffix, machine in [('x64', '', 0x8664), ('arm64', '-arm64', 0xaa64)]:
+        prefix = 'NXFusion-v077' + suffix
+        exe = folder / (prefix + '-Setup.exe')
+        payload = folder / (prefix + '-Full-Studio-Source.zip')
+        archive = folder / (prefix + '-Windows-Setup.zip')
+        check_zip(payload, ['studio.py','bootstrap.py','NXFusion.exe','fusioncore/build_queue.py',
+                            'fusioncore/dependencies.py','LICENSE','UPSTREAM-LICENSE.txt'])
+        check_zip(archive, [exe.name])
+        raw = exe.read_bytes()
+        with zipfile.ZipFile(payload) as z:
+            launcher = z.read('NXFusion.exe')
+        for image in (raw, launcher):
+            if len(image) < 64 or image[:2] != b'MZ':
+                raise ValueError('Incomplete Windows executable')
+            offset, = struct.unpack_from('<I', image, 60)
+            if image[offset:offset+6] != struct.pack('<4sH', b'PE', machine):
+                raise ValueError('Wrong Windows machine for ' + arch)
+        with zipfile.ZipFile(archive) as z:
+            if z.read(exe.name) != raw or payload.read_bytes() not in raw:
+                raise ValueError('Installer content mismatch')
+        files.extend([exe, payload, archive])
+        checks.append(arch + ' installer, embedded launcher and setup ZIP')
+    return files, checks
 
 
 def verify_apple(folder, commit):
     files = [folder / 'NXFusion-v079-macOS-arm64.dmg']
     checks = []
     subprocess.run(['hdiutil', 'verify', files[0]], check=True)
-    checks.append('DMG verification')
+    universal = folder / 'NXFusion-v079-macOS-universal.dmg'
+    subprocess.run(['hdiutil', 'verify', universal], check=True)
+    files.append(universal)
+    checks.append('arm64 and universal launcher DMG verification')
     for name, app in [('ios-gpu','FusionGPU'), ('aot-device','FusionLinkTest')]:
         ipa = folder / name / (app+'.ipa')
         report = ipa.with_name('build-report.json')
@@ -110,8 +123,11 @@ def bundle(target, folder):
         if not path.is_file() or path.is_symlink() or not path.stat().st_size:
             raise ValueError('Missing or empty candidate file')
         records[path.relative_to(folder).as_posix()] = dict(bytes=path.stat().st_size, sha256=digest(path))
+    from fusioncore.mac077 import PIN as mac_engine
+    from fusioncore.next_windows import PIN as windows_engine
+    engines = dict(independent_core=commit, studio_windows=windows_engine, studio_mac=mac_engine)
     report = folder / 'candidate-report.json'
-    report.write_text(json.dumps(dict(schema=1, source_commit=commit, system=platform.platform(),
+    report.write_text(json.dumps(dict(schema=1, source_commit=commit, engines=engines, system=platform.platform(),
                          python=platform.python_version(), target=target, checks_passed=checks,
                          files=records, physical_device_tested=False, gameplay_verified=False),
                          indent=2, sort_keys=True)+'\n', encoding='utf-8')

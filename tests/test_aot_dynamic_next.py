@@ -12,6 +12,8 @@ def fixture(provider=False, *, bad=None):
     records=b'' if provider else RELA.pack(8192,(1<<32)|JUMP_SLOT,0)
     ro[224:224+len(records)]=records
     tags=[(5,4096+64),(10,len(strings)),(6,4096+128),(11,24),(7,4096+224),(8,len(records)),(9,24),(0,0)]
+    if bad=='function_data':SYM.pack_into(ro,152,1,0x12,0,1,8192,4)
+    if bad=='function_unaligned':SYM.pack_into(ro,152,1,0x12,0,1,1,4)
     if bad=='tag':tags[0]=(17,0)
     if bad=='size':tags[5]=(8,25)
     if bad=='index':RELA.pack_into(ro,224,8192,(2<<32)|JUMP_SLOT,0)
@@ -29,6 +31,11 @@ def fixture(provider=False, *, bad=None):
     return bytes(h+body)
 
 class DynamicTests(unittest.TestCase):
+    def test_function_must_name_code(self):
+        for bad in ('function_data','function_unaligned'):
+            with self.subTest(bad=bad), self.assertRaisesRegex(TranslationError,'module text'):
+                discover('sdk',fixture(True,bad=bad))
+
     def test_discover_import(self):
         m=discover('main',fixture());self.assertEqual(m.imports,{1:'increment'});self.assertEqual(m.exports,{})
     def test_discover_export(self):

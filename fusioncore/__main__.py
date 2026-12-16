@@ -93,7 +93,8 @@ def main():
     for opt in ('clang','linker','sdk','out'):gpu.add_argument('--'+opt,type=Path,required=True)
     t = sub.add_parser('texture',help='Decode linear BC1–BC5 blocks or offline ASTC encode BC1–BC3')
     t.add_argument('source',type=Path);t.add_argument('--format',choices=['bc1','bc2','bc3','bc4','bc5'],required=True);t.add_argument('--width',type=int,required=True);t.add_argument('--height',type=int,required=True);t.add_argument('--out',type=Path,required=True);t.add_argument('--astcenc',type=Path);t.add_argument('--srgb',action='store_true');t.add_argument('--native-decoder',type=Path,help='Explicitly selected compiled C++ fusion_texture helper')
-    sh=sub.add_parser('shader-ir',help='Emit MSL from bounded original compute or fragment IR, not NVN2');sh.add_argument('source',type=Path);sh.add_argument('--out',type=Path,required=True);sh.add_argument('--stage',choices=['compute','fragment'],default='compute')
+    sh=sub.add_parser('shader-ir',help='Emit compute shader source or Metal fragment source from bounded IR');sh.add_argument('source',type=Path);sh.add_argument('--out',type=Path,required=True);sh.add_argument('--stage',choices=['compute','fragment'],default='compute')
+    sh.add_argument('--backend', choices=['metal','vulkan','d3d12'], default='metal')
     mx=sub.add_parser('shader-maxwell-fragment',help='Translate a bounded extracted Switch 1 Maxwell block with explicit register bindings');mx.add_argument('source',type=Path);mx.add_argument('--bindings',type=Path,required=True);mx.add_argument('--out',type=Path,required=True)
     am=sub.add_parser('shader-ampere-fragment',help='Translate a bounded extracted Switch 2 Ampere block with explicit register bindings');am.add_argument('source',type=Path);am.add_argument('--bindings',type=Path,required=True);am.add_argument('--out',type=Path,required=True)
     es=sub.add_parser('engine-setup',help='Create a pinned local NXNative-derived development branch')
@@ -304,12 +305,15 @@ def main():
             with a.out.open('x',encoding='utf-8') as f:f.write(generated)
             print(f'MSL source: {a.out}')
         elif a.command=='shader-ir':
-            from .shader import emit_msl,emit_fragment_msl
+            from .shader import emit_compute,emit_fragment_msl
             if a.source.stat().st_size>1024*1024:raise ValueError('Shader IR input too large')
-            emitter=emit_fragment_msl if a.stage=='fragment' else emit_msl
-            generated=emitter(json.loads(a.source.read_text()))
+            if a.stage == 'fragment' and a.backend != 'metal':
+                raise ValueError('Fragment translation requires Metal')
+            ir = json.loads(a.source.read_text())
+            generated = emit_fragment_msl(ir) if a.stage == 'fragment' else emit_compute(ir, a.backend)
             with a.out.open('x',encoding='utf-8') as f:f.write(generated)
-            print(f'MSL source: {a.out}')
+            language = {'metal':'MSL', 'vulkan':'GLSL', 'd3d12':'HLSL'}[a.backend]
+            print(f'{language} source: {a.out}')
         else:
             print(json.dumps(diagnose(a.log.read_text(encoding='utf-8', errors='replace')), indent=2))
     except (OSError, ValueError, RuntimeError) as e:

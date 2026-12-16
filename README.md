@@ -1,3 +1,5 @@
+[NXFusion 1.0 acceptance criteria and open work](STABLE-REQUIREMENTS.md) · [Signed player setup](mobile/DEVICE.md)
+
 # NXFusion v0.77 — Windows & Apple Silicon
 
 Start with [UPDATE-077.md](UPDATE-077.md) for the current Studio, registered game build and GitHub Actions setup. Older notes below are retained for historical reference.
