@@ -183,20 +183,20 @@ def inspect_macho(binary,expected_platform):
         kind,n=struct.unpack_from('<II',commands,pos)
         if n<8 or n%8 or pos+n>len(commands):raise BuildError('Invalid Mach-O command.')
         if kind==0x32:
-            if n<24:raise BuildError('Invalid LC_BUILD_VERSION.')
+            if n<24 or struct.unpack_from('<I',commands,pos+20)[0] > (n-24)//8:raise BuildError('Invalid LC_BUILD_VERSION.')
             platforms.append(struct.unpack_from('<I',commands,pos+8)[0])
         elif kind in (0x24,0x25,0x2f,0x30):platforms.append({0x24:1,0x25:2}.get(kind,-1))
         if kind==0x80000028:
-            if n<24:raise BuildError('Invalid LC_MAIN.')
+            if n<24 or entry:raise BuildError('Invalid LC_MAIN.')
             entry=True
         pos+=n
-    if pos!=size or not platforms or any(x!=expected_platform for x in platforms) or not entry:raise BuildError('Expected '+('macOS' if expected_platform==1 else 'iOS device')+' ARM64 executable with entry point.')
+    if pos!=size or platforms != [expected_platform] or not entry:raise BuildError('Expected '+('macOS' if expected_platform==1 else 'iOS device')+' ARM64 executable with entry point.')
     return True
 
 
 def validate_app(path,title):
     path=Path(path).resolve();plist=path/'Contents/Info.plist'
-    if not plist.is_file() or plist.stat().st_size>1024*1024:raise BuildError('Mac app Info.plist missing or oversized.')
+    if plist.is_symlink() or not plist.resolve().is_relative_to(path) or not plist.is_file() or plist.stat().st_size>1024*1024:raise BuildError('Mac app Info.plist missing or oversized.')
     info=plistlib.loads(plist.read_bytes());exe=info.get('CFBundleExecutable')
     if not isinstance(exe,str) or not re.fullmatch(r'[^/\\:]+',exe) or exe in ('.','..'):raise BuildError('Invalid Mac executable name.')
     binary=path/'Contents/MacOS'/exe

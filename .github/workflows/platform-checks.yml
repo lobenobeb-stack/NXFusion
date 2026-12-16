@@ -15,6 +15,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
+      - run: python -m unittest tests.test_build tests.test_device_install tests.test_mac077 -v
       - shell: pwsh
         run: |
           $env:Path = "C:\Program Files\LLVM\bin;$env:Path"
@@ -43,6 +44,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
+      - run: python -m unittest tests.test_build tests.test_device_install tests.test_mac077 -v
       - name: Test Swift pairing with the Studio host and type-check both views for iPhone
         run: |
           set -euo pipefail

@@ -5,7 +5,7 @@ device discovery by guessing, or game-play claim.
 """
 import plistlib, re, subprocess, sys
 from pathlib import Path
-from .build import BuildError
+from .build import BuildError, validate_probe
 from .mac077 import inspect_macho
 
 def validate_app(app):
@@ -26,6 +26,14 @@ def validate_app(app):
     if binary.is_symlink() or not binary.is_file() or not binary.resolve().is_relative_to(app):
         raise BuildError('App executable missing.')
     inspect_macho(binary,2)
+    probe = app / "Frameworks/DmGameProbe.framework"
+    if probe.exists() or probe.is_symlink() or (app / "ExportedGame/manifest.tsv").exists():
+        meta, binary = probe / "Info.plist", probe / "DmGameProbe"
+        if (any(p.is_symlink() for p in (probe.parent, probe, meta, binary))
+                or not meta.is_file() or not binary.is_file() or meta.stat().st_size > 1024*1024):
+            raise BuildError("Missing or unsafe embedded game framework.")
+        with binary.open("rb") as stream:
+            validate_probe(meta.read_bytes(), stream)
     return app,bundle
 
 def install(app,device,log=print):
@@ -42,8 +50,18 @@ def install(app,device,log=print):
     signature=run(['/usr/bin/codesign','--verify','--deep','--strict',str(app)],1800)
     if signature.returncode:raise BuildError('App signature validation failed. Sign the app with your authorized Xcode team first.')
     details=run(['/usr/bin/codesign','-d','--verbose=4',str(app)],120)
-    if details.returncode or not re.search(r'^TeamIdentifier=[A-Za-z0-9]+$',details.stderr,re.M) or 'Signature=adhoc' in details.stderr:
-        raise BuildError('App does not have a recognized development or distribution signature.')
+    def signing_team(result):
+        match = re.search(r'^TeamIdentifier=([A-Za-z0-9]+)$', result.stderr, re.M)
+        if result.returncode or not match or 'Signature=adhoc' in result.stderr:
+            raise BuildError('Expected an Apple team signature on the app and embedded code.')
+        return match.group(1)
+
+    team = signing_team(details)
+    probe = app / "Frameworks/DmGameProbe.framework"
+    if probe.is_dir():
+        result = run(['/usr/bin/codesign', '-d', '--verbose=4', str(probe)], 120)
+        if signing_team(result) != team:
+            raise BuildError("DmGameProbe and the player must be signed by the same Apple team.")
     log('[Install] Sending signed app to the explicitly selected device using Xcode')
     result=run(['/usr/bin/xcrun','devicectl','device','install','app','--device',device,str(app)],7200)
     if result.returncode:
