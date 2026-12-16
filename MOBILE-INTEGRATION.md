@@ -1,3 +1,5 @@
+> For current iOS signing and launch checks, follow [NXFusion signed player setup](mobile/DEVICE.md). It supersedes the original installation instructions below.
+
 # NXFusion Mobile 0.3.0 integration candidate — December 12, 2026
 
 Additive update for NXFusion commit `cf08623d6b64f7cf46879f58a43b9ea62dbe6372`. It preserves the desktop app, existing compiler research, and earlier mobile prototypes. It fetches an isolated, exact iBuilder source revision on an Apple Silicon build runner and builds its real Rust/Swift/C/C++ pipeline with NXFusion's app name, app-specific identifier, and a device capability/Persona 3 status card. Internal target and pipeline names remain attributed to iBuilder. This is an upstream-based mobile edition, not an independent game runtime.

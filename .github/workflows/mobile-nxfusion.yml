@@ -21,7 +21,17 @@ concurrency:
   group: nxfusion-mobile-${{ github.repository }}
   cancel-in-progress: false
 jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s mobile/tests -v
+      - run: python3 mobile/prepare.py "$RUNNER_TEMP/overlay"
+      - run: bash -n "$RUNNER_TEMP/overlay/scripts/bundle-data.sh"
   build:
+    needs: regression
     runs-on: xcode-27
     timeout-minutes: 180
     permissions:
@@ -95,6 +105,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/nxfusion-check"
           unzip -q "$src" -d "$RUNNER_TEMP/nxfusion-check"
           python3 "$GITHUB_WORKSPACE/mobile/verify_identity.py" "$RUNNER_TEMP/nxfusion-check"/Payload/*.app
+          PYTHONPATH="$GITHUB_WORKSPACE/mobile" python3 -c 'import device,sys,pathlib; device.inspect(pathlib.Path(sys.argv[1]), False)' "$RUNNER_TEMP/nxfusion-check"/Payload/*.app
           scripts/check-no-spawn.sh "$RUNNER_TEMP/nxfusion-check"/Payload/*.app
           mkdir -p "$RUNNER_TEMP/nxfusion-release"
           cp "$src" "$RUNNER_TEMP/nxfusion-release/NXFusion-Mobile-$version.ipa"

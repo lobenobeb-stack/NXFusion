@@ -251,6 +251,7 @@ def prepare(dest):
         target.resolve().relative_to(dest)
         target.parent.mkdir(parents=True,exist_ok=True)
         target.write_bytes(data)
+    git(dest,"apply",str(HERE/"device.patch"))
     print(f'Prepared {len(updates)} files in isolated mobile checkout: {dest}')
     print('Underlying engine and third-party attribution retained. No game IPA has been built.')
 
