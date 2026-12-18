@@ -10,6 +10,9 @@ struct NXFusionWelcome: View {
         VStack(alignment: .leading, spacing: 16) {
             ZStack(alignment: .bottomLeading) {
                 FusionHorizon().frame(height: 140)
+                LinearGradient(colors: [.clear, Theme.ground.opacity(0.76)],
+                               startPoint: .center, endPoint: .bottom)
+                    .frame(height: 140)
                 Text("Bibliothèque")
                     .font(Theme.display(28, .bold))
                     .foregroundStyle(.white)
@@ -49,11 +52,11 @@ private struct FusionHorizon: View {
             let w = size.width
             let h = size.height
             context.fill(Path(CGRect(origin: .zero, size: size)),
-                         with: .linearGradient(Gradient(colors: [Color(hex: 0x251D52), Color(hex: 0x8057CA),
-                                                                 Color(hex: 0xFFAB94)]),
+                         with: .linearGradient(Gradient(colors: [Color(hex: 0x071B39), Color(hex: 0x157C91),
+                                                                 Color(hex: 0x92FAD5)]),
                                                startPoint: .zero, endPoint: CGPoint(x: w * 0.23, y: h)))
             context.fill(Path(ellipseIn: CGRect(x: w * 0.73 - 33, y: 33, width: 66, height: 66)),
-                         with: .color(Color(hex: 0xFFE4C0)))
+                         with: .color(Color(hex: 0xFFF0C7)))
             for i in 1...24 {
                 let x = CGFloat((i * 73) % 101) * w / 101
                 let y = CGFloat((i * i * 31) % 59) + 5
@@ -71,7 +74,7 @@ private struct FusionHorizon: View {
                 return path
             }
             context.fill(ridge([0.52, 0.34, 0.54, 0.48, 0.69, 0.53, 0.58, 0.36, 0.43]),
-                         with: .color(Color(hex: 0x4B3A85)))
+                         with: .color(Color(hex: 0x1C496A)))
             context.fill(ridge([0.38, 0.52, 0.64, 0.59, 0.74, 0.82, 0.67, 0.55, 0.60]),
                          with: .color(Theme.surface))
         }

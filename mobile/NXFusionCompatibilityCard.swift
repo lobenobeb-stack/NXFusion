@@ -23,12 +23,35 @@ struct NXFusionCompatibilityCard: View {
     private var engine: [String: String] {
         Bundle.main.object(forInfoDictionaryKey: "NXFusionEngineInfo") as? [String: String] ?? [:]
     }
-    private var catalogCount: Int? {
-        guard let root = Bundle.main.resourceURL,
-              let entries = try? FileManager.default.contentsOfDirectory(
-                at: root.appendingPathComponent("dm/games"), includingPropertiesForKeys: nil) else { return nil }
-        return entries.filter { FileManager.default.fileExists(atPath: $0.appendingPathComponent("game.tsv").path) }.count
+    @State private var catalog: [String: Int] = [:]
+
+    nonisolated private static func countProfiles(in root: URL) -> [String: Int] {
+        let directory = root.appendingPathComponent("dm/games")
+        guard let folders = try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: nil) else { return [:] }
+        var counts = ["01": 0, "04": 0]
+        for folder in folders {
+            let family = String(folder.lastPathComponent.prefix(2))
+            guard counts[family] != nil,
+                  FileManager.default.fileExists(atPath: folder.appendingPathComponent("game.tsv").path)
+            else { continue }
+            counts[family, default: 0] += 1
+        }
+        return counts
     }
+
+    private func profileTile(_ label: String, _ key: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: label).font(.subheadline.weight(.medium))
+            Text(String(catalog[key, default: 0]))
+                .font(.title.bold().monospacedDigit()).foregroundStyle(Theme.accent)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityElement(children: .combine)
+    }
+
     private var gpuText: String {
         guard let device else { return "No Metal device available" }
         if #available(iOS 26.0, *) {
@@ -51,13 +74,19 @@ struct NXFusionCompatibilityCard: View {
                 Text("NXFusion Mobile " + (engine["mobile_version"] ?? "")).font(.headline)
             }
             Text(gpuText).font(.subheadline)
-            Text("Installed shader chain: " + (engine["mobile_chain"] ?? "unknown")).font(.caption.monospaced())
-            Text("Reviewed upstream chain: " + (engine["reviewed_latest_chain"] ?? "unknown")).font(.caption.monospaced())
-            if let installed = engine["mobile_chain"], let reviewed = engine["reviewed_latest_chain"], installed != reviewed {
-                Text("A matched host and translator update is required before upgrading the engine.").font(.caption)
+            if !catalog.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    HStack { profileTile("Switch 1", "01"); profileTile("Switch 2", "04") }
+                    VStack { profileTile("Switch 1", "01"); profileTile("Switch 2", "04") }
+                }
+                Text("Bundled profiles only. Gameplay requires device testing.").font(.caption)
             }
-            if let count = catalogCount {
-                Text("\(count) bundled game profiles · not a playable-game count").font(.caption)
+            DisclosureGroup("Engine details") {
+                Text("Installed shader chain: " + (engine["mobile_chain"] ?? "unknown")).font(.caption.monospaced())
+                Text("Reviewed upstream chain: " + (engine["reviewed_latest_chain"] ?? "unknown")).font(.caption.monospaced())
+                if let installed = engine["mobile_chain"], let reviewed = engine["reviewed_latest_chain"], installed != reviewed {
+                    Text("A matched host and translator update is required before upgrading the engine.").font(.caption)
+                }
             }
             Text("Game profile updates below are opt-in. They do not replace the runtime.").font(.caption)
             Text(hasP3RProfile ? "Persona 3 Reload: profile detected; iPhone boot unverified." : "Persona 3 Reload: no profile at the bundled game-table path.")
@@ -76,6 +105,11 @@ struct NXFusionCompatibilityCard: View {
         }
         .foregroundStyle(.primary)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .task {
+            guard catalog.isEmpty, let root = Bundle.main.resourceURL else { return }
+            let result = await Task.detached(priority: .utility) { Self.countProfiles(in: root) }.value
+            if !Task.isCancelled { catalog = result }
+        }
         .padding(12)
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
     }

@@ -31,7 +31,7 @@ def check_identity(app: Path) -> None:
         require(labels['NSLocalNetworkUsageDescription'] == message, locale+' network consent')
         messages = plistlib.loads((directory/'Localizable.strings').read_bytes())
         text = ' '.join([*messages, *messages.values(), *labels.values()])
-        require('iBuilderNX' not in text and any('NXFusion' in s for s in messages.values()), locale+' translations')
+        require(all(old not in text for old in ('iBuilderNX', 'NXBuilder')) and any('NXFusion' in s for s in messages.values()), locale+' translations')
 
 
 if __name__ == '__main__':

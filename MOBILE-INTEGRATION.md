@@ -1,3 +1,22 @@
+# NXFusion Mobile 0.5.0 candidate
+
+The iPhone and iPad library now has separate Switch 1 and Switch 2 filters.
+Settings counts bundled profiles in the background. The verified 0.2.6 release
+contains 625 Switch 1 and 52 Switch 2 profiles, including Persona 3 Reload.
+These are configuration tables. Device performance and gameplay remain unverified.
+Online profile updates remain opt-in. The application ID stays org.nxfusion.mobile.
+
+Use the mobile-nxfusion workflow with the **release** input and Xcode 27.
+The overlay pins the iBuilder 0.2.6 source, IPA, host, bridge and shader header.
+The release path checks the packaged host separately from its build metadata
+and verifies both binaries again during packaging. The optional archive path
+retains upstream manifest checks. Its archive URL returned 404 during validation.
+The current nxnative main branch uses a different shader chain. Keep the
+matched 802d58183c87 translator and host together. Existing games may need
+a shader rebuild. Back up saves before testing on a device.
+
+## Historical notes for previous versions
+
 # NXFusion Mobile 0.3.0 integration candidate — December 12, 2026
 
 Additive update for NXFusion commit `cf08623d6b64f7cf46879f58a43b9ea62dbe6372`. It preserves the desktop app, existing compiler research, and earlier mobile prototypes. It fetches an isolated, exact iBuilder source revision on an Apple Silicon build runner and builds its real Rust/Swift/C/C++ pipeline with NXFusion's app name, app-specific identifier, and a device capability/Persona 3 status card. Internal target and pipeline names remain attributed to iBuilder. This is an upstream-based mobile edition, not an independent game runtime.
