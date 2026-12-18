@@ -13,7 +13,7 @@ from prepare import PINS, check_pins
 
 PREFIX = 'Payload/HyperCore.app/'
 BRIDGE = 'Frameworks/RyujinxShaderBridge.framework/'
-RELEASE = 'https://github.com/Absenti/iBuilder/releases/download/v0.2.2/iBuilder-0.2.2.ipa'
+RELEASE = 'https://github.com/Absenti/iBuilder/releases/download/v0.2.6/iBuilder-0.2.6.ipa'
 CHAIN = ('https://raw.githubusercontent.com/seedds/nxnative/' +
          PINS['mobile_nxnative'] + '/dm/gfx/nvn/dmsh_chain.h')
 
@@ -34,12 +34,14 @@ def unpack(ipa, header, stage):
         metadata = plistlib.loads(z.read(PREFIX + 'HyperBuild.plist'))
         info = plistlib.loads(z.read(PREFIX + 'Info.plist'))
         if (info['CFBundleIdentifier'] != 'dev.ibuilder.app' or
-                info['CFBundleShortVersionString'] != '0.2.2' or
+                info['CFBundleShortVersionString'] != '0.2.6' or
                 metadata['shader_chain'] != chain or metadata['rust_shader_chain'] != chain or
                 metadata['engine'] != f"next (nxnative {PINS['mobile_nxnative'][:12]} + NX2Apple {PINS['mobile_nx2apple'][:8]})"):
             raise ValueError('Mismatched mobile engine or translator')
         host = z.read(PREFIX + 'host-prebuilt.dylib')
-        if (hashlib.sha256(host).hexdigest() != metadata['host_sha256'] or
+        # HyperBuild records the pre-signing digest. Pin the packaged bytes separately.
+        if (metadata['host_sha256'] != PINS['mobile_build_host_sha256'] or
+                hashlib.sha256(host).hexdigest() != PINS['mobile_host_sha256'] or
                 b'\0' + chain.encode() + b'\0' not in host):
             raise ValueError('Mismatched mobile host')
         for member in z.infolist():
@@ -60,7 +62,7 @@ def unpack(ipa, header, stage):
             if dest.name == 'RyujinxShaderBridge':
                 dest.chmod(0o755)
     dm = stage / 'target/engine-inputs/engine/dm'
-    if (len(list(dm.glob('games/*/game.tsv'))) != 528 or
+    if (len(list(dm.glob('games/*/game.tsv'))) != 677 or
             not (dm / 'font/LICENSE-FONTS.txt').is_file() or
             not (dm / 'font/standard.ttf').is_file() or
             'DM_NET_ONLINE' not in (dm / 'host/hle_net_backend.c').read_text()):
@@ -83,10 +85,11 @@ def install(root, ipa=None, header=None):
                             '--max-time', '300', '-o', path, url], check=True)
             return path
         unpack(ipa or fetch(RELEASE, 'ibuilder.ipa'), header or fetch(CHAIN, 'chain.h'), stage)
+        (stage / 'dist/host-next/.nxfusion-release').touch()
         for folder in folders:
             (root / folder).parent.mkdir(parents=True, exist_ok=True)
             (stage / folder).rename(root / folder)
-    print('Verified iBuilder 0.2.2 release inputs, 528 game tables and shader chain', PINS['mobile_chain'])
+    print('Verified iBuilder 0.2.6 release inputs, 677 game tables and shader chain', PINS['mobile_chain'])
 
 
 if __name__ == '__main__':

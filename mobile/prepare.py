@@ -1,5 +1,5 @@
 """Create a branded, isolated iBuilder source checkout. No game inputs."""
-import argparse, hashlib, json, plistlib, re, subprocess
+import argparse, hashlib, json, plistlib, re, subprocess, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -9,16 +9,19 @@ BASE = PINS['ibuilder']
 OLD = 'dev.ibuilder.app'
 NEW = PINS['mobile_bundle_id']
 EXACT = {
-    'ios-app/HyperCore/App/Theme.swift':'50226b2d4bc323cc21fddd9922afd18d54007407',
+    'ios-app/HyperCore/Settings/CompatibleGamesView.swift':'9d9c865ff72b8d7c733b7e61afcc0b43c2257f18',
+    'scripts/package-ipa.sh':'86c3b51826e2f7c76e7ab3a7eca14a23a9cdca0a',
+    'ios-app/HyperCore/Pad/PadLibrary.swift':'1f4ffe1f1a9e156ce268fac28be0306dcb7dacf1',
+    'ios-app/HyperCore/App/Theme.swift':'73f8b552984acd63f79d1ee33872293b02041a7a',
     'ios-app/HyperCore/Pad/PadShell.swift':'67007f1a9565af57c154161c37314fa96cf5e2ae',
-    'ios-app/HyperCore/Library/LibraryView.swift':'8ab5bb10418aa228588b28fca6484aa0c6dea91a',
+    'ios-app/HyperCore/Library/LibraryView.swift':'a902c732c7768889879431ccaca543660221d275',
     'ios-app/HyperCore/Assets.xcassets/AppIcon.appiconset/AppIcon.png':'13001529001e8ef6075b1ef4cffcbf4747e6bb91',
-    'ios-app/project.yml':'7b44cff4b5929b1991a55a89d7f58d8096173a75',
-    'ios-app/HyperCore/Support/Info.plist':'9f551bbffc2402ad14ded34b12f4c35918539f7a',
+    'ios-app/project.yml':'6d24d9f81bfd2c770403c9b5f67a0bbdf27b42e7',
+    'ios-app/HyperCore/Support/Info.plist':'ba80e9c0fa239f53cde1de394066d4206d88dc61',
     'scripts/verify-ipa.sh':'19d00ac0ce0b481b17429fbe8016a29faf445e88',
-    'ios-app/HyperCore/Settings/SettingsHome.swift':'7ab657ab0a4063b97eb9808f0ca0e9881e06987c',
-    'ios-app/HyperCore/Library/GameSettingsCard.swift':'907410bf7d5b3bffa285b347afdf81aafe13b336',
-    'crates/ibuilder-pipeline/src/settings.rs':'5dbb2cb6bd14fbd19e1693e952e3bad1f83cb0df',
+    'ios-app/HyperCore/Settings/SettingsHome.swift':'1f08099d2fee8d458e739871ceda592b81a7a3be',
+    'ios-app/HyperCore/Library/GameSettingsCard.swift':'ec8adfc9aee94bb1d340c8c6ef8d4a411b9336d5',
+    'crates/ibuilder-pipeline/src/settings.rs':'9e6ccf1a446290fbde78e416af3540e30bbdaf7b',
     'ios-app/HyperCore/Library/TouchLayoutEditor.swift':'e60f1abc46c0b73929834faeeee05f40dd01aea6',
     'ios-app/HyperCore/Library/TouchLayoutLogic.swift':'dad2fa718d3ed5dc53fcd8963fbe56aed93c81de',
 }
@@ -26,11 +29,11 @@ EXACT = {
 def network_settings(swift, rust):
     """Expose only the three modes implemented by the pinned host. Keep off as default."""
     swift=once(swift, '"lan_play": ["0", "1"]', '"lan_play": ["0", "1", "internet"]')
-    start=swift.index('                        row("Multijoueur local",')
-    end=swift.index('                    }\n', start)
-    swift=once(swift, swift[start:end], '''                        row("Game network", caption: "LAN finds nearby players. Internet allows the game to contact external servers. Only enable it for trusted games. Account services and matchmaking are not provided.",
-                            key: "lan_play", fallback: "0",
-                            [("0", "Off"), ("1", "LAN"), ("internet", "Internet")])
+    start=swift.index('        row("Multijoueur local",')
+    end=swift.index('    }\n', start)
+    swift=once(swift, swift[start:end], '''        row("Game network", caption: "LAN finds nearby players. Internet allows the game to contact external servers. Only enable it for trusted games. Account services and matchmaking are not provided.",
+            key: "lan_play", fallback: "0",
+            [("0", "Off"), ("1", "LAN"), ("internet", "Internet")])
 ''')
     for anchor, extra in [
         ('("lan_play", "1") => hit("DM_NETWORK", "lan"),', '("lan_play", "internet") => hit("DM_NETWORK", "online"),'),
@@ -62,6 +65,11 @@ def check_pins(root):
 
 APP='ios-app/HyperCore/'
 NETWORK={
+    'de':'NXFusion nutzt das lokale Netzwerk für Mehrspieler, Studio-Kopplung, Build-Anfragen und ausgewählte Spielserver.',
+    'it':'NXFusion usa la rete locale per il multigiocatore, l’abbinamento e le richieste di build in Studio e i server di gioco scelti.',
+    'ja':'NXFusion はマルチプレイ、Studio のペアリングとビルド要求、選択したゲームサーバーへの接続にローカルネットワークを使用します。',
+    'ko':'NXFusion은 멀티플레이, Studio 페어링 및 빌드 요청, 선택한 게임 서버 연결에 로컬 네트워크를 사용합니다.',
+    'pt-BR':'O NXFusion usa a rede local para partidas multijogador, pareamento e solicitações de compilação no Studio e servidores de jogos escolhidos.',
     'en':'NXFusion uses the local network for multiplayer, Studio pairing and build requests, and game servers you choose.',
     'es':'NXFusion usa la red local para el multijugador, la vinculación y las solicitudes de compilación en Studio y los servidores de juegos que elijas.',
     'fr':'NXFusion utilise le réseau local pour le multijoueur, le jumelage et les demandes de compilation avec Studio et les serveurs de jeux choisis.',
@@ -98,7 +106,7 @@ def identity(root,updates,get,verify):
     add(assets+'FusionMark.imageset/Mark.png',(HERE/'NXFusionMark.png').read_bytes())
     catalog('FusionMark.imageset',images=[{'idiom':'universal','scale':'3x','filename':'Mark.png'}])
     catalog('FusionGround.colorset',colors=[{'idiom':'universal','color':{
-        'color-space':'srgb','components':{'red':'0x0B','green':'0x0E','blue':'0x1B','alpha':'1.000'}}}])
+        'color-space':'srgb','components':{'red':'0x07','green':'0x0F','blue':'0x1C','alpha':'1.000'}}}])
     if verify:
         add(APP+'Support/iBuilder-LICENSE.txt',(root/'LICENSE').read_bytes())
         for locale in NETWORK:
@@ -114,6 +122,15 @@ def identity(root,updates,get,verify):
     source=section(source,'    private var emptyCard:', '\n}\n', '''    private var emptyCard: some View {
         NXFusionWelcome(chooseFile: { addFile() }, chooseSource: { shelf.requestedTab = "Sources" })
     }''')
+    source=once(source,'case switch2 = "Switch 2"','case switch1 = "Switch 1"\n        case switch2 = "Switch 2"')
+    source=once(source,'case .switch2: return "Switch 2"','case .switch1: return "Switch 1"\n            case .switch2: return "Switch 2"')
+    def platforms(view):
+        return once(view,'case .switch2: return item.kind == "NUP" || (item.titleId?.uppercased().hasPrefix("04") ?? false)',
+                    '''case .switch1: return item.titleId?.hasPrefix("01") == true
+                case .switch2: return item.titleId?.hasPrefix("04") ?? (item.kind == "NUP")''')
+    source=platforms(source)
+    tablet=APP+'Pad/PadLibrary.swift'
+    updates[tablet]=platforms(get(tablet)).encode()
     # Keep sort and filters visible without requiring a tap on Search.
     source=once(source,'!allItems.isEmpty && !pad && (showSearch || hasActiveFilterOrSearch)','!allItems.isEmpty && !pad')
     anchor='    private var searchAndFilters: some View {'
@@ -127,8 +144,8 @@ def identity(root,updates,get,verify):
                          '            Text(verbatim: "NXFusion")','            NXFusionMark(size: 36)\n').encode()
     theme=APP+'App/Theme.swift'
     source=section(get(theme),'/// The palette','enum Theme {','')
-    colors={'ground':'0B0E1B','surface':'181B32','raised':'262944','sheet':'101426',
-            'text':'F5F5FF','accent':'B9AAFF','deepAccent':'AE9AFF','onAccent':'100F24'}
+    colors={'ground':'070F1C','surface':'112338','raised':'1D364D','sheet':'0D1A2C',
+            'text':'F5F5FF','accent':'72EFDC','deepAccent':'50D4C7','onAccent':'100F24'}
     for key,color in colors.items():
         pattern=r'(?m)^    static let '+key+r' = Color\(hex: 0x[0-9A-F]+\)$'
         source,n=re.subn(pattern,f'    static let {key} = Color(hex: 0x{color})',source)
@@ -155,7 +172,7 @@ def modifications(root,tracked,verify=True):
         if (name.startswith(APP) and p.suffix in ('.strings','.swift','.plist')) or name in (
             'crates/ibuilder-export/src/lib.rs','crates/ibuilder-pipeline/src/shaders.rs'):
             original=b
-            b=b.replace(b'iBuilderNX', b'NXFusion')
+            b=b.replace(b'iBuilderNX', b'NXFusion').replace(b'NXBuilder', b'NXFusion')
             if p.name=='InfoPlist.strings':
                 locale=p.parent.name.split('.')[0]
                 b=replace_network_notice(b,locale)
@@ -166,7 +183,7 @@ def modifications(root,tracked,verify=True):
             updates[name]=s.replace(OLD,NEW).encode()
     def get(name):return updates.get(name,(root/name).read_bytes()).decode()
     name='ios-app/project.yml'
-    s=once(get(name),'MARKETING_VERSION: "0.2.2"','MARKETING_VERSION: "'+PINS['mobile_version']+'"')
+    s=once(get(name),'MARKETING_VERSION: "0.2.6"','MARKETING_VERSION: "'+PINS['mobile_version']+'"')
     updates[name]=s.encode()
     name='ios-app/HyperCore/Support/Info.plist'
     d=plistlib.loads(get(name).encode());d['CFBundleDisplayName']='NXFusion';d['CFBundleName']='NXFusion';d['IBNXReportEmail']=''
@@ -175,6 +192,16 @@ def modifications(root,tracked,verify=True):
     d['NXFusionEngineInfo']={k:PINS[k] for k in (
         'mobile_version','mobile_chain','mobile_nxnative','mobile_nx2apple',
         'reviewed_latest_chain','reviewed_latest_nxnative','reviewed_latest_nx2apple')}
+    if verify:
+        import profile_pack
+        tables, ids = profile_pack.overlay(root, PINS)
+        updates.update(tables)
+        d['NXFusionNewProfiles'] = ids
+        records = json.loads((profile_pack.PACK/'catalog.json').read_bytes())['profiles']
+        d['NXFusionPatchNotes'] = [i for i in ids if records[i].get('additional_patch_upstream')]
+        updates[APP+'Support/nxnative-LICENSE.txt'] = (profile_pack.PACK/'nxnative-LICENSE.txt').read_bytes()
+        for file in ('NXFusionLibrary.swift', 'FusionProfiles.swift'):
+            updates[APP+'Library/'+file] = (HERE/file).read_bytes()
     updates[name]=plistlib.dumps(d,sort_keys=False)
     name='scripts/verify-ipa.sh'
     updates[name]=once(get(name),'EXPECT_NAME="iBuilderNX"','EXPECT_NAME="NXFusion"').encode()
@@ -230,6 +257,21 @@ def modifications(root,tracked,verify=True):
         new='ios-app/HyperCore/Library/NXFusionTouchPresets.swift'
         if (root/new).exists():raise ValueError('Controller preset source already exists')
         updates[new]=(HERE/'NXFusionTouchPresets.swift').read_bytes()
+    if verify:
+        # Release IPAs have signed binaries instead of the source-build manifest
+        # and bridge stamp. Recheck both exact binary pins at packaging time.
+        package='scripts/package-ipa.sh'
+        script=get(package)
+        start='  NEXT_MANIFEST="$HOSTDIR/HOST-MANIFEST.txt"'
+        stop='  # The Rust stage 3 names'
+        original=script[script.index(start):script.index(stop)]
+        def digest(path,key):
+            return '  [ "$(shasum -a 256 "'+path+'" | cut -d" " -f1)" = "'+PINS[key]+'" ] || exit 2\n'
+        release='[ "$KIND" = device ] && [ -f "$HOSTDIR/.nxfusion-release" ]'
+        script=once(script,original,'  if '+release+'; then\n'+digest('$HOSTSRC','mobile_host_sha256')+'  else\n'+original+'  fi\n')
+        start='. "$ROOT/scripts/lib-bridge-stamp.sh"'
+        original=script[script.index(start):script.index('# XcodeGen resolves')]
+        updates[package]=once(script,original,'if '+release+'; then\n'+digest('$FW/RyujinxShaderBridge','mobile_bridge_sha256')+'else\n'+original+'fi\n').encode()
     identity(root,updates,get,verify)
     return updates
 
@@ -246,11 +288,23 @@ def prepare(dest):
     if git(dest,'status','--porcelain'):raise ValueError('Checkout is not clean')
     tracked=git(dest,'ls-files','-z').decode().strip('\0').split('\0')
     updates=modifications(dest,tracked)
+    # Compile the bounded NXFusion A64 diagnostic into the app at build time.
+    sys.path.insert(0, str(HERE.parent))
+    from fusioncore.mobile_core import source
+    support=APP+'Support/'
+    updates[support+'NXFusionCore.cpp']=source().encode()
+    updates[support+'NXFusionCore.h']=(HERE/'NXFusionCore.h').read_bytes()
+    bridge=support+'Bridging-Header.h'
+    updates[bridge]=(dest/bridge).read_bytes()+b'\n#import "NXFusionCore.h"\n'
+    project='ios-app/project.yml'
+    updates[project]=once(updates[project].decode(),'        PRODUCT_NAME: HyperCore',
+        '        CLANG_CXX_LANGUAGE_STANDARD: "c++17"\n        PRODUCT_NAME: HyperCore').encode()
     for name,data in updates.items():
         target=dest/name
         target.resolve().relative_to(dest)
         target.parent.mkdir(parents=True,exist_ok=True)
         target.write_bytes(data)
+    git(dest,'apply','--whitespace=error',str(HERE/'library.patch'))
     print(f'Prepared {len(updates)} files in isolated mobile checkout: {dest}')
     print('Underlying engine and third-party attribution retained. No game IPA has been built.')
 

@@ -10,9 +10,9 @@ class Tests(unittest.TestCase):
     def write(self,name,s):
         p=self.root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(s if isinstance(s,bytes) else s.encode());return p
     def fixture(self):
-        self.write('scripts/rust-shader-chain.txt','1c374d88f11f\n')
+        self.write('scripts/rust-shader-chain.txt','802d58183c87\n')
         self.write('sidestore/engine-inputs.env','ENGINE_INPUTS_SHA256='+prepare.PINS['engine_archive_sha256']+'\n')
-        self.write('ios-app/project.yml','PRODUCT_BUNDLE_IDENTIFIER: dev.ibuilder.app\nMARKETING_VERSION: "0.2.2"\n')
+        self.write('ios-app/project.yml','PRODUCT_BUNDLE_IDENTIFIER: dev.ibuilder.app\nMARKETING_VERSION: "0.2.6"\n')
         self.write('ios-app/HyperCore/Support/Info.plist',plistlib.dumps({'CFBundleDisplayName':'iBuilderNX','IBNXReportEmail':'example@example.invalid','BGTaskSchedulerPermittedIdentifiers':['dev.ibuilder.app.build.*']}))
         self.write('scripts/verify-ipa.sh','EXPECT_ID="dev.ibuilder.app"\nEXPECT_NAME="iBuilderNX"\n')
         self.write('ios-app/HyperCore/Settings/SettingsHome.swift','            SectionLabel(title: "Diagnostics")\n')
@@ -27,6 +27,13 @@ class Tests(unittest.TestCase):
         self.assertEqual(d['NXFusionEngineInfo']['mobile_chain'],prepare.PINS['mobile_chain'])
         self.assertEqual(d['NXFusionEngineInfo']['reviewed_latest_chain'],prepare.PINS['reviewed_latest_chain'])
         self.assertIn(b'UpstreamProfilesCard()',changes['ios-app/HyperCore/Settings/SettingsHome.swift'])
+    def test_old_display_names(self):
+        files=self.fixture()
+        labels='ios-app/HyperCore/Localization/en.lproj/Localizable.strings'
+        self.write(labels,'"Open NXBuilder" = "Open iBuilderNX";')
+        changes=prepare.modifications(self.root,files+[labels],verify=False)
+        self.assertEqual(changes[labels],b'"Open NXFusion" = "Open NXFusion";')
+
     def test_controller_presets_are_integrated(self):
         f=self.fixture()
         editor='ios-app/HyperCore/Library/TouchLayoutEditor.swift'
@@ -54,11 +61,11 @@ class Tests(unittest.TestCase):
     def test_refuse_existing_workspace(self):
         with self.assertRaises(ValueError):prepare.prepare(self.root)
     def test_no_profile_not_verified(self):
-        r=audit_engine.audit(self.root,'1c374d88f11f');self.assertFalse(r['persona3_reload']['profile_present']);self.assertFalse(r['gameplay_verified'])
+        r=audit_engine.audit(self.root,'802d58183c87');self.assertFalse(r['persona3_reload']['profile_present']);self.assertFalse(r['gameplay_verified'])
     def test_registered_profile_not_playability(self):
         self.write('dm/games/040091C0232EE000/game.tsv','build\tv262144\tv262144\tmain=d6c415c3d1ff71490b10784f46ec5c2a\n')
         self.write('dm/gfx/nvn/nvn_mtl.m','supportsBCTextureCompression DM_NO_BC_ASTC')
-        r=audit_engine.audit(self.root,'1c374d88f11f');self.assertTrue(r['persona3_reload']['registered_v262144_main']);self.assertFalse(r['persona3_reload']['iphone_boot_verified']);self.assertTrue(r['texture_source']['astc_marker']);self.assertFalse(r['texture_source']['hardware_verified'])
+        r=audit_engine.audit(self.root,'802d58183c87');self.assertTrue(r['persona3_reload']['registered_v262144_main']);self.assertFalse(r['persona3_reload']['iphone_boot_verified']);self.assertTrue(r['texture_source']['astc_marker']);self.assertFalse(r['texture_source']['hardware_verified'])
     def test_audit_wrong_chain(self):
         with self.assertRaises(ValueError):audit_engine.audit(self.root,'297be8ad2fb8')
 

@@ -3,3 +3,6 @@ overlay/** -text
 # Preserve Unix interpreter lines even in Studio payloads assembled on Windows.
 *.command text eol=lf
 *.sh text eol=lf
+# Preserve reviewed game table bytes and Swift overlay patch context.
+mobile/profiles/*.tsv -text
+mobile/library.patch text eol=lf whitespace=-blank-at-eol

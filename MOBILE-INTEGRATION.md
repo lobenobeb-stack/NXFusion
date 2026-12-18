@@ -1,3 +1,70 @@
+# NXFusion Mobile 6.0.0
+
+Open **Game profiles** in the library to browse bundled profiles without an
+account or network connection. Use **New in 6.0** for the 39 additions, then
+filter by Switch 1 or Switch 2. The bookmark saves an entry in **Saved**.
+**Favorites** and **Updates** filter your own library. **Last played** uses
+the usual launch checks. You can switch it off in Settings.
+
+## What changed in the catalog
+
+The data bundle contains 651 Switch 1 and 65 Switch 2 profiles. All 677
+previous game tables were retained. The [39 additions](mobile/profiles/catalog.json)
+come from [nxnative](https://github.com/seedds/nxnative/tree/9f59267eda5fd6016e9987ccd9efe05566e543d0/dm/games)
+under its [MIT license](mobile/profiles/nxnative-LICENSE.txt). Only the
+game.tsv configuration files are included. The importer refused Mewgenics
+because the host lacks its graphics setting. Atelier Lydie & Suelle DX has
+an additional upstream code patch that is outside this data update.
+
+The build uses the matched iBuilder 0.2.6 host, shader bridge and translator.
+The linked NXFusion Core diagnostic runs a bounded A64 event and arithmetic
+test. It does not certify a commercial game. Profile counts include no games,
+firmware, keys or claims of tested gameplay. The weekly upstream review reports
+newer commits for review. Optional online updates remain under your control.
+
+## Getting the device build
+
+Mobile pull requests and changes merged into main run [the mobile workflow](https://github.com/lobenobeb-stack/NXFusion/actions/workflows/mobile-nxfusion.yml).
+Choose a successful run and download **NXFusion-Mobile-device**. Check the
+version in the ZIP before installing. The 6.0 file is NXFusion-Mobile-6.0.0.ipa.
+The draft-release step runs only when explicitly selected on a manual dispatch.
+
+If hosted Apple runners are unavailable, the same build can run on an Apple
+Silicon Mac with Xcode 27, Rust 1.100.0 and its aarch64-apple-ios target,
+Python 3.11+, CMake, XcodeGen and ldid. Use a new output directory.
+
+```sh
+RUSTUP_TOOLCHAIN=1.100.0 bash mobile/build-device.sh ./NXFusion-6-device release
+```
+
+The release input verifies the upstream IPA and its components by digest.
+The optional upstream archive URL has previously returned 404. The device
+build checks all new tables with the pinned Rust renderer and reads the
+completed IPA back to validate its name, version, shader chain and catalog.
+Use your authorized signing method and back up your saves first. The bundle ID
+remains org.nxfusion.mobile. No signing credentials are needed by CI.
+
+---
+
+# NXFusion Mobile 0.5.0 candidate
+
+The iPhone and iPad library now has separate Switch 1 and Switch 2 filters.
+Settings counts bundled profiles in the background. The verified 0.2.6 release
+contains 625 Switch 1 and 52 Switch 2 profiles, including Persona 3 Reload.
+These are configuration tables. Device performance and gameplay remain unverified.
+Online profile updates remain opt-in. The application ID stays org.nxfusion.mobile.
+
+Use the mobile-nxfusion workflow with the **release** input and Xcode 27.
+The overlay pins the iBuilder 0.2.6 source, IPA, host, bridge and shader header.
+The release path checks the packaged host separately from its build metadata
+and verifies both binaries again during packaging. The optional archive path
+retains upstream manifest checks. Its archive URL returned 404 during validation.
+The current nxnative main branch uses a different shader chain. Keep the
+matched 802d58183c87 translator and host together. Existing games may need
+a shader rebuild. Back up saves before testing on a device.
+
+## Historical notes for previous versions
+
 # NXFusion Mobile 0.3.0 integration candidate — December 12, 2026
 
 Additive update for NXFusion commit `cf08623d6b64f7cf46879f58a43b9ea62dbe6372`. It preserves the desktop app, existing compiler research, and earlier mobile prototypes. It fetches an isolated, exact iBuilder source revision on an Apple Silicon build runner and builds its real Rust/Swift/C/C++ pipeline with NXFusion's app name, app-specific identifier, and a device capability/Persona 3 status card. Internal target and pipeline names remain attributed to iBuilder. This is an upstream-based mobile edition, not an independent game runtime.

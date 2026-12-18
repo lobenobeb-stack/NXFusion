@@ -1,7 +1,14 @@
 name: NXFusion Mobile - device IPA candidate
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'mobile/**'
+      - 'fusioncore/mobile_core.py'
+      - '.github/workflows/mobile-nxfusion.yml'
   pull_request:
     paths:
+      - 'fusioncore/mobile_core.py'
       - 'mobile/**'
       - '.github/workflows/mobile-nxfusion.yml'
   workflow_dispatch:
@@ -18,10 +25,32 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: nxfusion-mobile-${{ github.repository }}
-  cancel-in-progress: false
+  group: nxfusion-mobile-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test overlay, native diagnostic, bookmarks and Swift syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s mobile/tests -v
+          bash -n mobile/build-device.sh
+          python3 mobile/prepare.py "$RUNNER_TEMP/source"
+          bash -n "$RUNNER_TEMP/source/scripts/package-ipa.sh"
+          find "$RUNNER_TEMP/source/ios-app/HyperCore" -name '*.swift' -print0 | xargs -0 swiftc -frontend -parse
+          swiftc mobile/FusionProfiles.swift mobile/tests/ProfileFilters.swift -o "$RUNNER_TEMP/profile-tests"
+          "$RUNNER_TEMP/profile-tests"
   build:
+    needs: preflight
     runs-on: xcode-27
     timeout-minutes: 180
     permissions:
@@ -40,74 +69,28 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Validate overlay and prepare pinned mobile source
+      - name: Install Apple build tools and Rust target
         run: |
           set -euo pipefail
-          python3 -m unittest discover -s mobile/tests -v
-          python3 mobile/prepare.py "$RUNNER_TEMP/nxfusion-mobile"
-      - name: Check Apple Silicon and Xcode 27
-        run: |
-          set -euo pipefail
-          test "$(uname -m)" = arm64
-          if [ -d /Applications/Xcode_27.2.app ]; then
-            echo 'DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer' >> "$GITHUB_ENV"
-            export DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer
-          fi
-          xcodebuild -version
-          xcodebuild -version | grep -E '^Xcode 27([.]|$)'
-          xcrun --sdk iphoneos --show-sdk-version
           brew install xcodegen ldid
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target aarch64-apple-ios --no-self-update
-          rustup default "$RUST_TOOLCHAIN"
-      - name: Test controller preset geometry and persistence
-        run: |
-          set -euo pipefail
-          lib="$RUNNER_TEMP/nxfusion-mobile/ios-app/HyperCore/Library"
-          xcrun swiftc "$lib/TouchLayoutLogic.swift" "$lib/NXFusionTouchPresets.swift" mobile/tests/TouchPresets.swift -o "$RUNNER_TEMP/touch-presets"
-          "$RUNNER_TEMP/touch-presets"
-      - name: Fetch verified mobile compiler and host dependencies
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/nxfusion-mobile"
-          scripts/fetch-deps.sh device --app-only
-          if [ "${{ inputs.engine }}" = archive ]; then
-            scripts/fetch-engine-inputs.sh
-          else
-            python3 "$GITHUB_WORKSPACE/mobile/engine_inputs.py" "$PWD"
-          fi
-          echo "IBUILDER_ENGINE_NEXT_DM=$PWD/target/engine-inputs/engine" >> "$GITHUB_ENV"
-      - name: Exercise the game network mode mapping
-        working-directory: ${{ runner.temp }}/nxfusion-mobile
-        run: cargo test --locked -p ibuilder-pipeline --lib lan_play_row_maps_to_the_engine_network_switch_both_ways
-      - name: Record engine and Persona 3 compatibility evidence
-        run: |
-          chain="$(python3 -c 'import json; print(json.load(open("mobile/pins.json"))["mobile_chain"])')"
-          python3 mobile/audit_engine.py "$IBUILDER_ENGINE_NEXT_DM" --chain "$chain" --out "$RUNNER_TEMP/engine-audit.json"
-      - name: Build real mobile application
-        run: |
-          set -euo pipefail
-          version="$(python3 -c 'import json; print(json.load(open("mobile/pins.json"))["mobile_version"])')"
-          cd "$RUNNER_TEMP/nxfusion-mobile"
-          scripts/package-ipa.sh device
-          src="$(find dist -maxdepth 1 -type f -name 'iBuilderNX-[0-9]*.ipa' | sort | tail -1)"
-          test -n "$src"
-          scripts/verify-ipa.sh "$src" device
-          mkdir -p "$RUNNER_TEMP/nxfusion-check"
-          unzip -q "$src" -d "$RUNNER_TEMP/nxfusion-check"
-          python3 "$GITHUB_WORKSPACE/mobile/verify_identity.py" "$RUNNER_TEMP/nxfusion-check"/Payload/*.app
-          scripts/check-no-spawn.sh "$RUNNER_TEMP/nxfusion-check"/Payload/*.app
-          mkdir -p "$RUNNER_TEMP/nxfusion-release"
-          cp "$src" "$RUNNER_TEMP/nxfusion-release/NXFusion-Mobile-$version.ipa"
-          cp LICENSE "$RUNNER_TEMP/nxfusion-release/iBuilder-LICENSE.txt"
-          cp NOTICE.md "$RUNNER_TEMP/nxfusion-release/iBuilder-NOTICE.md"
-          cp "$RUNNER_TEMP/engine-audit.json" "$RUNNER_TEMP/nxfusion-release/"
-          cd "$RUNNER_TEMP/nxfusion-release"
-          shasum -a 256 "NXFusion-Mobile-$version.ipa" > "NXFusion-Mobile-$version.ipa.sha256"
+      - name: Compile and check mobile IPA and profiles
+        env:
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_TOOLCHAIN }}
+          ENGINE_INPUT: ${{ inputs.engine || 'release' }}
+        run: bash mobile/build-device.sh "$RUNNER_TEMP/nxfusion-release" "$ENGINE_INPUT"
       - uses: actions/upload-artifact@v4
+        id: ipa
         with:
           name: NXFusion-Mobile-device
           path: ${{ runner.temp }}/nxfusion-release/
           if-no-files-found: error
+      - name: Link the verified IPA
+        env:
+          DOWNLOAD: ${{ steps.ipa.outputs.artifact-url }}
+        run: |
+          echo "[Download NXFusion Mobile IPA and checksums]($DOWNLOAD)" >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/nxfusion-release/engine-audit.json" >> "$GITHUB_STEP_SUMMARY"
   draft:
     if: github.event_name == 'workflow_dispatch' && inputs.draft
     needs: build
