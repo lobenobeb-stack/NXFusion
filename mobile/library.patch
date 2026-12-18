@@ -1,0 +1,326 @@
+diff --git a/ios-app/HyperCore/Library/LibraryView.swift b/ios-app/HyperCore/Library/LibraryView.swift
+index 618cbf0..1a42c1d 100644
+--- a/ios-app/HyperCore/Library/LibraryView.swift
++++ b/ios-app/HyperCore/Library/LibraryView.swift
+@@ -52,6 +52,8 @@ struct LibraryView: View {
+     enum LibraryFilter: String, CaseIterable, Identifiable {
+         case all = "Tous"
+         case ready = "Prêts"
++        case favorites = "Favorites"
++        case updates = "Updates"
+         case switch1 = "Switch 1"
+         case switch2 = "Switch 2"
+         case unbuilt = "À construire"
+@@ -61,6 +63,8 @@ struct LibraryView: View {
+             switch self {
+             case .all: return "Tous"
+             case .ready: return "Prêts"
++            case .favorites: return "Favorites"
++            case .updates: return "Updates"
+             case .switch1: return "Switch 1"
+             case .switch2: return "Switch 2"
+             case .unbuilt: return "À construire"
+@@ -80,6 +84,8 @@ struct LibraryView: View {
+                 switch filter {
+                 case .all: return true
+                 case .ready: return item.state == .built
++                case .favorites: return UIPrefs.isFavorite(item.favoriteKey)
++                case .updates: return item.updateAvailable
+                 case .switch1: return item.titleId?.hasPrefix("01") == true
+                 case .switch2: return item.titleId?.hasPrefix("04") ?? (item.kind == "NUP")
+                 case .unbuilt: return item.state == .notBuilt || item.state == .paused
+@@ -87,7 +93,7 @@ struct LibraryView: View {
+             }()
+             guard matchFilter else { return false }
+             if q.isEmpty { return true }
+-            return item.name.localizedCaseInsensitiveContains(q)
++            return item.name.localizedStandardContains(q)
+                 || (item.titleId?.localizedCaseInsensitiveContains(q) ?? false)
+         }
+         return Shelf.sort(filtered, by: sortMode)
+@@ -108,6 +114,7 @@ struct LibraryView: View {
+                     header(count: allItems.count, local: allItems.filter { $0.game != nil || $0.importEntry != nil }.count)
+                     banners
+                     PreparingBanner(games: games)
++                    NXFusionHome(items: allItems, showRecent: !pad && !showSearch && !hasActiveFilterOrSearch)
+                     if !allItems.isEmpty && !pad {
+                         searchAndFilters
+                     }
+@@ -120,7 +127,14 @@ struct LibraryView: View {
+                             .font(Theme.body(13))
+                             .foregroundStyle(Theme.muted)
+                             .frame(maxWidth: .infinity)
+-                            .padding(.vertical, 36)
++                            .padding(.top, 18)
++                        Button("Clear filters") {
++                            filter = .all
++                            searchText = ""
++                            showSearch = false
++                        }
++                        .frame(maxWidth: .infinity, minHeight: 44)
++                        .foregroundStyle(Theme.accent)
+                     } else if grid {
+                         GridView(items: shown)
+                     } else {
+@@ -179,7 +193,7 @@ struct LibraryView: View {
+             NXFusionMark(size: 38)
+             VStack(alignment: .leading, spacing: 1) {
+                 Text(verbatim: "NXFusion")
+-                    .font(Theme.display(26, .bold))
++                    .font(Theme.display(25, .bold))
+                     .foregroundStyle(Theme.text)
+                     .lineLimit(1)
+                     .minimumScaleFactor(0.75)
+@@ -199,7 +213,7 @@ struct LibraryView: View {
+             if !pad {
+                 if count > 0 {
+                     Button {
+-                        withAnimation(.snappy(duration: 0.2)) { showSearch.toggle() }
++                        withAnimation(.snappy(duration: 0.2)) { showSearch.toggle(); if !showSearch { searchText = "" } }
+                     } label: {
+                         Image(systemName: "magnifyingglass")
+                             .font(.system(size: 15, weight: .semibold))
+@@ -334,6 +348,7 @@ struct LibraryView: View {
+                                 .padding(.horizontal, 12)
+                                 .padding(.vertical, 6)
+                                 .background(Capsule().fill(on ? Theme.accent : Theme.surface))
++                                .frame(minHeight: 44).contentShape(Rectangle())
+                         }
+                         .buttonStyle(.plain)
+                     }
+diff --git a/ios-app/HyperCore/Pad/PadLibrary.swift b/ios-app/HyperCore/Pad/PadLibrary.swift
+index 182bd8f..c4ea824 100644
+--- a/ios-app/HyperCore/Pad/PadLibrary.swift
++++ b/ios-app/HyperCore/Pad/PadLibrary.swift
+@@ -26,6 +26,8 @@ struct PadLibrary: View {
+                 switch filter {
+                 case .all: return true
+                 case .ready: return item.state == .built
++                case .favorites: return UIPrefs.isFavorite(item.favoriteKey)
++                case .updates: return item.updateAvailable
+                 case .switch1: return item.titleId?.hasPrefix("01") == true
+                 case .switch2: return item.titleId?.hasPrefix("04") ?? (item.kind == "NUP")
+                 case .unbuilt: return item.state == .notBuilt || item.state == .paused
+@@ -33,23 +35,18 @@ struct PadLibrary: View {
+             }()
+             guard matchFilter else { return false }
+             if q.isEmpty { return true }
+-            return item.name.localizedCaseInsensitiveContains(q)
++            return item.name.localizedStandardContains(q)
+                 || (item.titleId?.localizedCaseInsensitiveContains(q) ?? false)
+         }
+         return Shelf.sort(filtered, by: sortMode)
+     }
+ 
+-    private var hero: ShelfItem {
+-        let pool = filteredItems.isEmpty ? items : filteredItems
+-        return pool.first { $0.id == selectedID } ?? pool[0]
+-    }
+-
+     var body: some View {
+         let _ = shelf.prefsVersion
+-        let hero = hero
+         let shown = filteredItems
++        let hero = shown.first { $0.id == selectedID } ?? shown.first
+         VStack(alignment: .leading, spacing: 24) {
+-            heroBlock(hero)
++            if let hero { heroBlock(hero) }
+             HStack(spacing: 12) {
+                 HStack(spacing: 8) {
+                     Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(Theme.muted)
+@@ -96,6 +93,7 @@ struct PadLibrary: View {
+                                     .foregroundStyle(on ? Theme.onAccent : Theme.text.opacity(0.8))
+                                     .padding(.horizontal, 12).padding(.vertical, 6)
+                                     .background(Capsule().fill(on ? Theme.accent : Theme.surface))
++                                .frame(minHeight: 44).contentShape(Rectangle())
+                             }
+                             .buttonStyle(.plain)
+                         }
+@@ -110,15 +108,18 @@ struct PadLibrary: View {
+                     .foregroundStyle(Theme.muted)
+                     .frame(maxWidth: .infinity)
+                     .padding(.vertical, 24)
+-            } else {
++                Button("Clear filters") { filter = .all; searchText = "" }
++                    .frame(maxWidth: .infinity, minHeight: 44)
++                    .foregroundStyle(Theme.accent)
++            } else if let hero {
+                 grid(selected: hero.id, list: shown)
+             }
+         }
+         // Return and Space press the selected game's main button, as iBuilderRust's key commands did; only while nothing is on top
+         .background(
+             Group {
+-                Button("Jouer ou construire le jeu sélectionné") { guard !shown.isEmpty else { return }; primary(hero) }.keyboardShortcut(.return, modifiers: [])
+-                Button("Lancer le jeu sélectionné (espace)") { guard !shown.isEmpty else { return }; primary(hero) }.keyboardShortcut(.space, modifiers: [])
++                Button("Jouer ou construire le jeu sélectionné") { if let hero { primary(hero) } }.keyboardShortcut(.return, modifiers: [])
++                Button("Lancer le jeu sélectionné (espace)") { if let hero { primary(hero) } }.keyboardShortcut(.space, modifiers: [])
+             }
+             .opacity(0).allowsHitTesting(false).accessibilityHidden(true))
+     }
+diff --git a/ios-app/HyperCore/Settings/CompatibleGamesView.swift b/ios-app/HyperCore/Settings/CompatibleGamesView.swift
+index 95bf012..9cc6920 100644
+--- a/ios-app/HyperCore/Settings/CompatibleGamesView.swift
++++ b/ios-app/HyperCore/Settings/CompatibleGamesView.swift
+@@ -79,10 +79,16 @@ struct CompatibleGamesView: View {
+     @ObservedObject private var refresh = UpstreamRefresh.shared
+     @AppStorage(UpstreamProfiles.defaultsKey) private var online = false
+     @State private var query = ""
+-    @State private var filter = Filter.all
++    @State private var filter: Filter
++    @State private var platform = FusionProfiles.Platform.all
++    @AppStorage("nxfusion.profileBookmarks") private var bookmarks = ""
++
++    init(filter: Filter = .all) {
++        _filter = State(initialValue: filter)
++    }
+ 
+     enum Filter: String, CaseIterable, Identifiable {
+-        case all, bundled, mine, quickStart, fps60, switch2, onlineOnly, noProfile
++        case all, newInSix, saved, bundled, mine, quickStart, fps60, onlineOnly, noProfile
+         var id: String { rawValue }
+         var title: LocalizedStringKey {
+             switch self {
+@@ -91,7 +97,8 @@ struct CompatibleGamesView: View {
+             case .mine: "Ma bibliothèque"
+             case .quickStart: "Démarrage rapide"
+             case .fps60: "60 i/s"
+-            case .switch2: "Switch 2"
++            case .newInSix: "New in 6.0"
++            case .saved: "Saved"
+             case .onlineOnly: "En ligne (NXNative)"
+             case .noProfile: "Sans profil"
+             }
+@@ -106,27 +113,30 @@ struct CompatibleGamesView: View {
+         return ids.map { $0.uppercased() }
+     }
+ 
+-    private func filtered(_ mineIds: Set<String>) -> [CompatibleGame] {
++    private func filtered(_ mineIds: Set<String>, saved: Set<String>) -> [CompatibleGame] {
+         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+         return model.snapshot.games.filter { g in
++            guard platform.includes(g.id) else { return false }
+             switch filter {
+             case .all: break
+             case .bundled: if !g.bundled { return false }
+             case .mine: if !mineIds.contains(g.id) { return false }
+             case .quickStart: if !g.quickStart { return false }
+             case .fps60: if !(g.fpsTarget?.contains("60") ?? false) { return false }
+-            case .switch2: if !g.id.uppercased().hasPrefix("04") { return false }
++            case .newInSix: if !g.bundled || !FusionProfiles.added.contains(g.id) { return false }
++            case .saved: if !saved.contains(g.id) { return false }
+             case .onlineOnly: if g.profile != .online && g.profile != .unknown { return false }
+             case .noProfile: if g.profile != .none { return false }
+             }
+             guard !q.isEmpty else { return true }
+-            return g.id.lowercased().contains(q) || (g.title ?? "").lowercased().contains(q) || (g.note ?? "").lowercased().contains(q)
++            return g.id.lowercased().contains(q) || (g.title ?? "").localizedStandardContains(q) || (g.note ?? "").lowercased().contains(q)
+         }
+     }
+ 
+     var body: some View {
+         let mineIds = Set(libraryIds)
+-        let shown = filtered(mineIds)
++        let saved = FusionProfiles.bookmarks(bookmarks)
++        let shown = filtered(mineIds, saved: saved)
+         return NavigationStack {
+             ZStack {
+                 Theme.sheet.ignoresSafeArea()
+@@ -134,19 +144,36 @@ struct CompatibleGamesView: View {
+                     LazyVStack(alignment: .leading, spacing: 10) {
+                         header
+                         searchField
++                        Picker("Platform", selection: $platform) {
++                            ForEach(FusionProfiles.Platform.allCases) { choice in
++                                Text(verbatim: choice.rawValue).tag(choice)
++                            }
++                        }
++                        .pickerStyle(.segmented)
+                         filterRow
++                        if !model.loading {
++                            HStack {
++                                Text("\(shown.count) results").font(.caption.monospacedDigit())
++                                Spacer()
++                                if filter != .all || !query.isEmpty || platform != .all {
++                                    Button("Clear filters") { query = ""; platform = .all; filter = .all }
++                                        .font(.subheadline.bold()).foregroundStyle(Theme.accent)
++                                        .frame(minHeight: 44)
++                                }
++                            }
++                        }
+                         if model.loading {
+                             ProgressView().frame(maxWidth: .infinity).padding(.top, 30)
+                         } else if shown.isEmpty {
+                             Text("Aucun jeu ne correspond.").font(.hyper(12)).foregroundStyle(Theme.dim).padding(.top, 12)
+                         } else {
+-                            ForEach(shown) { g in row(g, inLibrary: mineIds.contains(g.id)) }
++                            ForEach(shown) { g in row(g, inLibrary: mineIds.contains(g.id), saved: saved.contains(g.id)) }
+                         }
+                     }
+                     .padding(.horizontal, Theme.inset).padding(.vertical, 12)
+                 }
+             }
+-            .navigationTitle("Jeux compatibles")
++            .navigationTitle("Game profiles")
+             .navigationBarTitleDisplayMode(.inline)
+             .toolbar {
+                 ToolbarItem(placement: .confirmationAction) { Button("Fermer") { dismiss() } }
+@@ -227,10 +254,11 @@ struct CompatibleGamesView: View {
+             HStack(spacing: 6) {
+                 ForEach(Filter.allCases) { f in
+                     Button { filter = f } label: {
+-                        Text(f.title).font(.hyper(11, .semibold))
++                        Text(f.title).font(.hyper(13, .semibold))
+                             .padding(.horizontal, 10).padding(.vertical, 6)
+                             .background(Capsule().fill(filter == f ? Theme.accent : Theme.panel))
+                             .foregroundStyle(filter == f ? Theme.onAccent : Theme.text)
++                            .frame(minHeight: 44).contentShape(Rectangle())
+                     }
+                     .buttonStyle(.plain)
+                 }
+@@ -238,7 +266,7 @@ struct CompatibleGamesView: View {
+         }
+     }
+ 
+-    private func row(_ g: CompatibleGame, inLibrary: Bool) -> some View {
++    private func row(_ g: CompatibleGame, inLibrary: Bool, saved: Bool) -> some View {
+         let isSwitch2 = g.id.uppercased().hasPrefix("04")
+         return VStack(alignment: .leading, spacing: 8) {
+             HStack(alignment: .top, spacing: 8) {
+@@ -255,6 +283,7 @@ struct CompatibleGamesView: View {
+                     }
+                     HStack(spacing: 6) {
+                         Text(verbatim: g.id)
++                            .textSelection(.enabled)
+                             .font(.system(size: 11, design: .monospaced))
+                             .foregroundStyle(Theme.dim)
+                         if isSwitch2 {
+@@ -268,13 +297,26 @@ struct CompatibleGamesView: View {
+                     }
+                 }
+                 Spacer(minLength: 4)
+-                if inLibrary {
+-                    StatusPill(text: "Installé", tint: Theme.ok, symbol: "checkmark")
++                Button { bookmarks = FusionProfiles.toggling(g.id, in: bookmarks) } label: {
++                    Image(systemName: saved ? "bookmark.fill" : "bookmark")
++                        .foregroundStyle(Theme.accent).frame(width: 44, height: 44)
++                        .contentShape(Rectangle())
+                 }
++                .buttonStyle(.plain)
++                .accessibilityLabel(saved ? "Remove bookmark" : "Save profile")
++                .accessibilityValue(Text(verbatim: g.title ?? g.id))
++            }
++            if FusionProfiles.patches.contains(g.id) {
++                Text("Upstream also lists a code patch. This edition includes the profile only.")
++                    .font(.caption).foregroundStyle(Theme.warn)
+             }
+ 
+             ScrollView(.horizontal, showsIndicators: false) {
+                 HStack(spacing: 6) {
++                    if inLibrary { StatusPill(text: "Installé", tint: Theme.ok, symbol: "checkmark") }
++                    if FusionProfiles.added.contains(g.id) {
++                        StatusPill(text: "New in 6.0", tint: Theme.accent, symbol: "sparkles")
++                    }
+                     if g.bundled {
+                         StatusPill(
+                             text: "Intégré NXFusion",

@@ -23,6 +23,15 @@ struct NXFusionCompatibilityCard: View {
     private var engine: [String: String] {
         Bundle.main.object(forInfoDictionaryKey: "NXFusionEngineInfo") as? [String: String] ?? [:]
     }
+    @AppStorage("nxfusion.showLastPlayed") private var recentEnabled = true
+    private static let diagnostics = nxfusion_core_check(UInt32.random(in: 0...65535))
+    private static let build: [String: String] = {
+        guard let url = Bundle.main.url(forResource: "HyperBuild", withExtension: "plist"),
+              let data = try? Data(contentsOf: url),
+              let info = try? PropertyListDecoder().decode([String: String].self, from: data)
+        else { return [:] }
+        return info
+    }()
     @State private var catalog: [String: Int] = [:]
 
     nonisolated private static func countProfiles(in root: URL) -> [String: Int] {
@@ -73,7 +82,16 @@ struct NXFusionCompatibilityCard: View {
                 NXFusionMark(size: 36)
                 Text("NXFusion Mobile " + (engine["mobile_version"] ?? "")).font(.headline)
             }
+            Toggle("Show last played on iPhone", isOn: $recentEnabled)
+                .tint(Theme.deepAccent)
             Text(gpuText).font(.subheadline)
+            if Self.diagnostics != 0 {
+                Text("NXFusion CPU self-test failed (code \(Self.diagnostics))").foregroundStyle(Theme.warn)
+            }
+            if Self.build["shader_chain"] == nil || Self.build["shader_chain"] != engine["mobile_chain"]
+                || Self.build["rust_shader_chain"] != Self.build["shader_chain"] {
+                Text("Engine components do not match. Check the installed build.").foregroundStyle(Theme.warn)
+            }
             if !catalog.isEmpty {
                 ViewThatFits(in: .horizontal) {
                     HStack { profileTile("Switch 1", "01"); profileTile("Switch 2", "04") }
@@ -82,7 +100,12 @@ struct NXFusionCompatibilityCard: View {
                 Text("Bundled profiles only. Gameplay requires device testing.").font(.caption)
             }
             DisclosureGroup("Engine details") {
-                Text("Installed shader chain: " + (engine["mobile_chain"] ?? "unknown")).font(.caption.monospaced())
+                if Self.diagnostics == 0 {
+                    Label("NXFusion CPU, SIMD and event self-test passed", systemImage: "checkmark.circle")
+                        .font(.caption).foregroundStyle(Theme.ok)
+                }
+                Text("Engine ID  " + (Self.build["framework_id"] ?? "unknown")).font(.caption.monospaced())
+                Text("Installed shader chain  " + (Self.build["shader_chain"] ?? "unknown")).font(.caption.monospaced())
                 Text("Reviewed upstream chain: " + (engine["reviewed_latest_chain"] ?? "unknown")).font(.caption.monospaced())
                 if let installed = engine["mobile_chain"], let reviewed = engine["reviewed_latest_chain"], installed != reviewed {
                     Text("A matched host and translator update is required before upgrading the engine.").font(.caption)
@@ -98,6 +121,12 @@ struct NXFusionCompatibilityCard: View {
             if let file = Bundle.main.url(forResource: "iBuilder-LICENSE", withExtension: "txt"),
                let license = try? String(contentsOf: file, encoding: .utf8) {
                 DisclosureGroup("iBuilder · MIT License") {
+                    Text(verbatim: license).font(.caption).textSelection(.enabled)
+                }
+            }
+            if let file = Bundle.main.url(forResource: "nxnative-LICENSE", withExtension: "txt"),
+               let license = try? String(contentsOf: file, encoding: .utf8) {
+                DisclosureGroup("nxnative · MIT License") {
                     Text(verbatim: license).font(.caption).textSelection(.enabled)
                 }
             }

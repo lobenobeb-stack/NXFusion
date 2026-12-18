@@ -1,3 +1,51 @@
+# NXFusion Mobile 6.0.0
+
+Open **Game profiles** in the library to browse bundled profiles without an
+account or network connection. Use **New in 6.0** for the 39 additions, then
+filter by Switch 1 or Switch 2. The bookmark saves an entry in **Saved**.
+**Favorites** and **Updates** filter your own library. **Last played** uses
+the usual launch checks. You can switch it off in Settings.
+
+## What changed in the catalog
+
+The data bundle contains 651 Switch 1 and 65 Switch 2 profiles. All 677
+previous game tables were retained. The [39 additions](mobile/profiles/catalog.json)
+come from [nxnative](https://github.com/seedds/nxnative/tree/9f59267eda5fd6016e9987ccd9efe05566e543d0/dm/games)
+under its [MIT license](mobile/profiles/nxnative-LICENSE.txt). Only the
+game.tsv configuration files are included. The importer refused Mewgenics
+because the host lacks its graphics setting. Atelier Lydie & Suelle DX has
+an additional upstream code patch that is outside this data update.
+
+The build uses the matched iBuilder 0.2.6 host, shader bridge and translator.
+The linked NXFusion Core diagnostic runs a bounded A64 event and arithmetic
+test. It does not certify a commercial game. Profile counts include no games,
+firmware, keys or claims of tested gameplay. The weekly upstream review reports
+newer commits for review. Optional online updates remain under your control.
+
+## Getting the device build
+
+Mobile pull requests and changes merged into main run [the mobile workflow](https://github.com/lobenobeb-stack/NXFusion/actions/workflows/mobile-nxfusion.yml).
+Choose a successful run and download **NXFusion-Mobile-device**. Check the
+version in the ZIP before installing. The 6.0 file is NXFusion-Mobile-6.0.0.ipa.
+The draft-release step runs only when explicitly selected on a manual dispatch.
+
+If hosted Apple runners are unavailable, the same build can run on an Apple
+Silicon Mac with Xcode 27, Rust 1.100.0 and its aarch64-apple-ios target,
+Python 3.11+, CMake, XcodeGen and ldid. Use a new output directory.
+
+```sh
+RUSTUP_TOOLCHAIN=1.100.0 bash mobile/build-device.sh ./NXFusion-6-device release
+```
+
+The release input verifies the upstream IPA and its components by digest.
+The optional upstream archive URL has previously returned 404. The device
+build checks all new tables with the pinned Rust renderer and reads the
+completed IPA back to validate its name, version, shader chain and catalog.
+Use your authorized signing method and back up your saves first. The bundle ID
+remains org.nxfusion.mobile. No signing credentials are needed by CI.
+
+---
+
 # NXFusion Mobile 0.5.0 candidate
 
 The iPhone and iPad library now has separate Switch 1 and Switch 2 filters.

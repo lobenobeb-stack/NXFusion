@@ -1,0 +1,163 @@
+{
+  "source": "seedds/nxnative",
+  "revision": "9f59267eda5fd6016e9987ccd9efe05566e543d0",
+  "profiles": {
+    "0100016028148000": {
+      "title": "The Room 4: Old Sins",
+      "sha256": "b16a6215a7b2d5c12e70525e708d53ba1ad60603b603e7799d181e411e789ca3"
+    },
+    "010008501186E000": {
+      "title": "Life is Strange: Before the Storm Remastered",
+      "sha256": "f529bb3aa4bce3b4b447411859619dfab05511c06cfc5ba3c088f90142bae5ba"
+    },
+    "010011600C946000": {
+      "title": "Travis Strikes Again: No More Heroes",
+      "sha256": "e082055924b58b7a31f7e2e48c54a3425cb4ec21f9672238a7b8758341c9175c"
+    },
+    "01001A5014220000": {
+      "title": "Atelier Lydie & Suelle: The Alchemists and the Mysterious Paintings DX",
+      "sha256": "0adced6dd963d1a150e39e8ebbd10029e6a284bae2638573b3965a50a6eed1e0",
+      "additional_patch_upstream": true
+    },
+    "010048B026AE8000": {
+      "title": "The Room Three",
+      "sha256": "0a64fd2635fa4afc684221683c3104bfbcccc6fc9b50301fd632a9d290e54484"
+    },
+    "0100623017A58000": {
+      "title": "Alan Wake Remastered",
+      "sha256": "f923bee189f19c0859cf7f287d01e94848cf2edda06513dd186bbeec690b24fe"
+    },
+    "0100665017A3A000": {
+      "title": "The Room 2",
+      "sha256": "a09a134a9fcce28b01085dd50ebf4c6d2c7718109312d2ada68d727549643aa4"
+    },
+    "01006C70146A2000": {
+      "title": "Child of Light Ultimate Edition + Valiant Hearts: The Great War",
+      "sha256": "c0adb0e74804cd19324e6e996596d784a227d61657d625cb77740f1118eb6e88"
+    },
+    "01006C70146A2001": {
+      "title": "Child of Light Ultimate Edition",
+      "sha256": "0bc0d0d8bfcf5496f6544c233e90584bcdd8f0528c51270a1e4ab970f58bd752"
+    },
+    "01006C70146A2002": {
+      "title": "Valiant Hearts: The Great War",
+      "sha256": "19812fd3d0d9854c190a7aa669e0411077c394987f7c7f893c999172929df505"
+    },
+    "010071400F204000": {
+      "title": "No More Heroes 2: Desperate Struggle",
+      "sha256": "782934f5d90533a1c757695d064943ff3cb33e051d5a10451aab9a9b0a7b95d6"
+    },
+    "01007740160D4000": {
+      "title": "DUSK",
+      "sha256": "8f52dd7aa006511f770b8580296cfaba8ba22fa11fad710d05d9833b205d0067"
+    },
+    "010079400BEE0000": {
+      "title": "The Room",
+      "sha256": "e04d1ab7ac5f66d68d708245df576e82ca3d3aaa325ff3a329c34674dab5582a"
+    },
+    "01007C600EB42000": {
+      "title": "No More Heroes 3",
+      "sha256": "b4830f7e37f09d7700cf8901dd993885556052ca017aab67fbadb2089f0c8e79"
+    },
+    "01008E100E416000": {
+      "title": "PowerSlave Exhumed",
+      "sha256": "73726fa31b60bb04289a1aef3d09c5f6f41a3f4cb840164b30a77536689728d9"
+    },
+    "010091801BF70000": {
+      "title": "Roots of Pacha",
+      "sha256": "e5de730e23e5448e5829d682da1139ba93c08d1cf46494d466df4f5c4a440080"
+    },
+    "0100AA7024094000": {
+      "title": "MLB® The Show™ 26",
+      "sha256": "a8aed15b2223c7f21210352423b679bc1b11926a69d09688ab7d8304ae7e4d14"
+    },
+    "0100B2301F4A8000": {
+      "title": "Life is Strange: Double Exposure",
+      "sha256": "fd6dd4306c1ac9ed673954f296c41f9e317c70ce8b5de5c41fa515ef8ca15c00"
+    },
+    "0100BA5012E54000": {
+      "title": "Quake",
+      "sha256": "d39dad620b41136494af301f48df9446e917da59bd88dcea679f3a7e6f8389d6"
+    },
+    "0100BC402704C000": {
+      "title": "Eternal Palace Sakura",
+      "sha256": "b60b6078d8d4cdf58a5d96c9e3571812abbb0096aa95cac2f092b7179140ddaa"
+    },
+    "0100C56010FD8000": {
+      "title": "Plants vs. Zombies: Battle for Neighborville",
+      "sha256": "05c3ec2455a8c32c0132e044d3f9fb6c21804d0b777f43202220645a1b1257f0"
+    },
+    "0100DC0012E48000": {
+      "title": "Wreckfest",
+      "sha256": "f8f715655812cf0e8e30fcc1596f52f7626c590bfbff72f42fd88957ee001b51"
+    },
+    "0100E5D00CC0C000": {
+      "title": "Unravel TWO",
+      "sha256": "57c787e5edfe7c2a4c4971b7a6cdad9bef269ab8657586d666445e5568d350b7"
+    },
+    "0100EDB01D368000": {
+      "title": "Valiant Hearts: Coming Home",
+      "sha256": "1a80ef84aa0c88632f440677d212d91b6c95b2cce67e362d44f89358c76ea251"
+    },
+    "0100F0400F202000": {
+      "title": "No More Heroes",
+      "sha256": "02b268d81bccdb96e1c33460147c5ec62f7c79941d6c9fa63a6a7c2fa40738ad"
+    },
+    "0100FD101186C000": {
+      "title": "Life is Strange 2",
+      "sha256": "dda1474b1827f465505a861667dfebb05a7c7206430498b7e112a8a11fea8797"
+    },
+    "0400000000010000": {
+      "title": "Super Mario Odyssey",
+      "sha256": "ab3982ce6d7291b17acee46404b46f08009cdde02e0612cf926b354361f8d3a7"
+    },
+    "04006CC0223D2000": {
+      "title": "HITMAN World of Assassination",
+      "sha256": "891d85bc724368cc951c6da58c90921a9341da0d8a87d81129c3b897e7815d5b"
+    },
+    "04006FD0080B2001": {
+      "title": "Overcooked! 2 – Nintendo Switch 2 Edition",
+      "sha256": "5f731669e0d494e67d56104285786e09af0849ce1b7d8c8134db0158acf2b117"
+    },
+    "0400839022642001": {
+      "title": "Harvest Moon: Echoes of Teradea – Nintendo Switch 2 Edition",
+      "sha256": "5ab38a24efeb7c2118205f93692357f42a1326c1ec4763ba9385f3ba6775b577"
+    },
+    "04008BE0262BC000": {
+      "title": "FINAL FANTASY VII REBIRTH",
+      "sha256": "e9648cb568d8e96aa50b5f518f50573ad74599795d9adf1572331b8412a58ad8"
+    },
+    "0400A00019DE0000": {
+      "title": "Hades II – Nintendo Switch 2 Edition",
+      "sha256": "52d4595ece30bbc8d245043476d5a26bddda0f5dc0e713e29ee12cd15a650fa6"
+    },
+    "0400B78024F7E000": {
+      "title": "Resident Evil Village Gold Edition",
+      "sha256": "8108d56e24904fb47c4379b52b35f257b5f41dc6d04b75ef654350aa5411e2ce"
+    },
+    "0400BBB020FF0000": {
+      "title": "Yakuza 0 Director's Cut",
+      "sha256": "66faffe0e59763df4e20e2b87ef5a2823f77913c783726b380591c1b892acb2d"
+    },
+    "0400C460219B2000": {
+      "title": "EA SPORTS FC 26",
+      "sha256": "10f34991abb95724b37d11416db4d03a8f3d1e1778cff4a07fe9369cd990d36e"
+    },
+    "0400D1E0237CC000": {
+      "title": "MONSTER HUNTER STORIES 3: TWISTED REFLECTION",
+      "sha256": "20dda1c7fca80b113cad9fa73637f0cf9e16a5b6d7a73b3abdc4030816d9bf4a"
+    },
+    "0400DCD01F306000": {
+      "title": "Mina the Hollower – Nintendo Switch 2 Edition",
+      "sha256": "b9430d56d536a43ad5b00c7a095ca69d70d81ee904f82078f3dd0675fafd6813"
+    },
+    "0400F0E024D46000": {
+      "title": "Lies of P: Complete Edition",
+      "sha256": "329fe0e59bf65eb668de3b843e1f88cfc79cc1904b8b3ee1b614c20b9ce6618f"
+    },
+    "0400FED0215A4000": {
+      "title": "Star Wars Outlaws",
+      "sha256": "f52408b8ef55b668994004bbe06fed61e5156c92a8a3f728bae99894cbfdf566"
+    }
+  }
+}

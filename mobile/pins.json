@@ -1,5 +1,5 @@
 {
-  "nxfusion_base": "cf08623d6b64f7cf46879f58a43b9ea62dbe6372",
+  "nxfusion_base": "592c63ee7403e47ea4bc6f482b87dc76b3c9e88a",
   "ibuilder": "a6d86de480db9c74b8d2e8720078746ff44a9ba7",
   "mobile_nx2apple": "65e0076938f5d1f239f344e92358006cf0cad0b7",
   "mobile_nxnative": "c0c465fae981cc9b35f61e4042525d8ab8767568",
@@ -9,11 +9,15 @@
   "reviewed_latest_nx2apple": "c2a619b3b56dee88531f14936442a29f1d8e1acd",
   "reviewed_latest_chain": "bfe61e92d46e",
   "mobile_bundle_id": "org.nxfusion.mobile",
-  "mobile_version": "0.5.0",
+  "mobile_version": "6.0.0",
   "ibuilder_release_sha256": "c2d4105a338a1bc3cdd1d042bd3346a7054ffce13980da4a5690c91e1c89a057",
   "mobile_chain_header_sha256": "e1144ebc9a531c69582811b70ec70948c2fc40c7fff1b9f7e7a0207a58bf2678",
   "mobile_bridge_sha256": "6e3c1a9cfb7e084069189122935fc8f47056f8c044d666de51b8e64a3244ac7a",
   "reviewed_adapter_nxnative": "4a226034aec17df6577aa6a1b7dd2e41eddb97aa",
   "mobile_host_sha256": "9c6e77ed78cde1cb92ab1c1b5b468d03f04da845fccb6339cde846b2a61903d8",
-  "mobile_build_host_sha256": "4e558f17f3c4dbd50dae111349624ac9641ecf000abf49c09fc5e31a80d1a77f"
+  "mobile_build_host_sha256": "4e558f17f3c4dbd50dae111349624ac9641ecf000abf49c09fc5e31a80d1a77f",
+  "base_profile_counts": {
+    "01": 625,
+    "04": 52
+  }
 }

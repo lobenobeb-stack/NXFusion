@@ -1,5 +1,5 @@
 """Create a branded, isolated iBuilder source checkout. No game inputs."""
-import argparse, hashlib, json, plistlib, re, subprocess
+import argparse, hashlib, json, plistlib, re, subprocess, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -9,6 +9,7 @@ BASE = PINS['ibuilder']
 OLD = 'dev.ibuilder.app'
 NEW = PINS['mobile_bundle_id']
 EXACT = {
+    'ios-app/HyperCore/Settings/CompatibleGamesView.swift':'9d9c865ff72b8d7c733b7e61afcc0b43c2257f18',
     'scripts/package-ipa.sh':'86c3b51826e2f7c76e7ab3a7eca14a23a9cdca0a',
     'ios-app/HyperCore/Pad/PadLibrary.swift':'1f4ffe1f1a9e156ce268fac28be0306dcb7dacf1',
     'ios-app/HyperCore/App/Theme.swift':'73f8b552984acd63f79d1ee33872293b02041a7a',
@@ -191,6 +192,16 @@ def modifications(root,tracked,verify=True):
     d['NXFusionEngineInfo']={k:PINS[k] for k in (
         'mobile_version','mobile_chain','mobile_nxnative','mobile_nx2apple',
         'reviewed_latest_chain','reviewed_latest_nxnative','reviewed_latest_nx2apple')}
+    if verify:
+        import profile_pack
+        tables, ids = profile_pack.overlay(root, PINS)
+        updates.update(tables)
+        d['NXFusionNewProfiles'] = ids
+        records = json.loads((profile_pack.PACK/'catalog.json').read_bytes())['profiles']
+        d['NXFusionPatchNotes'] = [i for i in ids if records[i].get('additional_patch_upstream')]
+        updates[APP+'Support/nxnative-LICENSE.txt'] = (profile_pack.PACK/'nxnative-LICENSE.txt').read_bytes()
+        for file in ('NXFusionLibrary.swift', 'FusionProfiles.swift'):
+            updates[APP+'Library/'+file] = (HERE/file).read_bytes()
     updates[name]=plistlib.dumps(d,sort_keys=False)
     name='scripts/verify-ipa.sh'
     updates[name]=once(get(name),'EXPECT_NAME="iBuilderNX"','EXPECT_NAME="NXFusion"').encode()
@@ -277,11 +288,23 @@ def prepare(dest):
     if git(dest,'status','--porcelain'):raise ValueError('Checkout is not clean')
     tracked=git(dest,'ls-files','-z').decode().strip('\0').split('\0')
     updates=modifications(dest,tracked)
+    # Compile the bounded NXFusion A64 diagnostic into the app at build time.
+    sys.path.insert(0, str(HERE.parent))
+    from fusioncore.mobile_core import source
+    support=APP+'Support/'
+    updates[support+'NXFusionCore.cpp']=source().encode()
+    updates[support+'NXFusionCore.h']=(HERE/'NXFusionCore.h').read_bytes()
+    bridge=support+'Bridging-Header.h'
+    updates[bridge]=(dest/bridge).read_bytes()+b'\n#import "NXFusionCore.h"\n'
+    project='ios-app/project.yml'
+    updates[project]=once(updates[project].decode(),'        PRODUCT_NAME: HyperCore',
+        '        CLANG_CXX_LANGUAGE_STANDARD: "c++17"\n        PRODUCT_NAME: HyperCore').encode()
     for name,data in updates.items():
         target=dest/name
         target.resolve().relative_to(dest)
         target.parent.mkdir(parents=True,exist_ok=True)
         target.write_bytes(data)
+    git(dest,'apply','--whitespace=error',str(HERE/'library.patch'))
     print(f'Prepared {len(updates)} files in isolated mobile checkout: {dest}')
     print('Underlying engine and third-party attribution retained. No game IPA has been built.')
 
