@@ -1,0 +1,221 @@
+diff --git a/ios-app/HyperCore/App/RootView.swift b/ios-app/HyperCore/App/RootView.swift
+index e32f542..973e264 100644
+--- a/ios-app/HyperCore/App/RootView.swift
++++ b/ios-app/HyperCore/App/RootView.swift
+@@ -78,7 +78,7 @@ struct RootView: View {
+         }
+     }
+ 
+-    private func content(pad: Bool, landscapeConsole: Bool) -> some View {
++    private func rootLayout(pad: Bool, landscapeConsole: Bool) -> some View {
+         ZStack(alignment: .bottom) {
+             Theme.ambient
+             if !pad && !landscapeConsole {
+@@ -128,6 +128,10 @@ struct RootView: View {
+                 }
+             }
+         }
++    }
++
++    private func rootSheets(pad: Bool, landscapeConsole: Bool) -> some View {
++        rootLayout(pad: pad, landscapeConsole: landscapeConsole)
+         // Files app / "Ouvrir avec": a URL that is NOT in Documents/Inbox arrived in place.  The scene
+         // delegate would also carry `options.openInPlace`, but taking over the scene breaks
+         // SwiftUI's own window setup; the Inbox path is the same signal and costs nothing.
+@@ -196,6 +200,10 @@ struct RootView: View {
+         .overlay { if let name = shelf.preparing { PreparingOverlay(name: name) } }
+         .overlay { BootRefillOverlay() }   // « Vérification des shaders du démarrage… » (Engine/BootRefill.swift), up between « Jouer » and the game
+         .onChange(of: optimizeRequest.pending, initial: true) { _, asked in if asked { tab = .settings } }
++    }
++
++    private func rootActions(pad: Bool, landscapeConsole: Bool) -> some View {
++        rootSheets(pad: pad, landscapeConsole: landscapeConsole)
+         .modifier(DeleteAndUpdate())
+         .alert("Les shaders de ce jeu ne sont pas préparés", isPresented: Binding(get: { shelf.prepareAsk != nil }, set: { if !$0 { shelf.prepareAsk = nil } })) {
+             Button("Préparer d'abord") { shelf.answerPrepareAsk(prepareFirst: true) }
+@@ -285,6 +293,10 @@ struct RootView: View {
+                 checkNasSaves()
+             }
+         }
++    }
++
++    private func content(pad: Bool, landscapeConsole: Bool) -> some View {
++        rootActions(pad: pad, landscapeConsole: landscapeConsole)
+         .task {
+             // the sources the user added are listed again at launch (the cached list shows at once)
+             if !sources.sources.isEmpty { lastRefreshAll = Date(); sources.refreshAll() }
+diff --git a/ios-app/HyperCore/Library/GameSheet.swift b/ios-app/HyperCore/Library/GameSheet.swift
+index 470960d..5bf11c1 100644
+--- a/ios-app/HyperCore/Library/GameSheet.swift
++++ b/ios-app/HyperCore/Library/GameSheet.swift
+@@ -140,8 +140,7 @@ struct GameSheet: View {
+         return copy
+     }
+ 
+-    var body: some View {
+-        let palette = CoverPalette.forItem(name: item.name, iconData: item.icon)
++    private func gameDetails(palette: CoverPalette) -> some View {
+         ZStack(alignment: .bottom) {
+             ScrollView {
+                 VStack(spacing: 0) {
+@@ -198,6 +197,10 @@ struct GameSheet: View {
+         .preferredColorScheme(.dark)
+         .environment(\.gameAccent, palette.bright)
+         .environment(\.gameOnAccent, palette.onAccent)
++    }
++
++    private func observedGame(palette: CoverPalette) -> some View {
++        gameDetails(palette: palette)
+         .onAppear {
+             reload()
+             loadPerfMeta()
+@@ -238,6 +241,10 @@ struct GameSheet: View {
+             }
+             Button("Annuler", role: .cancel) {}
+         } message: { Text(diagnosis?.fix?.question ?? "") }
++    }
++
++    private func presentedGame(palette: CoverPalette) -> some View {
++        observedGame(palette: palette)
+         .sheet(item: $shareURL) { url in ShareSheet(url: url) }
+         .sheet(item: $viewingCapture) { url in
+             CapturePreviewSheet(
+@@ -304,6 +311,11 @@ struct GameSheet: View {
+                 onClose: { showRemoteBackups = false }
+             )
+         }
++    }
++
++    var body: some View {
++        let palette = CoverPalette.forItem(name: item.name, iconData: item.icon)
++        presentedGame(palette: palette)
+         .safeFileImporter(isPresented: $importingSave, allowedContentTypes: JKSV.zipTypes, allowsMultipleSelection: false) { result in
+             switch result {
+             case .success(let urls):
+diff --git a/ios-app/HyperCore/Library/SaveTimeline.swift b/ios-app/HyperCore/Library/SaveTimeline.swift
+index 0f74ef3..86ccef0 100644
+--- a/ios-app/HyperCore/Library/SaveTimeline.swift
++++ b/ios-app/HyperCore/Library/SaveTimeline.swift
+@@ -74,62 +74,71 @@ struct SaveTimelineView: View {
+         let diff: SaveVault.Diff
+     }
+ 
+-    var body: some View {
+-        NavigationStack {
+-            ScrollView {
+-                VStack(alignment: .leading, spacing: 14) {
+-                    summary
+-                    profilesCard
+-                    if chain.running {
+-                        Label("Un build est en cours : la restauration attendra qu'il soit fini.", systemImage: "hourglass")
+-                            .font(Theme.body(13)).foregroundStyle(Theme.warn)
+-                    }
+-                    if let feedback {
+-                        Label(feedback.text, systemImage: feedback.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+-                            .font(Theme.body(13)).foregroundStyle(feedback.ok ? Theme.ok : Theme.error)
+-                            .fixedSize(horizontal: false, vertical: true)
+-                            .accessibilityIdentifier("save-timeline-feedback")
+-                    }
+-                    if comparing {
+-                        Text(picked.isEmpty ? String(localized: "Touche deux copies à comparer.") : String(localized: "Encore une copie à choisir."))
+-                            .font(Theme.body(13, .semibold)).foregroundStyle(accent)
+-                    }
+-                    if loading {
+-                        HStack(spacing: 10) {
+-                            ProgressView()
+-                            Text("Préparation de la frise…").font(Theme.body(14)).foregroundStyle(Theme.muted)
+-                        }
+-                    } else if snaps.isEmpty {
+-                        Text("Aucune copie pour l'instant. Une copie se fait toute seule avant chaque partie, et au lancement suivant si la sauvegarde a changé.")
+-                            .font(Theme.body(13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+-                    } else {
+-                        LazyVStack(spacing: 0) {
+-                            ForEach(Array(snaps.enumerated()), id: \.element.id) { i, s in
+-                                row(s, delta: i < deltas.count ? deltas[i] : nil, first: i == 0, last: i == snaps.count - 1, oldest: i == snaps.count - 1)
+-                            }
+-                        }
+-                        .accessibilityIdentifier("save-timeline-list")
+-                    }
++    @ViewBuilder
++    private var snapshotRows: some View {
++        if loading {
++            HStack(spacing: 10) {
++                ProgressView()
++                Text("Préparation de la frise…").font(Theme.body(14)).foregroundStyle(Theme.muted)
++            }
++        } else if snaps.isEmpty {
++            Text("Aucune copie pour l'instant. Une copie se fait toute seule avant chaque partie, et au lancement suivant si la sauvegarde a changé.")
++                .font(Theme.body(13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
++        } else {
++            LazyVStack(spacing: 0) {
++                ForEach(Array(snaps.enumerated()), id: \.element.id) { i, s in
++                    row(s, delta: i < deltas.count ? deltas[i] : nil, first: i == 0, last: i == snaps.count - 1, oldest: i == snaps.count - 1)
+                 }
+-                .padding(Theme.inset)
+             }
+-            .scrollIndicators(.hidden)
+-            .background(Theme.sheet.ignoresSafeArea())
+-            .navigationTitle("Frise des sauvegardes")
+-            .navigationBarTitleDisplayMode(.inline)
+-            .toolbar {
+-                ToolbarItem(placement: .cancellationAction) {
+-                    Button("Fermer") { dismiss() }
++            .accessibilityIdentifier("save-timeline-list")
++        }
++    }
++
++    private var timelineScroll: some View {
++        ScrollView {
++            VStack(alignment: .leading, spacing: 14) {
++                summary
++                profilesCard
++                if chain.running {
++                    Label("Un build est en cours : la restauration attendra qu'il soit fini.", systemImage: "hourglass")
++                        .font(Theme.body(13)).foregroundStyle(Theme.warn)
+                 }
+-                ToolbarItem(placement: .primaryAction) {
+-                    Button(comparing ? "Terminer" : "Comparer") {
+-                        comparing.toggle()
+-                        picked = []
+-                    }
+-                    .disabled(snaps.count < 2 && !comparing)
+-                    .accessibilityIdentifier("save-timeline-compare")
++                if let feedback {
++                    Label(feedback.text, systemImage: feedback.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
++                        .font(Theme.body(13)).foregroundStyle(feedback.ok ? Theme.ok : Theme.error)
++                        .fixedSize(horizontal: false, vertical: true)
++                        .accessibilityIdentifier("save-timeline-feedback")
++                }
++                if comparing {
++                    Text(picked.isEmpty ? String(localized: "Touche deux copies à comparer.") : String(localized: "Encore une copie à choisir."))
++                        .font(Theme.body(13, .semibold)).foregroundStyle(accent)
+                 }
++                snapshotRows
++            }
++            .padding(Theme.inset)
++        }
++        .scrollIndicators(.hidden)
++        .background(Theme.sheet.ignoresSafeArea())
++        .navigationTitle("Frise des sauvegardes")
++        .navigationBarTitleDisplayMode(.inline)
++        .toolbar {
++            ToolbarItem(placement: .cancellationAction) {
++                Button("Fermer") { dismiss() }
+             }
++            ToolbarItem(placement: .primaryAction) {
++                Button(comparing ? "Terminer" : "Comparer") {
++                    comparing.toggle()
++                    picked = []
++                }
++                .disabled(snaps.count < 2 && !comparing)
++                .accessibilityIdentifier("save-timeline-compare")
++            }
++        }
++    }
++
++    var body: some View {
++        NavigationStack {
++            timelineScroll
+             .alert("Restaurer cette copie ?", isPresented: Binding(get: { restoreCandidate != nil }, set: { if !$0 { restoreCandidate = nil } }),
+                    presenting: restoreCandidate) { snap in
+                 Button("Restaurer") { restore(snap) }

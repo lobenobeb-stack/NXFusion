@@ -1,7 +1,7 @@
 name: NXFusion Mobile - device IPA candidate
 on:
   push:
-    branches: [main]
+    branches: [main, build/nxfusion-6-intel]
     paths:
       - 'mobile/**'
       - 'fusioncore/mobile_core.py'
@@ -46,12 +46,13 @@ jobs:
           bash -n mobile/build-device.sh
           python3 mobile/prepare.py "$RUNNER_TEMP/source"
           bash -n "$RUNNER_TEMP/source/scripts/package-ipa.sh"
+          git -C "$RUNNER_TEMP/source" apply --whitespace=error "$GITHUB_WORKSPACE/mobile/xcode26.patch"
           find "$RUNNER_TEMP/source/ios-app/HyperCore" -name '*.swift' -print0 | xargs -0 swiftc -frontend -parse
           swiftc mobile/FusionProfiles.swift mobile/tests/ProfileFilters.swift -o "$RUNNER_TEMP/profile-tests"
           "$RUNNER_TEMP/profile-tests"
   build:
     needs: preflight
-    runs-on: xcode-27
+    runs-on: ${{ github.ref == 'refs/heads/build/nxfusion-6-intel' && 'macos-26-intel' || 'xcode-27' }}
     timeout-minutes: 180
     permissions:
       contents: read

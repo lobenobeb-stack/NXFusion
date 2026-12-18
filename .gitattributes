@@ -6,3 +6,4 @@ overlay/** -text
 # Preserve reviewed game table bytes and Swift overlay patch context.
 mobile/profiles/*.tsv -text
 mobile/library.patch text eol=lf whitespace=-blank-at-eol
+mobile/xcode26.patch text eol=lf whitespace=-blank-at-eol

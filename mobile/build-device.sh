@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One build path for a local Apple Silicon Mac and the GitHub Xcode 27 runner.
+# Both Mac architectures build the same arm64 iPhoneOS target.
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo"
@@ -8,16 +8,23 @@ case "$out" in /*) ;; *) out="$repo/$out" ;; esac
 if [[ -e "$out" ]]; then echo "Choose a new output directory: $out" >&2; exit 2; fi
 mode="${2:-release}"
 case "$mode" in release|archive) ;; *) echo "Unknown engine input" >&2; exit 2;; esac
-if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then
-    echo 'Building the IPA requires an Apple Silicon Mac with Xcode 27.' >&2
-    exit 2
+case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64) xcode_version=27 ;;
+    Darwin-x86_64) xcode_version=26.6 ;;
+    *) echo 'Use macOS with Xcode 27 on Apple Silicon or Xcode 26.6 on Intel.' >&2; exit 2 ;;
+esac
+if [[ "$xcode_version" == 26.6 && -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode_26.6.app ]]; then
+    export DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer
 fi
-if [[ -z "${DEVELOPER_DIR:-}" ]]; then
+if [[ "$xcode_version" == 27 && -z "${DEVELOPER_DIR:-}" ]]; then
     xc="$(find /Applications -maxdepth 1 -name 'Xcode_27*.app' | grep -E '/Xcode_27([.][0-9]+)*[.]app$' | sort -V | tail -1 || true)"
     if [[ -n "$xc" ]]; then export DEVELOPER_DIR="$xc/Contents/Developer"; fi
 fi
 xcodebuild -version
-xcodebuild -version | grep -E '^Xcode 27([.]|$)'
+case "$(xcodebuild -version | head -1)" in
+    "Xcode $xcode_version"|"Xcode $xcode_version".*) ;;
+    *) echo "Expected Xcode $xcode_version" >&2; exit 2 ;;
+esac
 xcrun --sdk iphoneos --show-sdk-version
 for tool in xcodegen ldid cargo cmake; do command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 2; }; done
 python3 -c 'import sys; assert sys.version_info >= (3, 11), "Python 3.11 or newer required"'
@@ -29,6 +36,10 @@ version="$(python3 -c 'import json; print(json.load(open("mobile/pins.json"))["m
 python3 -m unittest discover -s mobile/tests -v
 python3 mobile/prepare.py "$work/source"
 cd "$work/source"
+if [[ "$xcode_version" == 26.6 ]]; then
+    # Bound SwiftUI type inference on the older compiler. Preserve modifier order.
+    git apply --whitespace=error "$repo/mobile/xcode26.patch"
+fi
 lib=ios-app/HyperCore/Library
 xcrun swiftc "$lib/FusionProfiles.swift" "$repo/mobile/tests/ProfileFilters.swift" -o "$work/profile-tests"
 "$work/profile-tests"
