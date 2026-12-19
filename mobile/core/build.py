@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 MOBILE, ROOT = HERE.parent, HERE.parents[1]
 sys.path[:0] = [str(ROOT), str(MOBILE)]
 import backdrops
+from fusioncore import board_port
 from fusioncore.mobile_core import source, arcade_source
 
 PROFILES = ROOT / 'upstream-games/switch/profiles.json'
@@ -55,14 +56,14 @@ def assets(base, app):
     return plistlib.loads(partial.read_bytes())
 
 
-def compile_app(base, app):
+def compile_app(base, app, port=None):
     sdk = subprocess.check_output([*IOS, '--show-sdk-path'], text=True).strip()
     target = ['-target', 'arm64-apple-ios'+MINIMUM]
     bridge = base/'Bridge.h'
     bridge.write_text('#include "NXFusionCore.h"\n#include "FusionMobileCore.h"\n#include "TextureProbe.h"\n')
     guest, arcade = base/'Guest.cpp', base/'Arcade.cpp'
     guest.write_text(source())
-    arcade.write_text(arcade_source())
+    arcade.write_text(port if port is not None else arcade_source())
     objects = []
     for mm in (HERE/'TextureProbe.mm', ROOT/'native/metal_cache091.mm', ROOT/'native/runtime_metal.mm'):
         obj = base/(mm.stem+'.o')
@@ -139,13 +140,29 @@ def package(app, info, destination):
     print(destination.name, destination.stat().st_size, info['CFBundleIdentifier'], flush=True)
 
 
-def build(base, out):
+def build(base, out, board=None):
     out.mkdir(exist_ok=True, parents=True)
     template = base/'template'
     template.mkdir()
-    compile_app(base,template)
+    spec = None
+    if board:
+        spec = board_port.read_spec(board)
+        program, key = board_port.program(spec)
+        print("Checking all 1,048,576 board and tap combinations", flush=True)
+        board_port.validate(program)
+    compile_app(base, template, program if spec else None)
     icons = assets(base,template)
     shutil.copyfile(ROOT/'LICENSE', template/'NXFusion-LICENSE.txt')
+    if spec:
+        app = base/'NXFusion.app'
+        shutil.copytree(template, app)
+        info = metadata(icons, None)
+        info.update(NXFusionPort=key, NXFusionRules=spec['instructions'],
+                    CFBundleDisplayName=spec['name'], CFBundleIdentifier='org.nxfusion.port.'+spec['slug'])
+        result = out/(spec['slug']+'.ipa')
+        package(app, info, result)
+        (out/(result.name+'.sha256')).write_text(hashlib.sha256(result.read_bytes()).hexdigest()+'  '+result.name+'\n')
+        return
     games = [row for row in json.loads(PROFILES.read_bytes())['profiles'] if row['category']=='games']
     if len(games) != 5 or any(g['route']!='shared-source' or g['core']!='nxfusion'
                               or g['id']!=g['name'].lower().replace(' ','-') for g in games):
@@ -180,6 +197,7 @@ def build(base, out):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('out', type=Path)
+    parser.add_argument('--board', type=Path, help='Compile a standalone original A64 toggle puzzle')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
-        build(Path(temp),args.out.resolve())
+        build(Path(temp),args.out.resolve(),args.board)

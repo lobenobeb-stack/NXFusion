@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "name": "Ring Lights",
+  "slug": "ring-lights",
+  "instructions": "Switch off all the lights. Tap a star to flip it and its next neighbor in reading order. The last star wraps to the first.",
+  "words": ["d370cc01", "92403c00", "d2800062", "9ac12042", "ca020000", "ca424000", "92403c00", "d65f03c0"]
+}

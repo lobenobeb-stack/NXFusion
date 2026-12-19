@@ -21,7 +21,9 @@ enum Theme {
     var body: some Scene {
         WindowGroup {
             Group {
-                if let key = Bundle.main.object(forInfoDictionaryKey: "NXFusionLaunchID") as? String,
+                if Bundle.main.object(forInfoDictionaryKey: "NXFusionPort") != nil {
+                    FusionArcadeView(challenge: .daily(.glow))
+                } else if let key = Bundle.main.object(forInfoDictionaryKey: "NXFusionLaunchID") as? String,
                    let game = FusionGame.allCases.first(where: { $0.slug == key }) {
                     FusionArcadeView(challenge: .daily(game))
                 } else {

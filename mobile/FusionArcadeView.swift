@@ -39,7 +39,10 @@ struct FusionArcadeView: View {
     @State private var swapped = false
     @State private var haptics = true
     private var preference: String { "nxfusion.game." + String(game.rawValue) }
-    private var solo: Bool { Bundle.main.object(forInfoDictionaryKey: "NXFusionLaunchID") != nil }
+    private var solo: Bool {
+        Bundle.main.object(forInfoDictionaryKey: "NXFusionLaunchID") != nil ||
+        Bundle.main.object(forInfoDictionaryKey: "NXFusionPort") != nil
+    }
     private var game: FusionGame { round.game }
     private static let symbols = ["bolt.fill", "leaf.fill", "heart.fill", "moon.fill",
                                   "flame.fill", "star.fill", "cloud.fill", "drop.fill"]
@@ -115,7 +118,7 @@ struct FusionArcadeView: View {
                 }
             }
             .alert("Enter challenge code", isPresented: $joining) {
-                TextField("NX1-0-12345", text: $input).textInputAutocapitalization(.characters)
+                TextField(round.challenge.id, text: $input).textInputAutocapitalization(.characters)
                 Button("Cancel", role: .cancel) {}
                 Button("Play") {
                     if let challenge = FusionChallenge(code: input), !solo || challenge.game == game { start(challenge) }

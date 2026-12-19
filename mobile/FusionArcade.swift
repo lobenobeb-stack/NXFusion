@@ -5,7 +5,7 @@ enum FusionGame: UInt32, CaseIterable, Identifiable {
     var id: UInt32 { rawValue }
     var title: String {
         switch self {
-        case .glow: "Glow Grid"
+        case .glow: Bundle.main.object(forInfoDictionaryKey: "NXFusionPort") == nil ? "Glow Grid" : (Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Puzzle")
         case .drift: "Tile Drift"
         case .echo: "Echo Pairs"
         case .walk: "Circuit Walk"
@@ -14,7 +14,7 @@ enum FusionGame: UInt32, CaseIterable, Identifiable {
     }
     var rules: String {
         switch self {
-        case .glow: "Turn off all the stars. Each tap flips a star and its four neighbors."
+        case .glow: Bundle.main.object(forInfoDictionaryKey: "NXFusionRules") as? String ?? "Turn off all the stars. Each tap flips a star and its four neighbors."
         case .drift: "Slide tiles into the gap to put 1–8 in order, with the gap at bottom right."
         case .walk: "Start at the arrow. Visit every bright tile once using only horizontal and vertical steps."
         case .orbit: "Tap a marked corner to spin its 2×2 block clockwise. Arrange rows 1 to 4 from top to bottom."
@@ -28,7 +28,13 @@ enum FusionGame: UInt32, CaseIterable, Identifiable {
 struct FusionChallenge: Equatable, Identifiable {
     let game: FusionGame
     let seed: Int
-    var id: String { "NX1-\(game.rawValue)-\(seed)" }
+    private static var namespace: String {
+        if let id = Bundle.main.object(forInfoDictionaryKey: "NXFusionPort") as? String {
+            return "NXB" + id.prefix(8).uppercased()
+        }
+        return "NX1"
+    }
+    var id: String { "\(Self.namespace)-\(game.rawValue)-\(seed)" }
     init(game: FusionGame, seed: Int) {
         self.game = game
         self.seed = seed
