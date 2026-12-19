@@ -120,6 +120,38 @@ template<class To, class From> inline To copy_bits(From value) {
     return result;
 }
 
+// Keep the old register file intact when any lane is outside the supported
+// default-rounding finite subset. Never round the intermediate product.
+template<class F, class U, unsigned bytes>
+inline bool fused(File& file, unsigned rd, unsigned rn, unsigned rm, unsigned ra,
+                  bool negate_product, bool negate_addend) {
+    static_assert(bytes <= 16 && bytes % sizeof(F) == 0);
+    Reg value{};
+    for (unsigned offset = 0; offset < bytes; offset += sizeof(U)) {
+        const U x = U(file.v[rn].get(offset, sizeof(U)));
+        const U y = U(file.v[rm].get(offset, sizeof(U)));
+        const U z = U(file.v[ra].get(offset, sizeof(U)));
+        if (!normal_zero(x, sizeof(U)) || !normal_zero(y, sizeof(U)) || !normal_zero(z, sizeof(U)))
+            return false;
+        const F a = negate_product ? -copy_bits<F>(x) : copy_bits<F>(x);
+        const F b = copy_bits<F>(y);
+        const F c = negate_addend ? -copy_bits<F>(z) : copy_bits<F>(z);
+        F out;
+#if defined(_MSC_VER) && !defined(__clang__)
+        out = std::fma(a,b,c);
+#else
+        if constexpr (sizeof(F) == 4) out = __builtin_fmaf(a,b,c);
+        else out = __builtin_fma(a,b,c);
+#endif
+        const U bits = copy_bits<U>(out);
+        if (!normal_zero(bits, sizeof(U)) || (out == F(0) && a != F(0) && b != F(0) && c == F(0)))
+            return false;
+        value.put(offset, sizeof(U), bits);
+    }
+    file.v[rd] = value;
+    return true;
+}
+
 template<class F, class U> inline bool square_root(File& file, unsigned rd, unsigned rn) {
     const U raw = U(file.get(rn, sizeof(U)));
     if (!normal_zero(raw, sizeof(U))) return false;

@@ -37,6 +37,14 @@ def emit_simd(w):
     if w & 0xffa00c00 == 0x1e200c00:  # FCSEL copies bits without FP arithmetic.
         n = 8 if w & (1 << 22) else 4
         return f's.vec.scalar({rd},{n},s.vec.get(s.cond({(w >> 12) & 15})?{rn}:{rm},{n}));'
+    # Scalar FMADD/FMSUB/FNMADD/FNMSUB. Bit 21 negates the
+    # accumulator and flips the product sign relative to bit 15.
+    if w & 0xff800000 == 0x1f000000:
+        size = 8 if w & (1 << 22) else 4
+        neg = (w >> 21) & 1
+        subtract = ((w >> 15) & 1) ^ neg
+        ra = (w >> 10) & 31
+        return f'if(!fusion_simd::fused<{types},{size}>(s.vec,{rd},{rn},{rm},{ra},{subtract},{neg}))return 6;'
     binary=w&0xffe0fc00
     for op,base in enumerate((0x1e202800,0x1e203800,0x1e200800,0x1e201800)):
         if binary in (base,base|0x00400000):
@@ -58,6 +66,12 @@ def emit_simd(w):
     if logic in _SELECT:
         # Bit selection operates on whole 64-bit words, independent of lane type.
         return f'fusion_simd::neon<fusion_simd::Neon::{_SELECT[logic]},{width},8>(s.vec,{rd},{rn},{rm});'
+    # FMLA/FMLS, vector by vector. Scalar-by-element forms are distinct.
+    if w & 0xbf20fc00 == 0x0e20cc00:
+        if width == 8 and w & (1 << 22):
+            raise TranslationError('Reserved FMLA/FMLS lane arrangement')
+        subtract = (w >> 23) & 1
+        return f'if(!fusion_simd::fused<{types},{width}>(s.vec,{rd},{rn},{rm},{rd},{subtract},0))return 6;'
     fp = _VECTOR_FP.get(w & 0xbfa0fc00)
     if fp is not None:
         if width == 8 and w & (1 << 22):
