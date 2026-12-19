@@ -57,6 +57,91 @@
       "format_evidence": "documented homebrew project; input not inspected",
       "status": "untested",
       "route": "source-port"
+    },
+    {
+      "id": "nxengine-evo",
+      "name": "NXEngine-evo",
+      "kind": "homebrew",
+      "platform": "Switch",
+      "source": "https://github.com/carstene1ns/nxengine-evo/tree/switch-port",
+      "license": "review-required",
+      "formats": [
+        "nro"
+      ],
+      "format_evidence": "public project documentation; input not inspected",
+      "status": "untested",
+      "route": "source-port"
+    },
+    {
+      "id": "supermariowar-nx",
+      "name": "Super Mario War NX",
+      "kind": "homebrew",
+      "platform": "Switch",
+      "source": "https://github.com/brendongl/supermariowar-nx",
+      "license": "review-required",
+      "formats": [
+        "nro",
+        "nsp"
+      ],
+      "format_evidence": "public project documentation; input not inspected",
+      "status": "untested",
+      "route": "source-port"
+    },
+    {
+      "id": "openttd",
+      "name": "OpenTTD",
+      "kind": "homebrew",
+      "platform": "Switch",
+      "source": "https://github.com/rsn8887/openttd",
+      "license": "review-required",
+      "formats": [
+        "nro"
+      ],
+      "format_evidence": "public project documentation; input not inspected",
+      "status": "untested",
+      "route": "source-port"
+    },
+    {
+      "id": "opentyrian-nx",
+      "name": "OpenTyrian NX",
+      "kind": "homebrew",
+      "platform": "Switch",
+      "source": "https://github.com/theflippedbit/opentyrian-nx",
+      "license": "review-required",
+      "formats": [
+        "nro"
+      ],
+      "format_evidence": "public project documentation; input not inspected",
+      "status": "untested",
+      "route": "source-port"
+    },
+    {
+      "id": "nxquake",
+      "name": "NXQuake",
+      "kind": "homebrew",
+      "platform": "Switch",
+      "source": "https://github.com/fgsfdsfgs/nxquake",
+      "license": "review-required",
+      "formats": [
+        "nro"
+      ],
+      "format_evidence": "public project documentation; input not inspected",
+      "status": "untested",
+      "route": "source-port"
+    },
+    {
+      "id": "chocolate-doom-nx",
+      "name": "Chocolate Doom NX",
+      "kind": "homebrew",
+      "platform": "Switch",
+      "source": "https://github.com/kurumuz/chocolate-doom-nx",
+      "license": "review-required",
+      "formats": [
+        "nro"
+      ],
+      "format_evidence": "public project documentation; input not inspected",
+      "status": "untested",
+      "route": "source-port"
     }
   ]
 }
