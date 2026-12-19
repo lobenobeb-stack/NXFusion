@@ -83,7 +83,10 @@ def setup(base, *, metal_zip=None, sdk=None, log=print):
                 values={}
                 if sdk:values['ios_sdk']=sdk
                 if metal_zip:values['metal_dir']=import_metal(slot,checkout,python,env,metal_zip,emit)
-                if values:save_config(slot,values)
+                if values:
+                    from .windows_tool_preferences import remember
+                    save_config(slot,values)
+                    remember(base,{k:str(v) for k,v in values.items()},verify_folder)
                 emit('[Setup] Installing missing supported Windows dependencies; probing existing SDK and Metal.')
                 report['checks']=n.preflight(checkout,python,env,emit)
                 report['status']='toolchain_preflight_passed'

@@ -85,18 +85,13 @@ def checked(cmd, cwd, env, log):
 
 def configure(base, key, directory):
     if key not in ('ios_sdk','metal_dir'): raise BuildError('Unknown tool configuration')
-    path = Path(directory).resolve(strict=True)
-    if key=='ios_sdk' and not any((path/n).is_file() for n in ('SDKSettings.json','SDKSettings.plist')):
-        raise BuildError('Choose the authorized iPhoneOS SDK folder itself.')
-    if key=='metal_dir' and not any(all((path/sub/n).is_file() for n in ('metal.exe','metallib.exe')) for sub in ('','bin','ios/bin')):
-        raise BuildError('Choose the Apple Metal tools root or bin folder.')
+    from .tool_setup import verify_folder, save_config
+    from .windows_tool_preferences import remember
+    path = verify_folder(key,directory)
     slot, _, _ = locations(base)
     with lock(slot):
-        config=slot/'toolchain.json'
-        data=json.loads(config.read_text(encoding='utf-8')) if config.exists() else {}
-        if not isinstance(data,dict): raise BuildError('Invalid tool configuration')
-        data[key]=str(path)
-        tmp=config.with_suffix('.tmp'); dump_json(tmp,data); os.replace(tmp,config)
+        save_config(slot,{key:path})
+        remember(base,{key:str(path)},verify_folder)
     return path
 
 
@@ -119,22 +114,9 @@ def verify(checkout):
 
 
 def inherit_tool_config(base, slot, log):
-    # Copy only verified local tool paths, never SDK binaries or previous engine/cache.
     from .tool_setup import verify_folder
-    previous=Path(base).resolve()/'upstream-runtimes'/('fusion075-'+PREVIOUS_PIN[:12])/'toolchain.json'
-    dest=slot/'toolchain.json'
-    if dest.exists() or not previous.is_file(): return
-    try:
-        old=json.loads(previous.read_text(encoding='utf-8')); values={}
-        if not isinstance(old,dict): return
-        for k in ('ios_sdk','metal_dir'):
-            if k in old:
-                try: values[k]=str(verify_folder(k,old[k]))
-                except (OSError,ValueError,TypeError,BuildError): log('[Setup] Previous '+k+' path unavailable; using tool discovery.')
-        if values:
-            tmp=dest.with_suffix('.migrate-tmp');dump_json(tmp,values);os.replace(tmp,dest)
-            log('[Setup] Reused verified SDK/Metal configuration from v0.75.')
-    except (OSError,ValueError,TypeError): log('[Setup] Previous tool configuration unreadable; using tool discovery.')
+    from .windows_tool_preferences import reuse
+    return reuse(base,slot,verify_folder,log)
 
 
 def package_input(source):
