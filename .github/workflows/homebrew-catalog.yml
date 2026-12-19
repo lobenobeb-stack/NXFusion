@@ -1,0 +1,31 @@
+name: NXFusion homebrew catalog
+on:
+  push:
+    paths:
+      - 'upstream-games/**'
+      - 'mobile/**'
+      - 'native/**'
+      - '.github/workflows/homebrew-catalog.yml'
+  pull_request:
+    paths:
+      - 'upstream-games/**'
+      - 'mobile/**'
+      - 'native/**'
+      - '.github/workflows/homebrew-catalog.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s upstream-games -p 'test_*.py'
+      - run: python3 upstream-games/inspect_game.py list
+      - name: Build and execute original mobile core self-test on host
+        run: |
+          printf '#include "FusionMobileCore.h"\nint main(){return nxfusion_mobile_core_test()==3?0:1;}\n' > "$RUNNER_TEMP/core-test.cpp"
+          c++ -std=c++17 -O2 -pthread -I mobile -I native "$RUNNER_TEMP/core-test.cpp" mobile/FusionMobileCore.cpp native/runtime_texture.cpp -o "$RUNNER_TEMP/core-test"
+          "$RUNNER_TEMP/core-test"
