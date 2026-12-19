@@ -1,88 +1,15 @@
 import SwiftUI
-import Foundation
-
-enum FusionBackdrop: String, CaseIterable {
-    case aurora = "Aurora", ocean = "Ocean", graphite = "Graphite", ember = "Ember"
-    var colors: [Color] {
-        switch self {
-        case .aurora: return [Color(red: 0.05, green: 0.14, blue: 0.22), Color(red: 0.14, green: 0.48, blue: 0.40)]
-        case .ocean: return [Color(red: 0.04, green: 0.13, blue: 0.28), Color(red: 0.14, green: 0.38, blue: 0.66)]
-        case .graphite: return [Color(white: 0.08), Color(white: 0.28)]
-        case .ember: return [Color(red: 0.21, green: 0.07, blue: 0.13), Color(red: 0.54, green: 0.24, blue: 0.14)]
-        }
-    }
-}
-
-struct FusionBanner: View {
-    @AppStorage("nxfusion.backdrop") private var selected = FusionBackdrop.aurora.rawValue
-    @AppStorage("nxfusion.simpleBackground") private var simple = false
-    var body: some View {
-        let palette = (FusionBackdrop(rawValue: selected) ?? .aurora).colors
-        GeometryReader { geo in
-            ZStack(alignment: .topTrailing) {
-                if simple { palette[0] }
-                else {
-                    LinearGradient(colors: palette, startPoint: .topLeading, endPoint: .bottomTrailing)
-                    Circle().stroke(.white.opacity(0.16), lineWidth: 1)
-                        .frame(width: 155, height: 155).offset(x: 32, y: -50)
-                    Circle().stroke(.white.opacity(0.12), lineWidth: 1)
-                        .frame(width: 205, height: 205).offset(x: 57, y: -75)
-                }
-                Image(systemName: "gamecontroller.fill")
-                    .font(.system(size: min(geo.size.height * 0.30, 50), weight: .light))
-                    .foregroundStyle(.white.opacity(0.8)).padding(22)
-            }
-            .clipped()
-        }
-        .accessibilityHidden(true)
-    }
-}
 
 struct NXFusionMobileLab: View {
-    @AppStorage("nxfusion.backdrop") private var selected = FusionBackdrop.aurora.rawValue
-    @AppStorage("nxfusion.simpleBackground") private var simple = false
     @State private var running = false
     @State private var coreResult: UInt32?
-    @State private var remoteStatus = ""
-    @State private var refreshing = false
-    @State private var search = ""
-    private var games: [[String: String]] {
-        Bundle.main.object(forInfoDictionaryKey: "NXFusionHomebrewCatalog") as? [[String: String]] ?? []
-    }
-    private var filtered: [[String: String]] {
-        search.isEmpty ? games : games.filter { ($0["name"] ?? "").localizedCaseInsensitiveContains(search) }
-    }
-    private func refresh() {
-        refreshing = true
-        Task {
-            defer { refreshing = false }
-            do {
-                let url = URL(string: "https://raw.githubusercontent.com/lobenobeb-stack/NXFusion/main/upstream-games/catalog.json")!
-                let session = URLSession(configuration: .ephemeral)
-                defer { session.finishTasksAndInvalidate() }
-                let (data, response) = try await session.data(for: URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15))
-                guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-                      response.url?.host == "raw.githubusercontent.com", data.count <= 262144,
-                      let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      root["schema"] as? Int == 1,
-                      let entries = root["entries"] as? [[String: Any]], entries.count <= 1000,
-                      entries.allSatisfy({ $0["id"] is String && $0["name"] is String })
-                else { throw URLError(.cannotParseResponse) }
-                remoteStatus = "Public catalog: \(entries.count) entries. Bundled: \(games.count). No game files downloaded."
-            } catch { remoteStatus = "Public catalog unavailable. The bundled catalog still works offline." }
-        }
-    }
+    @EnvironmentObject private var arcade: FusionArcadeRouter
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Image(systemName: "cpu").font(.title2)
-                VStack(alignment: .leading) {
-                    Text("Fusion Core Lab").font(.headline)
-                    Text("Original C++ components").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Text("Run a real guest event and texture decoder test. These components are linked into the app, but not yet connected to commercial game execution.").font(.caption)
+            Label("Fusion Core Lab", systemImage: "cpu").font(.headline)
+            Text("The arcade runs moves on NXFusion’s A64 core. The texture core draws the library scenes. Imported games use the separate matched host.")
+                .font(.caption).foregroundStyle(Theme.muted)
             Button {
                 running = true
                 Task {
@@ -94,39 +21,128 @@ struct NXFusionMobileLab: View {
                 Label(running ? "Testing…" : "Test native core", systemImage: "checkmark.shield")
             }.disabled(running)
             if let result = coreResult {
-                Label((result & 1) != 0 ? "Guest events passed" : "Guest events failed", systemImage: (result & 1) != 0 ? "checkmark.circle" : "xmark.circle")
-                Label((result & 2) != 0 ? "Texture decoding passed" : "Texture decoding failed", systemImage: (result & 2) != 0 ? "checkmark.circle" : "xmark.circle")
+                Label((result & 1) != 0 ? "Guest events passed" : "Guest events failed",
+                      systemImage: (result & 1) != 0 ? "checkmark.circle" : "xmark.circle")
+                Label((result & 2) != 0 ? "Texture decoding passed" : "Texture decoding failed",
+                      systemImage: (result & 2) != 0 ? "checkmark.circle" : "xmark.circle")
             }
             Divider()
             Text("Appearance").font(.headline)
-            FusionBanner().frame(height: 76).clipShape(RoundedRectangle(cornerRadius: 12))
-            Picker("Library background", selection: $selected) {
-                ForEach(FusionBackdrop.allCases, id: \.rawValue) { theme in Text(theme.rawValue).tag(theme.rawValue) }
-            }
-            Toggle("Minimal background", isOn: $simple)
-            Text("Static backgrounds avoid continuous animation; gameplay FPS is not changed by this setting.").font(.caption).foregroundStyle(.secondary)
+            FusionBanner().aspectRatio(2.5, contentMode: .fit)
+                .frame(maxWidth: 500).clipShape(RoundedRectangle(cornerRadius: 16))
+            FusionAppearance()
             Divider()
-            Text("NXFusion homebrew upstream").font(.headline)
-            Text("\(games.count) bundled candidates • no gameplay certification").font(.caption).foregroundStyle(.secondary)
-            TextField("Search homebrew games", text: $search).textFieldStyle(.roundedBorder)
-            ForEach(filtered.indices, id: \.self) { index in
-                let game = filtered[index]
-                HStack {
-                    VStack(alignment: .leading) {
-                        Text(game["name"] ?? "Unknown").font(.subheadline.weight(.medium))
-                        Text(game["formats"] ?? "").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Text(game["status"] ?? "untested").font(.caption2).foregroundStyle(.secondary)
-                }
+            Button { arcade.showUpstream = true } label: {
+                Label("Homebrew and challenges", systemImage: "globe")
             }
-            Button("Check NXFusion catalog online", action: refresh).disabled(refreshing)
-            if refreshing { ProgressView() }
-            if !remoteStatus.isEmpty { Text(remoteStatus).font(.caption) }
-            Text("Existing Studio pairing and per-game network controls remain available. Multiplayer needs each game's own working protocol and services.").font(.caption).foregroundStyle(.secondary)
         }
-        .padding(14)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16))
+        .tint(Theme.accent).foregroundStyle(Theme.text)
+        .padding(16)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18))
         .buttonStyle(.bordered)
+    }
+}
+
+struct FusionUpstreamView: View {
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("nxfusion.homebrew.v1") private var cache = Data()
+    @State private var catalog = FusionCatalog.bundled()
+    @State private var status = ""
+    @State private var search = ""
+    @State private var active: FusionChallenge?
+    @State private var request: Task<Void, Never>?
+
+    private var entries: [FusionCatalog.Entry] {
+        let text = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return catalog.entries.filter {
+            text.isEmpty || $0.name.localizedStandardContains(text) ||
+                $0.id.localizedStandardContains(text) || $0.formats.localizedStandardContains(text)
+        }
+    }
+
+    private func refresh() {
+        guard request == nil else { return }
+        status = ""
+        request = Task {
+            defer { request = nil }
+            do {
+                let data = try await NXFusionOnline.catalog(limit: FusionCatalog.limit)
+                let updated = try await Task.detached(priority: .utility) {
+                    try FusionCatalog.updated(data, baseline: .bundled())
+                }.value
+                try Task.checkCancellation()
+                cache = data
+                catalog = updated
+                status = "Updated. \(updated.entries.count) candidates available offline."
+            } catch {
+                if !Task.isCancelled { status = "Couldn’t update the catalog. Your offline list is still available." }
+            }
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Arcade challenges") {
+                    ForEach(catalog.challenges) { challenge in
+                        Button { active = challenge } label: {
+                            HStack {
+                                Label(challenge.game.title, systemImage: challenge.game.icon)
+                                Spacer()
+                                Text(verbatim: challenge.id).font(.caption.monospaced())
+                                Image(systemName: "play.fill").font(.caption)
+                            }.foregroundStyle(challenge.game.tint).frame(minHeight: 44)
+                        }
+                    }
+                }
+                Section("NXFusion upstream") {
+                    Text("Refresh from GitHub to save the latest list and challenge codes. No game files, keys or library details are sent.")
+                        .font(.footnote).foregroundStyle(Theme.muted)
+                    Button(action: refresh) {
+                        HStack {
+                            Label("Refresh catalog", systemImage: "arrow.clockwise")
+                            Spacer()
+                            if request != nil { ProgressView() }
+                        }
+                    }.disabled(request != nil)
+                    if !cache.isEmpty {
+                        Button("Use bundled catalog") {
+                            cache = Data()
+                            catalog = .bundled()
+                            status = "Using the original offline catalog."
+                        }.disabled(request != nil)
+                    }
+                    if !status.isEmpty { Text(verbatim: status).font(.footnote) }
+                }
+                Section {
+                    if entries.isEmpty { Text("No matching candidates").foregroundStyle(Theme.muted) }
+                    ForEach(entries) { entry in
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(verbatim: entry.name).font(.headline)
+                            Text(verbatim: entry.formats + "  ·  " + (entry.status == "untested" ? "Untested" : "Awaiting input"))
+                                .font(.caption).foregroundStyle(Theme.muted)
+                        }
+                    }
+                } header: { Text("Homebrew candidates") }
+                  footer: { Text("These projects are under review for porting. They cannot be launched here.") }
+            }
+            .scrollContentBackground(.hidden)
+            .background { FusionAmbient() }
+            .navigationTitle("Homebrew")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .searchable(text: $search, prompt: "Search candidates or formats")
+            .onAppear {
+                guard !cache.isEmpty else { return }
+                if let saved = try? FusionCatalog.updated(cache, baseline: .bundled()) {
+                    catalog = saved
+                    status = "Using the saved online catalog."
+                } else { cache = Data() }
+            }
+            .onDisappear { request?.cancel() }
+            .fullScreenCover(item: $active) { FusionArcadeView(challenge: $0) }
+        }
+        .preferredColorScheme(.dark).tint(Theme.accent)
     }
 }

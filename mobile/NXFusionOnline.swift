@@ -32,6 +32,13 @@ private final class StudioTrust: NSObject, URLSessionTaskDelegate, @unchecked Se
     }
 }
 
+private final class CatalogTransport: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
 enum NXFusionOnline {
     struct Job: Decodable {
         let state: String
@@ -39,7 +46,7 @@ enum NXFusionOnline {
     }
     struct Release: Decodable { let tag_name: String; let draft: Bool }
 
-    private static func read(_ request: URLRequest, limit: Int, trust: StudioTrust? = nil) async throws -> Data {
+    private static func read(_ request: URLRequest, limit: Int, trust: URLSessionTaskDelegate? = nil) async throws -> Data {
         let config = URLSessionConfiguration.ephemeral
         config.urlCredentialStorage = nil
         config.httpCookieStorage = nil
@@ -49,6 +56,7 @@ enum NXFusionOnline {
         let session = URLSession(configuration: config, delegate: trust, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let (stream, response) = try await session.bytes(for: request, delegate: trust)
+        if (response as? HTTPURLResponse)?.statusCode == 404 { throw URLError(.fileDoesNotExist) }
         guard let http = response as? HTTPURLResponse, http.url == request.url,
               [200, 202].contains(http.statusCode), http.expectedContentLength <= Int64(limit)
         else { throw URLError(.badServerResponse) }
@@ -58,6 +66,17 @@ enum NXFusionOnline {
             data.append(byte)
         }
         return data
+    }
+
+    /// Prefer the released registry. Until it lands, the NXFusion catalog branch is the source.
+    static func catalog(limit: Int) async throws -> Data {
+        for branch in ["main", "nxfusion-homebrew-upstream"] {
+            let url = URL(string: "https://raw.githubusercontent.com/lobenobeb-stack/NXFusion/\(branch)/upstream-games/catalog.json")!
+            do {
+                return try await read(URLRequest(url: url), limit: limit, trust: CatalogTransport())
+            } catch let error as URLError where error.code == .fileDoesNotExist { continue }
+        }
+        throw URLError(.fileDoesNotExist)
     }
 
     static func contact(_ code: String, build: Bool) async throws -> Job {

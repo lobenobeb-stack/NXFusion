@@ -7,3 +7,4 @@ overlay/** -text
 mobile/profiles/*.tsv -text
 mobile/library.patch text eol=lf whitespace=-blank-at-eol
 mobile/xcode26.patch text eol=lf whitespace=-blank-at-eol
+mobile/arcade.patch text eol=lf whitespace=-blank-at-eol

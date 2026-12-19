@@ -1,0 +1,283 @@
+diff --git a/ios-app/HyperCore/App/RootView.swift b/ios-app/HyperCore/App/RootView.swift
+index e32f542..2d57aa2 100644
+--- a/ios-app/HyperCore/App/RootView.swift
++++ b/ios-app/HyperCore/App/RootView.swift
+@@ -35,6 +35,7 @@ struct RootView: View {
+     private var sources: SourceStore { SourceStore.shared }
+     @StateObject private var queue = BuildQueue()
+     @StateObject private var shelf = Shelf()
++    @StateObject private var arcade = FusionArcadeRouter()
+     /// « Optimiser le stockage » asked by Siri / Raccourcis: the Réglages tab opens on the confirmation
+     @ObservedObject private var optimizeRequest = StorageOptimizeRequest.shared
+     @EnvironmentObject private var library: LibraryStore
+@@ -65,7 +66,14 @@ struct RootView: View {
+     var body: some View {
+         // An exported IPA (docs/EXPORT-LIVECONTAINER.md) is a one-game player: its own screen, none of the tabs below, so none of
+         // the state they own (the sources, the build queue, the shelf) is even created.
+-        if ExportedGame.isPlayer { PlayerRoot() } else { standardBody }
++        if ExportedGame.isPlayer {
++            PlayerRoot()
++        } else {
++            standardBody
++                .environmentObject(arcade)
++                .fullScreenCover(item: $arcade.challenge) { FusionArcadeView(challenge: $0) }
++                .sheet(isPresented: $arcade.showUpstream) { FusionUpstreamView() }
++        }
+     }
+ 
+     private var standardBody: some View {
+diff --git a/ios-app/HyperCore/Engine/AppSettings.swift b/ios-app/HyperCore/Engine/AppSettings.swift
+index 0649f3d..07312f0 100644
+--- a/ios-app/HyperCore/Engine/AppSettings.swift
++++ b/ios-app/HyperCore/Engine/AppSettings.swift
+@@ -115,10 +115,12 @@ enum UIPrefs {
+         d.set(map, forKey: "library_last_played")
+         d.set(tid, forKey: "library_last_played_id")
+     }
+-    static func lastPlayedTimestamp(for titleID: String?) -> Double {
++    static var playDates: [String: Double] {
++        (d.dictionary(forKey: "library_last_played") as? [String: Double]) ?? [:]
++    }
++    static func lastPlayedTimestamp(for titleID: String?, in snapshot: [String: Double]? = nil) -> Double {
+         guard let tid = titleID?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(), !tid.isEmpty else { return 0 }
+-        let map = (d.dictionary(forKey: "library_last_played") as? [String: Double]) ?? [:]
+-        return map[tid] ?? 0
++        return (snapshot ?? playDates)[tid] ?? 0
+     }
+     /// Games hidden from the library (their cloud copy stays on the Sources page).
+     static var hidden: Set<String> {
+@@ -135,9 +137,9 @@ enum UIPrefs {
+         set { d.set(Array(Set(newValue.map { $0.uppercased() })).sorted(), forKey: "library_favorites") }
+     }
+ 
+-    static func isFavorite(_ titleID: String?) -> Bool {
++    static func isFavorite(_ titleID: String?, in snapshot: Set<String>? = nil) -> Bool {
+         guard let tid = titleID?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(), !tid.isEmpty else { return false }
+-        return favorites.contains(tid)
++        return (snapshot ?? favorites).contains(tid)
+     }
+ 
+     @discardableResult
+diff --git a/ios-app/HyperCore/Library/ConsoleLandscapeLibraryView.swift b/ios-app/HyperCore/Library/ConsoleLandscapeLibraryView.swift
+index b32b554..2fba804 100644
+--- a/ios-app/HyperCore/Library/ConsoleLandscapeLibraryView.swift
++++ b/ios-app/HyperCore/Library/ConsoleLandscapeLibraryView.swift
+@@ -16,6 +16,8 @@ struct ConsoleLandscapeLibraryView: View {
+     @ObservedObject private var remoteCovers = RemoteCovers.shared
+     @Environment(\.scenePhase) private var scenePhase
+     @State private var focused: String?
++    @EnvironmentObject private var arcade: FusionArcadeRouter
++    @AppStorage("nxfusion.simpleBackground") private var simple = false
+     @StateObject private var gamepad = ConsoleGamepadController()
+ 
+     private var sortedItems: [ShelfItem] {
+@@ -32,12 +34,12 @@ struct ConsoleLandscapeLibraryView: View {
+         let _ = shelf.prefsVersion
+         let _ = remoteCovers.revision
+         let list = sortedItems
+-        let cur = current
++        let cur = list.first { $0.id == focused } ?? list.first
+         let palette = cur.map { CoverPalette.forItem(name: $0.name, iconData: $0.icon) } ?? CoverPalette.defaultFallback
+ 
+         ZStack {
+             // Dynamic blurred game backdrop
+-            if let cur {
++            if let cur, !simple {
+                 CoverView(name: cur.name, icon: cur.icon, cloud: false, radius: 0, initialsSize: 96)
+                     .blur(radius: 46)
+                     .opacity(0.32)
+@@ -51,11 +53,11 @@ struct ConsoleLandscapeLibraryView: View {
+                     .ignoresSafeArea()
+                     .animation(.easeInOut(duration: 0.35), value: cur.id)
+             } else {
+-                Theme.ground.ignoresSafeArea()
++                FusionAmbient()
+             }
+ 
+             VStack(spacing: 12) {
+-                topConsoleBar(palette: palette)
++                topConsoleBar(palette: palette, current: cur)
+                 PreparingBanner(games: games)
+                     .padding(.horizontal, 16)
+ 
+@@ -149,7 +151,7 @@ struct ConsoleLandscapeLibraryView: View {
+             }
+         }
+         .onAppear {
+-            if focused == nil { focused = sortedItems.first?.id }
++            if focused == nil { focused = list.first?.id }
+             games.prepare()
+             library.refresh()
+             configureGamepad()
+@@ -172,9 +174,9 @@ struct ConsoleLandscapeLibraryView: View {
+                 configureGamepad()
+             }
+         }
+-        .onChange(of: shelf.sheet?.id) { _, sheet in
+-            gamepad.isActive = (shelf.playing == nil && sheet == nil)
+-        }
++        .onChange(of: shelf.sheet?.id) { _, _ in updateGamepadHandlers() }
++        .onChange(of: arcade.challenge) { _, _ in updateGamepadHandlers() }
++        .onChange(of: arcade.showUpstream) { _, _ in updateGamepadHandlers() }
+         .onChange(of: items) { _, _ in
+             updateGamepadHandlers()
+         }
+@@ -185,12 +187,12 @@ struct ConsoleLandscapeLibraryView: View {
+             if phase == .active { games.scan(); library.refresh() }
+         }
+         .onChange(of: games.files) { _, _ in library.refresh() }
+-        .onChange(of: sortedItems.map(\.id)) { _, ids in
++        .onChange(of: list.map(\.id)) { _, ids in
+             if focused == nil || !ids.contains(focused!) { focused = ids.first }
+         }
+     }
+ 
+-    private func topConsoleBar(palette: CoverPalette) -> some View {
++    private func topConsoleBar(palette: CoverPalette, current: ShelfItem?) -> some View {
+         HStack(spacing: 10) {
+             shoulderBadge("L1") { cycleTab(-1) }
+             HStack(spacing: 6) {
+@@ -213,6 +215,10 @@ struct ConsoleLandscapeLibraryView: View {
+             }
+             shoulderBadge("R1") { cycleTab(1) }
+             Spacer()
++            Button { arcade.challenge = .featured() } label: {
++                Image(systemName: "sparkles").foregroundStyle(Theme.accent).frame(width: 44, height: 44)
++            }
++            .accessibilityLabel("Fusion Arcade")
+             if gamepad.connected {
+                 HStack(spacing: 4) {
+                     Image(systemName: "gamecontroller.fill")
+@@ -443,7 +449,7 @@ struct ConsoleLandscapeLibraryView: View {
+     }
+ 
+     private func updateGamepadHandlers() {
+-        gamepad.isActive = (shelf.playing == nil && shelf.sheet == nil)
++        gamepad.isActive = shelf.playing == nil && shelf.sheet == nil && arcade.challenge == nil && !arcade.showUpstream
+         gamepad.onMove = { delta in
+             guard tab == .library else { return }
+             let list = sortedItems
+diff --git a/ios-app/HyperCore/Library/LibraryView.swift b/ios-app/HyperCore/Library/LibraryView.swift
+index 1a42c1d..dfb4516 100644
+--- a/ios-app/HyperCore/Library/LibraryView.swift
++++ b/ios-app/HyperCore/Library/LibraryView.swift
+@@ -78,13 +78,14 @@ struct LibraryView: View {
+     /// what the filter, the search and the sort keep of `all` (the shelf's items, computed ONCE per render by `body`: the shelf walks every
+     /// game, import and remote file)
+     private func filteredItems(_ all: [ShelfItem]) -> [ShelfItem] {
++        let favorites = UIPrefs.favorites
+         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+         let filtered = all.filter { item in
+             let matchFilter: Bool = {
+                 switch filter {
+                 case .all: return true
+                 case .ready: return item.state == .built
+-                case .favorites: return UIPrefs.isFavorite(item.favoriteKey)
++                case .favorites: return UIPrefs.isFavorite(item.favoriteKey, in: favorites)
+                 case .updates: return item.updateAvailable
+                 case .switch1: return item.titleId?.hasPrefix("01") == true
+                 case .switch2: return item.titleId?.hasPrefix("04") ?? (item.kind == "NUP")
+@@ -96,7 +97,7 @@ struct LibraryView: View {
+             return item.name.localizedStandardContains(q)
+                 || (item.titleId?.localizedCaseInsensitiveContains(q) ?? false)
+         }
+-        return Shelf.sort(filtered, by: sortMode)
++        return Shelf.sort(filtered, by: sortMode, favorites: favorites)
+     }
+ 
+     private var hasActiveFilterOrSearch: Bool {
+@@ -107,14 +108,15 @@ struct LibraryView: View {
+         let _ = shelf.prefsVersion
+         let _ = remoteCovers.revision
+         let allItems = items
+-        let shown = filteredItems(allItems)
++        let shown = pad ? [] : filteredItems(allItems)
+         GeometryReader { geometry in
+             ScrollView {
+                 VStack(alignment: .leading, spacing: 14) {
+-                    header(count: allItems.count, local: allItems.filter { $0.game != nil || $0.importEntry != nil }.count)
++                    header(count: allItems.count, local: allItems.reduce(0) { $0 + ($1.game != nil || $1.importEntry != nil ? 1 : 0) })
+                     banners
+                     PreparingBanner(games: games)
+-                    NXFusionHome(items: allItems, showRecent: !pad && !showSearch && !hasActiveFilterOrSearch)
++                    NXFusionHome(items: allItems, showRecent: !pad && !showSearch && !hasActiveFilterOrSearch,
++                                 compact: !pad && (showSearch || filter != .all))
+                     if !allItems.isEmpty && !pad {
+                         searchAndFilters
+                     }
+diff --git a/ios-app/HyperCore/Library/Shelf.swift b/ios-app/HyperCore/Library/Shelf.swift
+index c6ed3d0..ffbac9f 100644
+--- a/ios-app/HyperCore/Library/Shelf.swift
++++ b/ios-app/HyperCore/Library/Shelf.swift
+@@ -172,18 +172,27 @@ final class Shelf: ObservableObject {
+         }
+     }
+ 
+-    static func sort(_ items: [ShelfItem], by mode: LibrarySort) -> [ShelfItem] {
+-        return items.sorted { a, b in
++    static func sort(_ items: [ShelfItem], by mode: LibrarySort, favorites: Set<String>? = nil) -> [ShelfItem] {
++        guard items.count > 1 else { return items }
++        // Resolve both defaults collections once. Sort indices to keep cover data out of the sort.
++        let pins = favorites ?? UIPrefs.favorites
++        let dates = mode == .recent ? UIPrefs.playDates : [:]
++        let keys = items.map { item in
++            (favorite: UIPrefs.isFavorite(item.favoriteKey, in: pins),
++             played: mode == .recent ? UIPrefs.lastPlayedTimestamp(for: item.game?.id ?? item.titleId, in: dates) : 0)
++        }
++        return items.indices.sorted { i, j in
++            let a = items[i], b = items[j]
+             // playable first, then to build, then to download (asked for on 2026-12-07); favourites, then the chosen sort, order each group
+             let ga = availabilityTier(a.state), gb = availabilityTier(b.state)
+             if ga != gb { return ga < gb }
+-            let fa = UIPrefs.isFavorite(a.favoriteKey)
+-            let fb = UIPrefs.isFavorite(b.favoriteKey)
++            let fa = keys[i].favorite
++            let fb = keys[j].favorite
+             if fa != fb { return fa }
+             switch mode {
+             case .recent:
+-                let ta = UIPrefs.lastPlayedTimestamp(for: a.game?.id ?? a.titleId)
+-                let tb = UIPrefs.lastPlayedTimestamp(for: b.game?.id ?? b.titleId)
++                let ta = keys[i].played
++                let tb = keys[j].played
+                 if ta != tb { return ta > tb }
+                 return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+             case .name:
+@@ -206,7 +215,7 @@ final class Shelf: ObservableObject {
+                 if ra != rb { return ra < rb }
+                 return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+             }
+-        }
++        }.map { items[$0] }
+     }
+ 
+     static func tid(of entry: ImportEntry) -> String? {
+diff --git a/ios-app/HyperCore/Pad/PadLibrary.swift b/ios-app/HyperCore/Pad/PadLibrary.swift
+index c4ea824..5197627 100644
+--- a/ios-app/HyperCore/Pad/PadLibrary.swift
++++ b/ios-app/HyperCore/Pad/PadLibrary.swift
+@@ -20,13 +20,14 @@ struct PadLibrary: View {
+     @State private var sortMode: LibrarySort = LibrarySort(rawValue: UIPrefs.librarySort) ?? .recent
+ 
+     private var filteredItems: [ShelfItem] {
++        let favorites = UIPrefs.favorites
+         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+         let filtered = items.filter { item in
+             let matchFilter: Bool = {
+                 switch filter {
+                 case .all: return true
+                 case .ready: return item.state == .built
+-                case .favorites: return UIPrefs.isFavorite(item.favoriteKey)
++                case .favorites: return UIPrefs.isFavorite(item.favoriteKey, in: favorites)
+                 case .updates: return item.updateAvailable
+                 case .switch1: return item.titleId?.hasPrefix("01") == true
+                 case .switch2: return item.titleId?.hasPrefix("04") ?? (item.kind == "NUP")
+@@ -38,7 +39,7 @@ struct PadLibrary: View {
+             return item.name.localizedStandardContains(q)
+                 || (item.titleId?.localizedCaseInsensitiveContains(q) ?? false)
+         }
+-        return Shelf.sort(filtered, by: sortMode)
++        return Shelf.sort(filtered, by: sortMode, favorites: favorites)
+     }
+ 
+     var body: some View {

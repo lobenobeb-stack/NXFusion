@@ -9,6 +9,10 @@ BASE = PINS['ibuilder']
 OLD = 'dev.ibuilder.app'
 NEW = PINS['mobile_bundle_id']
 EXACT = {
+    'ios-app/HyperCore/App/RootView.swift':'e32f54252245beaabbc30e6d78213cfec9c38e88',
+    'ios-app/HyperCore/Library/ConsoleLandscapeLibraryView.swift':'b32b554da192cfb2a7a4f71f10e36b9e54d0acc1',
+    'ios-app/HyperCore/Library/Shelf.swift':'f869dac88116a75d4f0983dc7737c3c6c066d3bd',
+    'ios-app/HyperCore/Engine/AppSettings.swift':'0649f3db04d3551a936fda65916859ae98b90fc0',
     'ios-app/HyperCore/Settings/CompatibleGamesView.swift':'9d9c865ff72b8d7c733b7e61afcc0b43c2257f18',
     'scripts/package-ipa.sh':'86c3b51826e2f7c76e7ab3a7eca14a23a9cdca0a',
     'ios-app/HyperCore/Pad/PadLibrary.swift':'1f4ffe1f1a9e156ce268fac28be0306dcb7dacf1',
@@ -101,6 +105,12 @@ def identity(root,updates,get,verify):
         contents['info']={'author':'xcode','version':1}
         add(assets+folder+'/Contents.json',json.dumps(contents,indent=2).encode())
 
+    import backdrops
+    for scene in backdrops.PALETTES:
+        folder = 'Fusion' + scene + '.dataset'
+        add(assets + folder + '/scene.bin', backdrops.texture(scene))
+        catalog(folder, data=[{'idiom': 'universal', 'filename': 'scene.bin'}])
+
     updates[assets+'AppIcon.appiconset/AppIcon.png']=(HERE/'NXFusion.png').read_bytes()
     add(APP+'App/NXFusionIdentity.swift',(HERE/'NXFusionIdentity.swift').read_bytes())
     add(assets+'FusionMark.imageset/Mark.png',(HERE/'NXFusionMark.png').read_bytes())
@@ -151,7 +161,7 @@ def identity(root,updates,get,verify):
         source,n=re.subn(pattern,f'    static let {key} = Color(hex: 0x{color})',source)
         if n!=1:raise ValueError('Unexpected palette entry '+key)
     source=re.sub(r'(?m)^    /// (primary interactive accent|deeper amber|text on the accent|The ground: flat).*\n','',source)
-    updates[theme]=source.encode()
+    updates[theme]=once(source, '        ground.ignoresSafeArea()', '        FusionAmbient()').encode()
 
 
 def original_mobile_core(root, updates, get, verify):
@@ -181,8 +191,9 @@ def original_mobile_core(root, updates, get, verify):
         add(dest + name, (HERE / name).read_bytes())
     add(APP + 'Settings/NXFusionMobileLab.swift', (HERE / 'NXFusionMobileLab.swift').read_bytes())
     sys.path.insert(0, str(HERE.parent))
-    from fusioncore.mobile_core import source as a64_source
+    from fusioncore.mobile_core import source as a64_source, arcade_source
     add(dest + 'NXFusionCore.cpp', a64_source().encode())
+    add(dest + "NXFusionArcade.cpp", arcade_source().encode())
     add(dest + 'NXFusionCore.h', (HERE/'NXFusionCore.h').read_bytes())
     bridge = APP + 'Support/Bridging-Header.h'
     if verify or (root / bridge).is_file():
@@ -205,6 +216,11 @@ def original_mobile_core(root, updates, get, verify):
         raise ValueError('Unsupported homebrew catalog')
     info = APP + 'Support/Info.plist'
     plist = plistlib.loads(updates[info])
+    codes = catalog['challenges']
+    if (not 1 <= len(codes) <= 12 or len(set(codes)) != len(codes)
+            or not all(re.fullmatch(r'NX1-[012]-[1-9][0-9]{0,5}', code) for code in codes)):
+        raise ValueError('Invalid arcade challenges')
+    plist['NXFusionChallenges'] = codes
     plist['NXFusionHomebrewCatalog'] = [
         {'id': row['id'], 'name': row['name'], 'formats': ', '.join(row['formats']).upper(), 'status': row['status']}
         for row in catalog['entries']
@@ -258,7 +274,8 @@ def modifications(root,tracked,verify=True):
         records = json.loads((profile_pack.PACK/'catalog.json').read_bytes())['profiles']
         d['NXFusionPatchNotes'] = [i for i in ids if records[i].get('additional_patch_upstream')]
         updates[APP+'Support/nxnative-LICENSE.txt'] = (profile_pack.PACK/'nxnative-LICENSE.txt').read_bytes()
-        for file in ('NXFusionLibrary.swift', 'FusionProfiles.swift'):
+        for file in ('NXFusionLibrary.swift', 'FusionProfiles.swift', 'FusionArcade.swift',
+                     'FusionArcadeView.swift', 'FusionCatalog.swift'):
             updates[APP+'Library/'+file] = (HERE/file).read_bytes()
     updates[name]=plistlib.dumps(d,sort_keys=False)
     name='scripts/verify-ipa.sh'
@@ -352,7 +369,8 @@ def prepare(dest):
         target.resolve().relative_to(dest)
         target.parent.mkdir(parents=True,exist_ok=True)
         target.write_bytes(data)
-    git(dest,'apply','--whitespace=error',str(HERE/'library.patch'))
+    for patch in ('library.patch', 'arcade.patch'):
+        git(dest,'apply','--whitespace=error',str(HERE/patch))
     print(f'Prepared {len(updates)} files in isolated mobile checkout: {dest}')
     print('Underlying engine and third-party attribution retained. No game IPA has been built.')
 

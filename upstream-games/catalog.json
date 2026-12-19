@@ -1,6 +1,7 @@
 {
   "schema": 1,
   "maintainer": "NXFusion",
+  "challenges": ["NX1-0-7381", "NX1-1-409", "NX1-2-8032"],
   "entries": [
     {
       "id": "bloxicon",

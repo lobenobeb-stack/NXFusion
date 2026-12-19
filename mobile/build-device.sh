@@ -40,6 +40,7 @@ if [[ "$xcode_version" == 26.6 ]]; then
     # Bound SwiftUI type inference on the older compiler. Preserve modifier order.
     git apply --whitespace=error "$repo/mobile/xcode26.patch"
 fi
+bash "$repo/mobile/tests/arcade.sh" "$PWD" "$work/arcade"
 lib=ios-app/HyperCore/Library
 xcrun swiftc "$lib/FusionProfiles.swift" "$repo/mobile/tests/ProfileFilters.swift" -o "$work/profile-tests"
 "$work/profile-tests"

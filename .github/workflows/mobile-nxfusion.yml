@@ -1,14 +1,20 @@
 name: NXFusion Mobile - device IPA candidate
 on:
   push:
-    branches: [main, build/nxfusion-6-intel]
+    branches: [main, build/nxfusion-6-intel, build/nxfusion-6.1-intel]
     paths:
       - 'mobile/**'
       - 'fusioncore/mobile_core.py'
+      - 'upstream-games/catalog.json'
+      - 'native/guest_kernel.hpp'
+      - 'native/runtime_texture.cpp'
       - '.github/workflows/mobile-nxfusion.yml'
   pull_request:
     paths:
       - 'fusioncore/mobile_core.py'
+      - 'upstream-games/catalog.json'
+      - 'native/guest_kernel.hpp'
+      - 'native/runtime_texture.cpp'
       - 'mobile/**'
       - '.github/workflows/mobile-nxfusion.yml'
   workflow_dispatch:
@@ -38,7 +44,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Test overlay, native diagnostic, bookmarks and Swift syntax
+      - name: Test overlay, arcade, library sorting, native core and Swift syntax
         shell: bash
         run: |
           set -euo pipefail
@@ -46,13 +52,14 @@ jobs:
           bash -n mobile/build-device.sh
           python3 mobile/prepare.py "$RUNNER_TEMP/source"
           bash -n "$RUNNER_TEMP/source/scripts/package-ipa.sh"
+          bash mobile/tests/arcade.sh "$RUNNER_TEMP/source" "$RUNNER_TEMP/arcade"
           git -C "$RUNNER_TEMP/source" apply --whitespace=error "$GITHUB_WORKSPACE/mobile/xcode26.patch"
           find "$RUNNER_TEMP/source/ios-app/HyperCore" -name '*.swift' -print0 | xargs -0 swiftc -frontend -parse
           swiftc mobile/FusionProfiles.swift mobile/tests/ProfileFilters.swift -o "$RUNNER_TEMP/profile-tests"
           "$RUNNER_TEMP/profile-tests"
   build:
     needs: preflight
-    runs-on: ${{ github.ref == 'refs/heads/build/nxfusion-6-intel' && 'macos-26-intel' || 'xcode-27' }}
+    runs-on: ${{ (github.ref == 'refs/heads/build/nxfusion-6-intel' || github.ref == 'refs/heads/build/nxfusion-6.1-intel') && 'macos-26-intel' || 'xcode-27' }}
     timeout-minutes: 180
     permissions:
       contents: read
@@ -115,4 +122,4 @@ jobs:
           tag="mobile-$version-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           cd mobile-release
           sha256sum -c "NXFusion-Mobile-$version.ipa.sha256"
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title "NXFusion Mobile $version candidate" --notes 'App-only IPA, pinned iBuilder base, no game or keys. Device gameplay unverified.' ./*
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title "NXFusion Mobile $version candidate" --notes 'NXFusion Mobile with three original arcade games and a pinned iBuilder base. No commercial games or keys. Device gameplay unverified.' ./*

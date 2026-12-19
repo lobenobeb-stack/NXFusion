@@ -48,7 +48,7 @@ jobs:
           set -euo pipefail
           python -m unittest discover -s mobile/tests -v
           python -m unittest tests.test_studio_network -v
-          xcrun --sdk iphoneos swiftc -swift-version 5 -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -typecheck mobile/NXFusionCompatibilityCard.swift mobile/NXFusionOnline.swift
+          xcrun --sdk iphoneos swiftc -swift-version 5 -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -import-objc-header mobile/NXFusionCore.h -typecheck mobile/NXFusionCompatibilityCard.swift mobile/NXFusionOnline.swift
       - run: python -m ci.mac_release --out dist
       - run: python -m ci.aot_device_candidate --out dist/aot-device
       - run: python -m ci.ios_gpu_diagnostic --out dist/ios-gpu

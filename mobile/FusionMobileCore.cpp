@@ -1,3 +1,4 @@
+#include <cstring>
 #include "FusionMobileCore.h"
 #include "guest_kernel.hpp"
 #include "runtime_texture.h"
@@ -31,4 +32,24 @@ extern "C" uint32_t nxfusion_mobile_core_test(void) {
     }
     fx_texture_free(texture);
     return passed;
+}
+
+// Decode only the fixed-size, tightly packed backgrounds shipped in Assets.car.
+// The caller owns the RGBA buffer. No borrowed texture storage crosses the ABI.
+extern "C" int nxfusion_background(const uint8_t* source, size_t size, uint8_t* rgba, size_t capacity) {
+    constexpr uint32_t width = 320, height = 128;
+    constexpr size_t bytes = width * height * 4;
+    if (!source || !rgba || size != width * height / 2 || capacity < bytes) return FX_INVALID;
+    const fx_input_level level{width, height, 0, width * 2};
+    const fx_policy policy{bytes, 0, 0, 0, 1, 0};
+    fx_texture* texture = nullptr;
+    const int status = fx_texture_prepare_workers(source, size, FX_BC1, &level, 1, &policy, 1,
+                                                  &texture, nullptr, 0);
+    if (status != FX_OK) return status;
+    size_t count = 0;
+    const auto* pixels = fx_texture_bytes(texture, &count);
+    const bool valid = pixels && count == bytes && fx_texture_format(texture) == FX_RGBA8;
+    if (valid) std::memcpy(rgba, pixels, count);
+    fx_texture_free(texture);
+    return valid ? FX_OK : FX_INTERNAL;
 }

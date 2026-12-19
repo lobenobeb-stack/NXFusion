@@ -55,11 +55,19 @@ class Tests(unittest.TestCase):
         for name in ('FusionMobileCore.cpp', 'FusionMobileCore.h', 'guest_kernel.hpp', 'runtime_texture.cpp', 'runtime_texture.h', 'texture_upload.hpp'):
             self.assertIn(prefix + name, changes)
         self.assertIn(b'FusionMobileCore.h', changes[bridge])
+        self.assertIn(b'NXFusionCore.h', changes[bridge])
+        self.assertIn(b'nxfusion_arcade_move', changes[prefix + 'NXFusionArcade.cpp'])
+        self.assertEqual(changes['ios-app/project.yml'].count(b'CLANG_CXX_LANGUAGE_STANDARD:'), 1)
+        for scene in ['Aurora', 'Ocean', 'Graphite', 'Ember']:
+            asset = prepare.APP + 'Assets.xcassets/Fusion' + scene + '.dataset/'
+            self.assertEqual(len(changes[asset + 'scene.bin']), 320 * 128 // 2)
+            self.assertIn(b'scene.bin', changes[asset + 'Contents.json'])
         self.assertIn(b'CLANG_CXX_LANGUAGE_STANDARD: "c++17"', changes['ios-app/project.yml'])
         self.assertIn(b'NXFusionMobileLab()', changes['ios-app/HyperCore/Settings/SettingsHome.swift'])
         d = plistlib.loads(changes['ios-app/HyperCore/Support/Info.plist'])
         self.assertIn('bloxicon', [row['id'] for row in d['NXFusionHomebrewCatalog']])
         self.assertGreaterEqual(len(d['NXFusionHomebrewCatalog']), 10)
+        self.assertEqual(len(d['NXFusionChallenges']), 3)
     def test_refuse_changed_chain(self):
         f=self.fixture();self.write('scripts/rust-shader-chain.txt','297be8ad2fb8\n')
         with self.assertRaises(ValueError):prepare.modifications(self.root,f,verify=False)

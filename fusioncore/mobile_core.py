@@ -1,4 +1,4 @@
-"""Compile an original A64 arithmetic and event round-trip into the iOS target."""
+"""Ahead-of-time guest programs linked into NXFusion Mobile."""
 import struct
 from .aot import translate_region
 
@@ -22,5 +22,89 @@ extern "C" int nxfusion_core_check(unsigned seed) {
     const int status=nxfusion_core_run(arg, 14, &out);
     if(status) return status;
     return out == ((seed & 65535u)+1)*2 ? 0 : 7;
+}
+"""
+
+
+# Original A64 move handlers. Store the instructions next to their assembly
+# so generating the app needs no cross-assembler or executable game inputs.
+MOVES = (
+    # x0 = game << 56 | other << 52 | tap << 48 | board
+    0xd370cc01,  # ubfx x1, x0, #48, #4
+    0xd374dc02,  # ubfx x2, x0, #52, #4
+    0xd378fc03,  # lsr x3, x0, #56
+    0x9240bc00,  # and x0, x0, #0xffffffffffff
+    0xb4000203,  # cbz x3, glow
+    0xf100047f,  # cmp x3, #1
+    0x54000320,  # b.eq drift
+    # Echo Pairs. Compare two three-bit glyphs, return their selection mask.
+    0x8b010423,  # add x3, x1, x1, lsl #1
+    0x8b020444,  # add x4, x2, x2, lsl #1
+    0x9ac32405,  # lsr x5, x0, x3
+    0x9ac42406,  # lsr x6, x0, x4
+    0xca0600a5,  # eor x5, x5, x6
+    0x924008a5,  # and x5, x5, #7
+    0xd2800000,  # mov x0, #0
+    0xb50004a5,  # cbnz x5, done
+    0xd2800023,  # mov x3, #1
+    0x9ac12064,  # lsl x4, x3, x1
+    0x9ac22065,  # lsl x5, x3, x2
+    0xaa050080,  # orr x0, x4, x5
+    0xd65f03c0,  # ret
+    # Glow Grid. Flip a cross without wrapping over the left or right edge.
+    # glow:
+    0xd2800023,  # mov x3, #1
+    0x9ac12063,  # lsl x3, x3, x1
+    0xca030000,  # eor x0, x0, x3
+    0xca031000,  # eor x0, x0, x3, lsl #4
+    0xca431000,  # eor x0, x0, x3, lsr #4
+    0x9200e864,  # and x4, x3, #0x7777777777777777
+    0x9203e865,  # and x5, x3, #0xeeeeeeeeeeeeeeee
+    0xca040400,  # eor x0, x0, x4, lsl #1
+    0xca450400,  # eor x0, x0, x5, lsr #1
+    0x92403c00,  # and x0, x0, #0xffff
+    0xd65f03c0,  # ret
+    # Tile Drift. Compute Manhattan distance from tap to gap on a 3x3 grid.
+    # drift:
+    0xd2800063,  # mov x3, #3
+    0x9ac30824,  # udiv x4, x1, x3
+    0x9ac30845,  # udiv x5, x2, x3
+    0x9b038486,  # msub x6, x4, x3, x1
+    0x9b0388a7,  # msub x7, x5, x3, x2
+    0xeb050084,  # subs x4, x4, x5
+    0xda845484,  # cneg x4, x4, mi
+    0xeb0700c6,  # subs x6, x6, x7
+    0xda8654c6,  # cneg x6, x6, mi
+    0x8b060084,  # add x4, x4, x6
+    0xf100049f,  # cmp x4, #1
+    0x54000121,  # b.ne done
+    # Move one four-bit tile, leaving nonadjacent taps unchanged.
+    0xd37ef421,  # lsl x1, x1, #2
+    0xd37ef442,  # lsl x2, x2, #2
+    0x9ac12404,  # lsr x4, x0, x1
+    0x92400c84,  # and x4, x4, #15
+    0x9ac12085,  # lsl x5, x4, x1
+    0xca050000,  # eor x0, x0, x5
+    0x9ac22085,  # lsl x5, x4, x2
+    0xaa050000,  # orr x0, x0, x5
+    # done:
+    0xd65f03c0,  # ret
+)
+
+
+def arcade_source():
+    code = struct.pack(f'<{len(MOVES)}I', *MOVES)
+    runtime = translate_region(code, fast_dispatch=True)
+    return runtime.replace('int fusion_run(', 'int nxfusion_move_run(') + r"""
+extern "C" int nxfusion_arcade_move(uint32_t game, uint64_t board,
+                                    uint32_t tap, uint32_t other, uint64_t *out) {
+    if (!out || game > 2 || tap >= 16 || other >= 16) return 4;
+    if (game == 0 && (board >> 16)) return 4;
+    if (game == 1 && (tap >= 9 || other >= 9 || (board >> 36)
+        || ((board >> (4 * other)) & 15))) return 4;
+    if (game == 2 && (tap == other || (board >> 48))) return 4;
+    const auto arg = (uint64_t(game) << 56) | (uint64_t(other) << 52)
+                   | (uint64_t(tap) << 48) | board;
+    return nxfusion_move_run(arg, 40, out);
 }
 """

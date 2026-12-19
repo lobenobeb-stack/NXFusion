@@ -1,14 +1,23 @@
 import SwiftUI
 
-/// Uses the same shelf and launch checks as the library. No new save or play history.
+/// Presented above the size-class switch so rotating a phone keeps the active round.
+@MainActor final class FusionArcadeRouter: ObservableObject {
+    @Published var challenge: FusionChallenge?
+    @Published var showUpstream = false
+}
+
 struct NXFusionHome: View {
     let items: [ShelfItem]
     let showRecent: Bool
+    let compact: Bool
     @EnvironmentObject private var shelf: Shelf
     @EnvironmentObject private var chain: ChainRunner
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var arcade: FusionArcadeRouter
     @AppStorage("nxfusion.showLastPlayed") private var recentEnabled = true
     @State private var catalog: CompatibleGamesView.Filter?
+    @Environment(\.scenePhase) private var phase
+    @State private var featured = FusionChallenge.featured()
 
     private var lastPlayed: ShelfItem? {
         guard showRecent, recentEnabled, let id = UIPrefs.lastPlayedID else { return nil }
@@ -16,79 +25,116 @@ struct NXFusionHome: View {
     }
 
     var body: some View {
-        VStack(spacing: 10) {
-            if let item = lastPlayed {
-                HStack(spacing: 12) {
-                    Button { shelf.sheet = item } label: {
-                        HStack(spacing: 12) {
-                            CoverView(name: item.name, icon: item.icon, radius: 12)
-                                .frame(width: 58, height: 58)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("LAST PLAYED").font(.caption2.bold()).tracking(1.3)
-                                    .foregroundStyle(Theme.accent)
-                                Text(verbatim: item.name).font(.headline).lineLimit(2)
-                                    .foregroundStyle(Theme.text)
+        VStack(spacing: 12) {
+            if showRecent || items.isEmpty {
+                hero
+            }
+            if !compact {
+                HStack(spacing: 9) {
+                    ForEach(FusionGame.allCases) { game in
+                        Button { arcade.challenge = .daily(game) } label: {
+                            VStack(spacing: 9) {
+                                Image(systemName: game.icon).font(.system(size: 23, weight: .semibold))
+                                    .foregroundStyle(game.tint)
+                                Text(verbatim: game.title).font(Theme.body(13, .bold))
+                                    .foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.8)
                             }
-                            Spacer(minLength: 0)
+                            .frame(maxWidth: .infinity, minHeight: 80)
+                            .background(game.tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 17))
+                            .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(game.tint.opacity(0.22)))
                         }
-                        .contentShape(Rectangle())
+                        .accessibilityHint("Play today's board")
                     }
-                    .accessibilityHint("Game details")
-                    Button { shelf.play(item) } label: {
-                        Image(systemName: "play.fill")
-                            .foregroundStyle(Theme.onAccent).frame(width: 46, height: 46)
-                            .background(Theme.accent, in: Circle())
-                    }
-                    .disabled(chain.running || !DeviceCompat.canRun || shelf.preparing != nil)
-                    .accessibilityLabel(Text("Jouer") + Text(verbatim: " " + item.name))
                 }
-                Divider().overlay(Theme.line)
             }
             ViewThatFits(in: .horizontal) {
-                HStack { browse; Spacer(minLength: 8); additions }.fixedSize(horizontal: false, vertical: true)
-                VStack(alignment: .leading, spacing: 4) { browse; additions }
+                HStack(spacing: 12) { browse; Spacer(minLength: 0); additions; upstream }
+                    .fixedSize(horizontal: true, vertical: false)
+                VStack(spacing: 0) {
+                    HStack { browse; Spacer(); upstream }
+                    additions
+                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background {
-            ZStack {
-                LinearGradient(colors: [Color(hex: 0x123948), Theme.surface, Color(hex: 0x25234C)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                RadialGradient(colors: [Theme.accent.opacity(0.13), .clear], center: .topTrailing,
-                               startRadius: 0, endRadius: 145)
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Theme.edge))
+        .onChange(of: phase) { _, state in if state == .active { featured = .featured() } }
         .sheet(item: $catalog) { filter in
             CompatibleGamesView(filter: filter).environmentObject(library).environmentObject(chain)
         }
     }
 
+    private var hero: some View {
+        let item = lastPlayed
+        return HStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(item == nil ? "DAILY CHALLENGE" : "LAST PLAYED")
+                    .tracking(1.4).font(.caption2.bold()).foregroundStyle(.white.opacity(0.9))
+                if let item {
+                    Button { shelf.sheet = item } label: {
+                        HStack(spacing: 10) {
+                            CoverView(name: item.name, icon: item.icon, radius: 10).frame(width: 44, height: 44)
+                            Text(verbatim: item.name).font(Theme.display(22)).lineLimit(2)
+                        }
+                    }
+                    .accessibilityHint("Game details")
+                    Button { shelf.play(item) } label: { play("Jouer") }
+                        .disabled(chain.running || !DeviceCompat.canRun || shelf.preparing != nil)
+                } else {
+                    Text(verbatim: featured.game.title).font(Theme.display(30))
+                    Button { arcade.challenge = featured } label: { play("Play daily") }
+                }
+            }
+            .foregroundStyle(.white).padding(18)
+            Spacer(minLength: 36)
+        }
+        .frame(maxWidth: .infinity, minHeight: 144, alignment: .bottomLeading)
+        .background {
+            FusionBanner().overlay {
+                LinearGradient(colors: [Theme.ground.opacity(0.86), Theme.ground.opacity(0.54), .clear],
+                               startPoint: .leading, endPoint: UnitPoint(x: 0.7, y: 0.5))
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            Menu { FusionAppearance() } label: {
+                Image(systemName: "paintpalette.fill").font(.subheadline)
+                    .foregroundStyle(.white).frame(width: 36, height: 36)
+                    .background(.black.opacity(0.47), in: Circle()).frame(width: 48, height: 48)
+            }.accessibilityLabel("Library appearance")
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(Theme.edge))
+    }
+
+    private func play(_ label: LocalizedStringKey) -> some View {
+        Label(label, systemImage: "play.fill")
+            .font(.subheadline.bold()).foregroundStyle(Theme.onAccent)
+            .padding(.horizontal, 17).frame(minHeight: 44).background(Theme.accent, in: Capsule())
+    }
+
     private var browse: some View {
         Button { catalog = .bundled } label: {
             Label("Game profiles", systemImage: "square.stack.3d.up.fill")
-                .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
-                .fixedSize(horizontal: true, vertical: false).frame(minHeight: 44)
+                .font(.footnote.bold()).foregroundStyle(Theme.text).frame(minHeight: 44)
         }
         .accessibilityIdentifier("fusion-browse")
     }
-
     private var additions: some View {
         Button { catalog = .newInSix } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 Text("New in 6.0")
                 Text(verbatim: String(FusionProfiles.added.count)).monospacedDigit()
-                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .padding(.horizontal, 6).padding(.vertical, 3)
                     .background(Theme.accent.opacity(0.14), in: Capsule())
-                Image(systemName: "chevron.right")
             }
-            .font(.caption.bold()).foregroundStyle(Theme.accent)
-            .fixedSize(horizontal: true, vertical: false).frame(minHeight: 44)
+            .font(.caption.bold()).foregroundStyle(Theme.accent).frame(minHeight: 44)
         }
         .accessibilityIdentifier("fusion-new-profiles")
+    }
+    private var upstream: some View {
+        Button { arcade.showUpstream = true } label: {
+            Label("Homebrew", systemImage: "globe").font(.footnote.bold())
+                .foregroundStyle(Theme.text).frame(minHeight: 44)
+        }
     }
 }
