@@ -137,6 +137,59 @@ def identity(root,updates,get,verify):
     updates[theme]=source.encode()
 
 
+def original_mobile_core(root, updates, get, verify):
+    """Stage original native sources with their local header dependencies."""
+    native = HERE.parent / 'native'
+    dest = APP + 'NXFusionCore/'
+    seen = set()
+    def add(name, data):
+        if (root / name).exists() or name in updates:
+            raise ValueError('Unexpected native mobile source: ' + name)
+        updates[name] = data
+    def copy_native(rel):
+        rel = Path(rel)
+        src = (native / rel).resolve()
+        src.relative_to(native.resolve())
+        rel = src.relative_to(native.resolve()).as_posix()
+        if rel in seen:
+            return
+        seen.add(rel)
+        data = src.read_bytes()
+        add(dest + rel, data)
+        for include in re.findall(rb'^\s*#\s*include\s*"([^"]+)"', data, re.M):
+            copy_native(Path(rel).parent / include.decode('utf-8'))
+    for name in ('guest_kernel.hpp', 'runtime_texture.cpp'):
+        copy_native(name)
+    for name in ('FusionMobileCore.h', 'FusionMobileCore.cpp'):
+        add(dest + name, (HERE / name).read_bytes())
+    add(APP + 'Settings/NXFusionMobileLab.swift', (HERE / 'NXFusionMobileLab.swift').read_bytes())
+    bridge = APP + 'Support/Bridging-Header.h'
+    if verify or (root / bridge).is_file():
+        source = get(bridge)
+        if 'FusionMobileCore.h' in source:
+            raise ValueError('Native bridge already present')
+        updates[bridge] = (source.rstrip() + '\n#include "../NXFusionCore/FusionMobileCore.h"\n').encode()
+    project = 'ios-app/project.yml'
+    source = updates[project].decode()
+    pattern = r'(?m)^([ \t]*)MARKETING_VERSION: "[^"]+"$'
+    if re.search(r'(?m)^\s*CLANG_CXX_LANGUAGE_STANDARD:', source):
+        raise ValueError('Review existing C++ language standard')
+    source, count = re.subn(pattern, lambda m: m[0] + '\n' + m[1] + 'CLANG_CXX_LANGUAGE_STANDARD: "c++17"', source)
+    if count != 1:
+        raise ValueError('Unexpected native project settings')
+    updates[project] = source.encode()
+    catalog = json.loads((HERE.parent / 'upstream-games/catalog.json').read_text(encoding='utf-8'))
+    if catalog.get('schema') != 1:
+        raise ValueError('Unsupported homebrew catalog')
+    info = APP + 'Support/Info.plist'
+    plist = plistlib.loads(updates[info])
+    plist['NXFusionHomebrewCatalog'] = [
+        {'id': row['id'], 'name': row['name'], 'formats': ', '.join(row['formats']).upper(), 'status': row['status']}
+        for row in catalog['entries']
+    ]
+    updates[info] = plistlib.dumps(plist, sort_keys=False)
+
+
 def modifications(root,tracked,verify=True):
     check_pins(root)
     if verify:
@@ -180,7 +233,7 @@ def modifications(root,tracked,verify=True):
     updates[name]=once(get(name),'EXPECT_NAME="iBuilderNX"','EXPECT_NAME="NXFusion"').encode()
     name='ios-app/HyperCore/Settings/SettingsHome.swift'
     anchor='            SectionLabel(title: "Diagnostics")'
-    updates[name]=once(get(name),anchor,'            NXFusionCompatibilityCard()\n            SectionLabel(title: "Game profile updates")\n            UpstreamProfilesCard()\n'+anchor).encode()
+    updates[name]=once(get(name),anchor,'            NXFusionMobileLab()\n            NXFusionCompatibilityCard()\n            SectionLabel(title: "Game profile updates")\n            UpstreamProfilesCard()\n'+anchor).encode()
     new='ios-app/HyperCore/Settings/NXFusionCompatibilityCard.swift'
     if (root/new).exists():raise ValueError('Compatibility source already exists')
     updates[new]=(HERE/'NXFusionCompatibilityCard.swift').read_bytes()
@@ -231,6 +284,7 @@ def modifications(root,tracked,verify=True):
         if (root/new).exists():raise ValueError('Controller preset source already exists')
         updates[new]=(HERE/'NXFusionTouchPresets.swift').read_bytes()
     identity(root,updates,get,verify)
+    original_mobile_core(root,updates,get,verify)
     return updates
 
 def prepare(dest):
