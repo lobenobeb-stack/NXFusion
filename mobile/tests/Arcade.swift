@@ -3,6 +3,13 @@ import Foundation
 @main struct ArcadeTests {
     static func main() throws {
         try checkFeed()
+        var pad = BoardInput()
+        precondition(pad.sample(x: -1,y: 0,a: false,b: false,swap: false,side: 4,cell: 0) == .move(3))
+        precondition(pad.sample(x: -1,y: 0,a: false,b: false,swap: false,side: 4,cell: 3) == nil)
+        _ = pad.sample(x: 0,y: 0,a: false,b: false,swap: false,side: 4,cell: 3)
+        precondition(pad.sample(x: 0,y: 0,a: true,b: false,swap: true,side: 4,cell: 3) == .undo)
+        precondition(ArcadeSave(code: "NX1-0-3", inputs: [-1]).restore(for: .glow) == nil)
+        precondition(ArcadeSave(code: "NX1-0-3", inputs: [0]).restore(for: .echo) == nil)
         for bad in ["", "NX1-0-0", "NX1-5-8", "NX1-1-001", "nx2-0-9", "NX1-2-1000000", "NX1--1-4"] {
             precondition(FusionChallenge(code: bad) == nil)
         }
@@ -23,6 +30,14 @@ import Foundation
                 round.tap(-1)
                 round.tap(16)
                 precondition(round.turns == 0)
+                var stored = round
+                for cell in 0..<(game.side*game.side) { stored.tap(cell) }
+                if stored.canUndo { stored.undo() }
+                let data = try JSONEncoder().encode(stored.save!)
+                let restored = try JSONDecoder().decode(ArcadeSave.self, from: data).restore(for: game)!
+                precondition(restored.board == stored.board && restored.turns == stored.turns &&
+                             restored.matched == stored.matched && restored.first == stored.first &&
+                             restored.second == stored.second && restored.canUndo == stored.canUndo)
                 switch game {
                 case .walk, .orbit:
                     for cell in 0..<16 {

@@ -1,4 +1,5 @@
 import SwiftUI
+import GameController
 
 extension FusionGame {
     var icon: String {
@@ -29,6 +30,15 @@ struct FusionArcadeView: View {
     @State private var joining = false
     @State private var invalid = false
     @State private var best: Int?
+    @Environment(\.scenePhase) private var phase
+    @State private var cursor = 0
+    @State private var padInput = BoardInput()
+    @State private var usingPad = false
+    @State private var message = ""
+    @State private var saved: ArcadeSave?
+    @State private var swapped = false
+    @State private var haptics = true
+    private var preference: String { "nxfusion.game." + String(game.rawValue) }
     private var solo: Bool { Bundle.main.object(forInfoDictionaryKey: "NXFusionLaunchID") != nil }
     private var game: FusionGame { round.game }
     private static let symbols = ["bolt.fill", "leaf.fill", "heart.fill", "moon.fill",
@@ -70,6 +80,33 @@ struct FusionArcadeView: View {
                         ForEach(solo ? [game] : FusionGame.allCases) { choice in
                             Button { start(.daily(choice)) } label: { Label(choice.title, systemImage: choice.icon) }
                         }
+                        Section("Progress") {
+                            Button("Save board", systemImage: "square.and.arrow.down") {
+                                if let save = round.save, let bytes = try? JSONEncoder().encode(save) {
+                                    UserDefaults.standard.set(bytes, forKey: preference + ".save")
+                                    saved = save
+                                    message = "Saved on this device"
+                                } else { message = "Unable to save this board" }
+                            }.disabled(round.failed || round.save == nil)
+                            if let saved {
+                                Button("Resume saved board", systemImage: "arrow.counterclockwise") {
+                                    if let restored = saved.restore(for: game) {
+                                        round = restored
+                                        updateBest()
+                                        message = "Resumed saved board"
+                                    } else { message = "Save incompatible with this version" }
+                                }
+                                Button("Delete save", systemImage: "trash", role: .destructive) {
+                                    UserDefaults.standard.removeObject(forKey: preference + ".save")
+                                    self.saved = nil
+                                    message = "Save deleted"
+                                }
+                            }
+                        }
+                        Section("Controls") {
+                            Toggle("Swap A and B", isOn: $swapped)
+                            Toggle("Haptics", isOn: $haptics)
+                        }
                         Button { input = ""; joining = true } label: {
                             Label("Enter challenge code", systemImage: "number")
                         }
@@ -89,7 +126,34 @@ struct FusionArcadeView: View {
                 Button("Try again") { joining = true }
                 Button("Cancel", role: .cancel) {}
             } message: { Text(solo ? "Enter a code for this game, including the dashes." : "Enter just the NX1 code, including the dashes.") }
-            .onAppear { updateBest() }
+            .onAppear { updateBest(); loadOptions() }
+            .onChange(of: swapped) { value in UserDefaults.standard.set(value, forKey: preference + ".swap") }
+            .onChange(of: haptics) { value in UserDefaults.standard.set(value, forKey: preference + ".haptic") }
+            .task(id: phase) {
+                guard phase == .active else { return }
+                while !Task.isCancelled {
+                    let pad = GCController.controllers().first { $0.extendedGamepad != nil }?.extendedGamepad
+                    if let pad, !joining && !invalid {
+                        let stick = pad.leftThumbstick
+                        let dx = pad.dpad.xAxis.value, dy = pad.dpad.yAxis.value
+                        if let event = padInput.sample(x: dx == 0 ? stick.xAxis.value : dx,
+                                y: dy == 0 ? stick.yAxis.value : dy, a: pad.buttonA.isPressed,
+                                b: pad.buttonB.isPressed, swap: swapped, side: game.side, cell: cursor) {
+                            usingPad = true
+                            switch event {
+                            case .move(let next): cursor = next
+                            case .tap: play(cursor)
+                            case .undo: round.undo()
+                            }
+                        }
+                    } else if usingPad {
+                        usingPad = false
+                        padInput = BoardInput()
+                    }
+                    do { try await Task.sleep(nanoseconds: pad == nil ? 500_000_000 : 16_666_667) }
+                    catch { return }
+                }
+            }
         }
         .preferredColorScheme(.dark).tint(game.tint)
     }
@@ -111,6 +175,11 @@ struct FusionArcadeView: View {
                 Label("Board cleared!", systemImage: "checkmark.circle.fill").font(.headline).foregroundStyle(Theme.ok)
             } else {
                 Text(verbatim: game.rules).font(.subheadline).foregroundStyle(Theme.text.opacity(0.87))
+            }
+            if !message.isEmpty { Text(message).font(.footnote).foregroundStyle(Theme.ok) }
+            if usingPad {
+                Text((swapped ? "B  Select" : "A  Select") + (game == .echo ? "" : (swapped ? "    A  Undo" : "    B  Undo")))
+                    .font(.caption).foregroundStyle(Theme.muted)
             }
             if let best { Text("Daily best · \(best) moves").font(.footnote).foregroundStyle(Theme.muted) }
         }
@@ -139,8 +208,9 @@ struct FusionArcadeView: View {
         let palette: [Color] = [.clear, FusionGame.glow.tint, FusionGame.drift.tint, FusionGame.echo.tint, game.tint]
         let color = game == .orbit ? palette[value] : (round.isMatched(cell) ? Theme.ok : game.tint)
         return Button {
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { round.tap(cell) }
-            if round.won { updateBest() }
+            usingPad = false
+            cursor = cell
+            play(cell)
         } label: {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(lit ? color : Theme.raised)
@@ -169,6 +239,11 @@ struct FusionArcadeView: View {
                 .foregroundStyle(lit ? Theme.onAccent : Theme.muted)
         }
         .buttonStyle(.plain)
+        .overlay {
+            if usingPad && cursor == cell {
+                RoundedRectangle(cornerRadius: 15).stroke(.white, lineWidth: 3).allowsHitTesting(false)
+            }
+        }
         .accessibilityLabel(Text(verbatim: "Row \(cell / game.side + 1), column \(cell % game.side + 1)"))
         .accessibilityValue(Text(verbatim: description(cell, value: value, lit: lit)))
     }
@@ -213,8 +288,29 @@ struct FusionArcadeView: View {
         }
     }
 
+    private func loadOptions() {
+        cursor = 0
+        message = ""
+        let defaults = UserDefaults.standard
+        swapped = defaults.bool(forKey: preference + ".swap")
+        haptics = defaults.object(forKey: preference + ".haptic") as? Bool ?? true
+        saved = nil
+        if let data = defaults.data(forKey: preference + ".save"), data.count <= 32768 {
+            saved = try? JSONDecoder().decode(ArcadeSave.self, from: data)
+        }
+    }
+
+    private func play(_ cell: Int) {
+        message = ""
+        let count = round.turns
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { round.tap(cell) }
+        if count != round.turns && haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+        if round.won { updateBest() }
+    }
+
     private func start(_ challenge: FusionChallenge) {
         round = FusionRound(challenge)
+        loadOptions()
         updateBest()
     }
 

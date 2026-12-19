@@ -62,6 +62,15 @@ struct FusionRound {
     private(set) var second: Int?
     private(set) var failed = false
     private var previous: UInt64?
+    private(set) var inputs = [Int]()
+    var save: ArcadeSave? {
+        guard !failed, inputs.count <= ArcadeSave.maximumMoves else { return nil }
+        return ArcadeSave(code: challenge.id, inputs: inputs, undoAvailable: canUndo)
+    }
+    fileprivate mutating func clearUndo() { previous = nil }
+    private mutating func record(_ cell: Int) {
+        if inputs.count <= ArcadeSave.maximumMoves { inputs.append(cell) }
+    }
     var canUndo: Bool { previous != nil && !won }
     var won: Bool {
         guard !failed else { return false }
@@ -110,7 +119,7 @@ struct FusionRound {
         if game == .echo {
             guard !isMatched(cell) else { return }
             if second != nil { first = nil; second = nil }
-            guard let selected = first else { first = cell; return }
+            guard let selected = first else { first = cell; record(cell); return }
             guard cell != selected else { return }
             let pair = move(cell, selected)
             guard !failed else { return }
@@ -123,6 +132,7 @@ struct FusionRound {
             previous = board
             board = next
         }
+        record(cell)
         turns += 1
     }
 
@@ -130,6 +140,43 @@ struct FusionRound {
         guard let old = previous, canUndo else { return }
         board = old
         previous = nil
+        if inputs.count <= ArcadeSave.maximumMoves && !inputs.isEmpty { inputs.removeLast() }
         turns -= 1
+    }
+}
+
+/// Reconstruct a save through the guest rules instead of trusting serialized board bits.
+struct ArcadeSave: Codable {
+    static let maximumMoves = 4096
+    let code: String
+    let inputs: [Int]
+    var undoAvailable = false
+
+    func restore(for game: FusionGame) -> FusionRound? {
+        guard let challenge = FusionChallenge(code: code), challenge.game == game,
+              inputs.count <= Self.maximumMoves else { return nil }
+        var round = FusionRound(challenge)
+        for input in inputs {
+            guard !round.won, !round.failed, (0..<(game.side * game.side)).contains(input) else { return nil }
+            round.tap(input)
+        }
+        if !undoAvailable { round.clearUndo() }
+        return round.failed ? nil : round
+    }
+}
+
+struct BoardInput {
+    enum Action: Equatable { case move(Int), tap, undo }
+    private var held = false
+    mutating func sample(x: Float, y: Float, a: Bool, b: Bool, swap: Bool, side: Int, cell: Int) -> Action? {
+        let active = max(abs(x), abs(y))
+        if active < 0.35 && !a && !b { held = false }
+        guard !held, a || b || active > 0.65 else { return nil }
+        held = true
+        if a || b { return a != swap ? .tap : .undo }
+        if abs(x) >= abs(y) {
+            return .move(cell - cell % side + (cell % side + (x > 0 ? 1 : side-1)) % side)
+        }
+        return .move((cell + side * (y < 0 ? 1 : side-1)) % (side * side))
     }
 }
