@@ -1,4 +1,68 @@
-# NXFusion Mobile 6.0.0
+# NXFusion Mobile 6.1.0
+
+## Play from the library
+
+Tap a game tile to open today's board. The star button opens Fusion Arcade
+in landscape. Use the controller menu to switch games, **Restart** to replay
+the board, or **New board** for another puzzle. The arcade works offline
+without importing anything.
+
+| Game | Goal |
+| --- | --- |
+| Glow Grid | Switch off the stars. Tapping a cell flips it and each orthogonal neighbor. |
+| Tile Drift | Slide tiles into the empty space to arrange 1 through 8 in order. |
+| Echo Pairs | Remember the symbols and match eight pairs. |
+
+Each game gets a board at midnight UTC. Your lowest daily move count stays on
+your device. Tap the share icon to share a board code, then enter just that
+code under **Enter code** on another device. Players solve the same puzzle
+independently. There is no public score upload or live matchmaking.
+
+Open the palette menu or **Settings → Fusion Core Lab** for Aurora, Ocean,
+Graphite and Ember. Minimal background skips the pixel scene and the
+landscape cover blur. The following previews come from the mobile BC1 decoder.
+
+![Aurora, Ocean, Graphite and Ember library backgrounds](assets/mobile-scenes.png)
+
+## NXFusion upstream
+
+**Homebrew** includes playable arcade challenges and a separate list of
+[homebrew candidates](upstream-games/catalog.json). The ten candidate entries
+record projects under review. They do not include executable games or supply
+profiles for the commercial host.
+
+**Refresh catalog** contacts the public NXFusion repository on GitHub.
+The app reads the main branch first and tries the homebrew branch if the
+file is missing. The catalog supplies names, supported inventory formats,
+review status and optional challenge codes. Refreshing never sends library
+details or installs code. A failed update leaves the last valid list intact.
+Select **Use bundled catalog** to discard the saved copy. Game profile refresh,
+Studio pairing and the per-game Off, LAN and Internet controls remain separate.
+
+## Runtime and performance
+
+NXFusion translates three small original A64 move handlers to C++17
+at build time. The guest calculates the cross flips, checks adjacency and
+moves the sliding tiles, and compares packed pairs. Swift owns board generation,
+presentation and scores. The texture runtime decodes the four 320 × 128 BC1
+landscapes on demand. Settings also exposes event, texture and CPU diagnostics.
+Imported games still use the pinned iBuilder host and its matching shader
+bridge. The arcade does not establish Switch game compatibility.
+
+The library snapshots favorites and play dates once per sort. The four
+sort modes are compared with the original pinned implementation in
+[bench_shelf.py](mobile/tests/bench_shelf.py). This measures preference reads
+and sorting work on a synthetic collection. To run
+the portable checks with Swift, C++17 and Python 3.11+, choose fresh directories.
+
+```sh
+python3 -m unittest discover -s mobile/tests
+python3 -m unittest discover -s upstream-games
+python3 mobile/prepare.py ../fusion-source
+bash mobile/tests/arcade.sh ../fusion-source ../fusion-checks
+```
+
+## Game profiles and imports
 
 Open **Game profiles** in the library to browse bundled profiles without an
 account or network connection. Use **New in 6.0** for the 39 additions, then
@@ -26,15 +90,16 @@ newer commits for review. Optional online updates remain under your control.
 
 Mobile pull requests and changes merged into main run [the mobile workflow](https://github.com/lobenobeb-stack/NXFusion/actions/workflows/mobile-nxfusion.yml).
 Choose a successful run and download **NXFusion-Mobile-device**. Check the
-version in the ZIP before installing. The 6.0 file is NXFusion-Mobile-6.0.0.ipa.
+version in the ZIP before installing. The 6.1 file is NXFusion-Mobile-6.1.0.ipa.
 The draft-release step runs only when explicitly selected on a manual dispatch.
 
 If hosted Apple runners are unavailable, the same build can run on an Apple
-Silicon Mac with Xcode 27, Rust 1.100.0 and its aarch64-apple-ios target,
+Silicon Mac with Xcode 27 or an Intel Mac with Xcode 26.6. Both require
+Rust 1.100.0 and its aarch64-apple-ios target,
 Python 3.11+, CMake, XcodeGen and ldid. Use a new output directory.
 
 ```sh
-RUSTUP_TOOLCHAIN=1.100.0 bash mobile/build-device.sh ./NXFusion-6-device release
+RUSTUP_TOOLCHAIN=1.100.0 bash mobile/build-device.sh ./NXFusion-6.1-device release
 ```
 
 The release input verifies the upstream IPA and its components by digest.

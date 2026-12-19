@@ -1,3 +1,5 @@
+For iPhone and iPad, see [NXFusion Mobile 6.1](MOBILE-INTEGRATION.md) for the arcade, library, online catalog and device build.
+
 # NXFusion v0.77 — Windows & Apple Silicon
 
 Start with [UPDATE-077.md](UPDATE-077.md) for the current Studio, registered game build and GitHub Actions setup. Older notes below are retained for historical reference.

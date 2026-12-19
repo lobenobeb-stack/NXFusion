@@ -2,6 +2,16 @@
 
 This independent registry is maintained by NXFusion, separate from NXNative's title-ID catalog. It tracks homebrew candidates without inventing Nintendo title IDs or implying that a game is playable. Bloxicon is the first binary-analysis target. Its authorization, exact format, title/build identities and source availability must be checked before porting.
 
+## Publish an arcade challenge
+
+The optional top-level `challenges` array in `catalog.json` holds one to twelve
+unique board codes from [Fusion Arcade](../MOBILE-INTEGRATION.md). Share a
+board in the app and copy its code into the array. A code uses `NX1-<game>-<seed>`
+with game 0 for Glow Grid, 1 for Tile Drift or 2 for Echo Pairs and a decimal
+seed from 1 through 999999. Keep the existing board algorithm for NX1 codes.
+The mobile client can only open these built-in games. The local file inspector
+continues to operate on `entries` alone.
+
 ## Inspect a local, authorized input
 
 From the repository root:
