@@ -39,6 +39,20 @@ class Tests(unittest.TestCase):
         self.assertIn(b'case standard, compact, fighting, racing',changes['ios-app/HyperCore/Library/NXFusionTouchPresets.swift'])
         self.write(editor,'unexpected upstream code')
         with self.assertRaises(ValueError):prepare.modifications(self.root,f+[editor],verify=False)
+    def test_original_mobile_core_is_staged(self):
+        tracked = self.fixture()
+        bridge = 'ios-app/HyperCore/Support/Bridging-Header.h'
+        self.write(bridge, '// Existing bridge\n')
+        changes = prepare.modifications(self.root, tracked + [bridge], verify=False)
+        prefix = 'ios-app/HyperCore/NXFusionCore/'
+        for name in ('FusionMobileCore.cpp', 'FusionMobileCore.h', 'guest_kernel.hpp', 'runtime_texture.cpp', 'runtime_texture.h', 'texture_upload.hpp'):
+            self.assertIn(prefix + name, changes)
+        self.assertIn(b'FusionMobileCore.h', changes[bridge])
+        self.assertIn(b'CLANG_CXX_LANGUAGE_STANDARD: "c++17"', changes['ios-app/project.yml'])
+        self.assertIn(b'NXFusionMobileLab()', changes['ios-app/HyperCore/Settings/SettingsHome.swift'])
+        d = plistlib.loads(changes['ios-app/HyperCore/Support/Info.plist'])
+        self.assertIn('bloxicon', [row['id'] for row in d['NXFusionHomebrewCatalog']])
+        self.assertGreaterEqual(len(d['NXFusionHomebrewCatalog']), 10)
     def test_refuse_changed_chain(self):
         f=self.fixture();self.write('scripts/rust-shader-chain.txt','297be8ad2fb8\n')
         with self.assertRaises(ValueError):prepare.modifications(self.root,f,verify=False)
