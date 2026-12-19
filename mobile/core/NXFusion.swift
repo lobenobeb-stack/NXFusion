@@ -40,6 +40,7 @@ private struct Library: View {
     @State private var checking = false
     @State private var importing = false
     @State private var report: Inspection?
+    @State private var pending: SwitchProfile?
     @State private var tool: Utility?
     @State private var updating = false
     @State private var notice = ""
@@ -73,7 +74,7 @@ private struct Library: View {
             case .failure: report = Inspection("File unavailable", "Save a local copy in Files and try again.")
             }
         }
-        .sheet(item: $report) { result in
+        .sheet(item: $report, onDismiss: openMatch) { result in
             NavigationStack {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
@@ -82,11 +83,11 @@ private struct Library: View {
                         Text(result.detail).textSelection(.enabled)
                         if let match = result.match {
                             if let game = match.game {
-                                Button("Play " + match.name) { report = nil; launch = .daily(game) }
+                                Button("Play " + match.name) { pending = match; report = nil }
                                     .buttonStyle(.borderedProminent).foregroundStyle(Theme.onAccent)
                                 ExportGame(game: game)
-                            } else if let app = Utility(rawValue: match.id) {
-                                Button("Open " + match.name) { report = nil; tool = app }.buttonStyle(.bordered)
+                            } else if Utility(rawValue: match.id) != nil {
+                                Button("Open " + match.name) { pending = match; report = nil }.buttonStyle(.bordered)
                             }
                         }
                         ShareLink(item: result.title + "\n" + result.detail) {
@@ -249,6 +250,14 @@ private struct Library: View {
                 }.listRowBackground(Theme.sheet)
             }.scrollContentBackground(.hidden).background { FusionAmbient() }.navigationTitle("Settings")
         }
+    }
+
+    // Wait for the file report to finish dismissing before presenting a full-screen app.
+    private func openMatch() {
+        guard let match = pending else { return }
+        pending = nil
+        if let game = match.game { launch = .daily(game) }
+        else { tool = Utility(rawValue: match.id) }
     }
 
     private func inspect(_ url: URL) {

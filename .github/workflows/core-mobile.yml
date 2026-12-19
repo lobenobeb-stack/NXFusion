@@ -28,6 +28,8 @@ jobs:
           c++ -std=c++17 -O2 -c "$RUNNER_TEMP/arcade.cpp" -o "$RUNNER_TEMP/arcade.o"
           swiftc -O -import-objc-header mobile/NXFusionCore.h mobile/FusionArcade.swift mobile/FusionCatalog.swift mobile/tests/Arcade.swift "$RUNNER_TEMP/arcade.o" -o "$RUNNER_TEMP/test"
           "$RUNNER_TEMP/test" upstream-games/catalog.json
+          swiftc -O -import-objc-header mobile/NXFusionCore.h mobile/FusionArcade.swift mobile/core/SwitchProfiles.swift mobile/tests/ProfileTests.swift "$RUNNER_TEMP/arcade.o" -o "$RUNNER_TEMP/profiles"
+          "$RUNNER_TEMP/profiles" upstream-games/switch/profiles.json
       - name: Build and verify the app and its individual exports
         run: python3 mobile/core/build.py "$RUNNER_TEMP/packages"
       - uses: actions/upload-artifact@v4
