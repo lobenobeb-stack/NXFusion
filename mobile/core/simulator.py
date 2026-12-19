@@ -47,15 +47,27 @@ def launch(udid, template, info, label, output):
         started = read(*SIM, 'launch', udid, bundle)
         if not started.startswith(bundle + ': ') or not started.split()[-1].isdigit():
             raise RuntimeError('Launch failed for ' + bundle)
-        time.sleep(9 if label == 'library' else 5)
-        run(*SIM, 'io', udid, 'screenshot', output/(label+'.png'))
+        screenshot = output/(label+'.png')
+        for attempt in range(1, 11):
+            time.sleep(5)
+            run(*SIM, 'io', udid, 'screenshot', screenshot)
+            state = subprocess.run([template.parent/'check-frame', screenshot, label], timeout=15)
+            if state.returncode == 0:
+                break
+            if state.returncode != 1:
+                raise RuntimeError('Cannot read the captured image')
+        else:
+            raise RuntimeError('No visible interface for ' + bundle)
         # Termination fails if the app already crashed or quit.
         run(*SIM, 'terminate', udid, bundle)
         print('Launched, captured and terminated', bundle, flush=True)
-        return dict(bundle=bundle, screenshot=label+'.png')
+        return dict(bundle=bundle, screenshot=label+'.png', captures=attempt)
 
 
-def smoke(base, out, udid, device):
+def smoke(base, out, udid, device, echo_only):
+    run(*SIM, 'boot', udid)
+    run('xcrun', '--sdk', 'macosx', 'swiftc', build.MOBILE/'tests/CheckFrame.swift',
+        '-o', base/'check-frame')
     template = base/'template'
     template.mkdir()
     build.compile_app(base, template, cache=base/'cache', simulator=True)
@@ -72,6 +84,9 @@ def smoke(base, out, udid, device):
                 name = 'NXFusion-'+game['id']+'.ipa'
                 (library/'Exports'/name).write_bytes(archive.read('Payload/NXFusion.app/Exports/'+name))
     run(*SIM, 'bootstatus', udid, '-b')
+    if echo_only:
+        game = next(g for g in games if g['id'] == 'echo-pairs')
+        return [launch(udid, template, build.metadata(icons, game), game['id'], out)]
     results = [launch(udid, library, build.metadata(icons, None), 'library', out)]
     for game in games:
         results.append(launch(udid, template, build.metadata(icons, game), game['id'], out))
@@ -80,6 +95,7 @@ def smoke(base, out, udid, device):
     build.board_port.validate(port)
     other = base/'other'
     other.mkdir()
+    shutil.copy2(base/'check-frame', other/'check-frame')
     standalone = other/'template'
     standalone.mkdir()
     build.compile_app(other, standalone, port, cache=base/'cache', simulator=True)
@@ -95,6 +111,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('out', type=Path)
     parser.add_argument('--device', type=Path, help='Trusted device IPA for library export resources')
+    parser.add_argument('--echo-only', action='store_true', help='Test the previously blank Echo Pairs launch')
     args = parser.parse_args()
     if platform.machine() != 'arm64':
         raise RuntimeError('Use an Apple silicon Mac')
@@ -104,7 +121,7 @@ def main():
     udid = read(*SIM, 'create', 'NXFusion-Smoke', model, runtime)
     try:
         with tempfile.TemporaryDirectory() as temp:
-            results = smoke(Path(temp), args.out, udid, args.device)
+            results = smoke(Path(temp), args.out, udid, args.device, args.echo_only)
         report = dict(commit=read('git','rev-parse','HEAD'), simulator=name, runtime=runtime,
                       xcode=read('xcodebuild','-version'), launches=results,
                       exportsFrom=hashlib.sha256(args.device.read_bytes()).hexdigest() if args.device else None)
