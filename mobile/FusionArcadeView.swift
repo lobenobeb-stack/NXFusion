@@ -130,8 +130,8 @@ struct FusionArcadeView: View {
                 Button("Cancel", role: .cancel) {}
             } message: { Text(solo ? "Enter a code for this game, including the dashes." : "Enter just the NX1 code, including the dashes.") }
             .onAppear { updateBest(); loadOptions() }
-            .onChange(of: swapped) { value in UserDefaults.standard.set(value, forKey: preference + ".swap") }
-            .onChange(of: haptics) { value in UserDefaults.standard.set(value, forKey: preference + ".haptic") }
+            .onChange(of: swapped) { _, value in UserDefaults.standard.set(value, forKey: preference + ".swap") }
+            .onChange(of: haptics) { _, value in UserDefaults.standard.set(value, forKey: preference + ".haptic") }
             .task(id: phase) {
                 guard phase == .active else { return }
                 while !Task.isCancelled {

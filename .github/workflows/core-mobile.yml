@@ -47,8 +47,8 @@ jobs:
       - name: Build and verify the app and its individual exports
         run: |
           set -euo pipefail
-          python3 mobile/core/build.py "$RUNNER_TEMP/packages"
-          python3 mobile/core/build.py "$RUNNER_TEMP/packages" --board mobile/core/ring-lights.json
+          python3 mobile/core/build.py "$RUNNER_TEMP/packages" --cache "$RUNNER_TEMP/nx-objects"
+          python3 mobile/core/build.py "$RUNNER_TEMP/packages" --cache "$RUNNER_TEMP/nx-objects" --board mobile/core/ring-lights.json
           cd "$RUNNER_TEMP/packages"
           shasum -a 256 -c *.sha256
           cat build-info.json >> "$GITHUB_STEP_SUMMARY"

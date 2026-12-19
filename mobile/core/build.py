@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 MOBILE, ROOT = HERE.parent, HERE.parents[1]
 sys.path[:0] = [str(ROOT), str(MOBILE)]
 import backdrops
-from fusioncore import board_port
+from fusioncore import board_port, mobile_cache
 from fusioncore.mobile_core import source, arcade_source
 
 PROFILES = ROOT / 'upstream-games/switch/profiles.json'
@@ -56,7 +56,7 @@ def assets(base, app):
     return plistlib.loads(partial.read_bytes())
 
 
-def compile_app(base, app, port=None):
+def compile_app(base, app, port=None, cache=None):
     sdk = subprocess.check_output([*IOS, '--show-sdk-path'], text=True).strip()
     target = ['-target', 'arm64-apple-ios'+MINIMUM]
     bridge = base/'Bridge.h'
@@ -65,21 +65,34 @@ def compile_app(base, app, port=None):
     guest.write_text(source())
     arcade.write_text(port if port is not None else arcade_source())
     objects = []
-    for mm in (HERE/'TextureProbe.mm', ROOT/'native/metal_cache091.mm', ROOT/'native/runtime_metal.mm'):
-        obj = base/(mm.stem+'.o')
-        run(*IOS, 'clang++', *target, '-std=c++17', '-O2', '-isysroot', sdk, '-fobjc-arc', '-fblocks',
-            '-I', ROOT/'native', '-c', mm, '-o', obj)
+    inputs = [guest, arcade, MOBILE/'FusionMobileCore.cpp', ROOT/'native/runtime_texture.cpp',
+              HERE/'TextureProbe.mm', ROOT/'native/metal_cache091.mm', ROOT/'native/runtime_metal.mm']
+    if cache:
+        mobile_cache.private_dir(cache)
+        compiler = subprocess.check_output([*IOS, 'clang++', '--version'], text=True)
+        compiler += subprocess.check_output([*IOS, '--show-sdk-build-version'], text=True)
+        headers = sorted(p for folder in (MOBILE, HERE, ROOT/'native') for p in folder.glob("*.h*")
+                         if p.suffix in (".h",".hpp"))
+    for cpp in inputs:
+        obj = base/(cpp.stem+'.o')
+        command = [*IOS, 'clang++', *target, '-std=c++17', '-O2', '-isysroot', sdk,
+                   '-I', MOBILE, '-I', ROOT/'native']
+        if cpp.suffix == '.mm':
+            command += ['-fobjc-arc', '-fblocks']
+        key = mobile_cache.object_key(compiler, command, [cpp, *headers]) if cache else None
+        if cache and mobile_cache.restore(cache, key, obj):
+            print("Reused", cpp.name, flush=True)
+        else:
+            print("Compiling", cpp.name, flush=True)
+            run(*command, '-c', cpp, '-o', obj)
+            if cache:
+                mobile_cache.persist(cache, key, obj)
         objects.append(obj)
     shutil.copyfile(HERE/'Probe.metal', app/'Probe.metal')
     # The GPU compiles the bundled shader through the cache at first use.
     # Check its syntax offline too when the Metal toolchain is installed.
     if subprocess.run([*IOS, 'metal', '--version'], capture_output=True).returncode == 0:
         run(*IOS, 'metal', '-c', HERE/'Probe.metal', '-o', base/'Probe.air')
-    for cpp in (guest, arcade, MOBILE/'FusionMobileCore.cpp', ROOT/'native/runtime_texture.cpp'):
-        obj = base/(cpp.stem+'.o')
-        run(*IOS, 'clang++', *target, '-std=c++17', '-O2', '-isysroot', sdk, '-I', MOBILE,
-            '-I', ROOT/'native', '-c', cpp, '-o', obj)
-        objects.append(obj)
     swift = [MOBILE/name for name in ('NXFusionIdentity.swift','FusionArcade.swift','FusionArcadeView.swift')]
     swift.extend(sorted(HERE.glob('*.swift')))
     run(*IOS, 'swiftc', '-module-name', 'NXFusion', '-swift-version', '5',
@@ -93,7 +106,7 @@ def compile_app(base, app, port=None):
     for name in ('nxfusion_arcade_start','nxfusion_arcade_move','nxfusion_background','nxfusion_core_check'):
         if ' T _'+name not in symbols:
             raise ValueError('Missing core function '+name)
-    run('xcrun','lipo','-verify_arch','arm64',app/'NXFusion')
+    run('xcrun','lipo',app/'NXFusion','-verify_arch','arm64')
     run('xcrun','strip','-x', app/'NXFusion')
 
 
@@ -119,6 +132,9 @@ def package(app, info, destination):
     (app/'Info.plist').write_bytes(plistlib.dumps(info,fmt=plistlib.FMT_BINARY))
     run('codesign','--force','--sign','-','--timestamp=none',app)
     run('codesign','--verify','--strict',app)
+    entitlements = subprocess.check_output(['codesign','-d','--entitlements','-',app])
+    if entitlements and plistlib.loads(entitlements):
+        raise ValueError('Unexpected entitlement in the ad hoc app')
     with zipfile.ZipFile(destination,'w', zipfile.ZIP_DEFLATED, compresslevel=9) as ipa:
         for path in sorted(app.rglob('*')):
             if path.is_file():
@@ -140,7 +156,7 @@ def package(app, info, destination):
     print(destination.name, destination.stat().st_size, info['CFBundleIdentifier'], flush=True)
 
 
-def build(base, out, board=None):
+def build(base, out, board=None, cache=None):
     out.mkdir(exist_ok=True, parents=True)
     template = base/'template'
     template.mkdir()
@@ -150,7 +166,7 @@ def build(base, out, board=None):
         program, key = board_port.program(spec)
         print("Checking all 1,048,576 board and tap combinations", flush=True)
         board_port.validate(program)
-    compile_app(base, template, program if spec else None)
+    compile_app(base, template, program if spec else None, cache)
     icons = assets(base,template)
     shutil.copyfile(ROOT/'LICENSE', template/'NXFusion-LICENSE.txt')
     if spec:
@@ -198,6 +214,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('out', type=Path)
     parser.add_argument('--board', type=Path, help='Compile a standalone original A64 toggle puzzle')
+    parser.add_argument('--cache', type=Path, help='Optional private local object cache directory')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
-        build(Path(temp),args.out.resolve(),args.board)
+        build(Path(temp),args.out.resolve(),args.board,args.cache)
