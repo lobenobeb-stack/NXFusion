@@ -1,0 +1,147 @@
+"""Build NXFusion Core plus five self-contained game IPAs with the iOS SDK."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import plistlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+HERE = Path(__file__).resolve().parent
+MOBILE, ROOT = HERE.parent, HERE.parents[1]
+sys.path[:0] = [str(ROOT), str(MOBILE)]
+import backdrops
+from fusioncore.mobile_core import source, arcade_source
+
+PROFILES = ROOT / 'upstream-games/switch/profiles.json'
+VERSION = '6.2.0'
+MINIMUM = '17.0'
+BUNDLE_ID = 'org.nxfusion.core'
+IOS = ['xcrun', '--sdk', 'iphoneos']
+
+
+def run(*command):
+    subprocess.run(command, check=True)
+
+
+def assets(base, app):
+    catalog = base/'Assets.xcassets'
+
+    def add(folder, **spec):
+        directory = catalog/folder
+        directory.mkdir(exist_ok=True, parents=True)
+        (directory/'Contents.json').write_text(json.dumps(
+            dict(info=dict(author='xcode', version=1), **spec)))
+        return directory
+
+    add('')
+    icon = add('AppIcon.appiconset', images=[dict(idiom='universal', platform='ios',
+                                                 filename='Icon.png', size='1024x1024')])
+    shutil.copyfile(MOBILE/'NXFusion.png', icon/'Icon.png')
+    for scene in backdrops.PALETTES:
+        folder = add('Fusion'+scene+'.dataset', data=[dict(idiom='universal', filename='scene.bin')])
+        (folder/'scene.bin').write_bytes(backdrops.texture(scene))
+    partial = base/'icons.plist'
+    run(*IOS, 'actool', catalog, '--compile', app, '--platform', 'iphoneos',
+        '--minimum-deployment-target', MINIMUM, '--target-device', 'iphone',
+        '--target-device', 'ipad', '--app-icon', 'AppIcon',
+        '--output-partial-info-plist', partial, '--output-format', 'human-readable-text')
+    return plistlib.loads(partial.read_bytes())
+
+
+def compile_app(base, app):
+    sdk = subprocess.check_output([*IOS, '--show-sdk-path'], text=True).strip()
+    target = ['-target', 'arm64-apple-ios'+MINIMUM]
+    bridge = base/'Bridge.h'
+    bridge.write_text('#include "NXFusionCore.h"\n#include "FusionMobileCore.h"\n')
+    guest, arcade = base/'Guest.cpp', base/'Arcade.cpp'
+    guest.write_text(source())
+    arcade.write_text(arcade_source())
+    objects = []
+    for cpp in (guest, arcade, MOBILE/'FusionMobileCore.cpp', ROOT/'native/runtime_texture.cpp'):
+        obj = base/(cpp.stem+'.o')
+        run(*IOS, 'clang++', *target, '-std=c++17', '-O2', '-isysroot', sdk, '-I', MOBILE,
+            '-I', ROOT/'native', '-c', cpp, '-o', obj)
+        objects.append(obj)
+    swift = [MOBILE/name for name in ('NXFusionIdentity.swift','FusionArcade.swift','FusionArcadeView.swift')]
+    swift.extend(sorted(HERE.glob('*.swift')))
+    run(*IOS, 'swiftc', '-module-name', 'NXFusion', '-swift-version', '5',
+        '-D', 'FUSION_STANDALONE', '-parse-as-library', '-O', '-whole-module-optimization',
+        *target, '-sdk', sdk, '-import-objc-header', bridge, '-Xcc', '-I'+str(MOBILE),
+        *swift, *objects, '-lc++', '-o', app/'NXFusion')
+    linked = subprocess.check_output(['xcrun','otool','-L', app/'NXFusion'], text=True)
+    if any(name in linked.lower() for name in ('ibuilder','hypercore','nxnative')):
+        raise ValueError('External engine dependency')
+    symbols = subprocess.check_output(['xcrun','nm',app/'NXFusion'], text=True)
+    for name in ('nxfusion_arcade_start','nxfusion_arcade_move','nxfusion_background','nxfusion_core_check'):
+        if ' T _'+name not in symbols:
+            raise ValueError('Missing core function '+name)
+    run('xcrun','strip','-x', app/'NXFusion')
+
+
+def metadata(icon, game):
+    rotations = ['UIInterfaceOrientation'+item for item in
+                 ('Portrait','LandscapeLeft','LandscapeRight')]
+    info = dict(icon, CFBundleDevelopmentRegion='en', CFBundleExecutable='NXFusion',
+                CFBundleDisplayName='NXFusion', CFBundleName='NXFusion',
+                CFBundleIdentifier=BUNDLE_ID, CFBundleInfoDictionaryVersion='6.0',
+                CFBundlePackageType='APPL', CFBundleShortVersionString=VERSION,
+                CFBundleVersion='620', MinimumOSVersion=MINIMUM, LSRequiresIPhoneOS=True,
+                UIDeviceFamily=[1,2], UILaunchScreen={}, CFBundleSupportedPlatforms=['iPhoneOS'],
+                UIRequiredDeviceCapabilities=['arm64'], UISupportedInterfaceOrientations=rotations,
+                NXFusionCore='NXFusion A64', UIUserInterfaceStyle='Dark')
+    info['UISupportedInterfaceOrientations~ipad'] = rotations+['UIInterfaceOrientationPortraitUpsideDown']
+    if game:
+        info.update(NXFusionLaunchID=game['id'], CFBundleIdentifier=BUNDLE_ID+'.'+game['id'],
+                    CFBundleDisplayName='NXFusion · '+game['name'])
+    return info
+
+
+def package(app, info, destination):
+    (app/'Info.plist').write_bytes(plistlib.dumps(info,fmt=plistlib.FMT_BINARY))
+    run('codesign','--force','--sign','-','--timestamp=none',app)
+    run('codesign','--verify','--strict',app)
+    with zipfile.ZipFile(destination,'w', zipfile.ZIP_DEFLATED, compresslevel=9) as ipa:
+        for path in sorted(app.rglob('*')):
+            if path.is_file():
+                ipa.write(path, Path('Payload')/app.name/path.relative_to(app))
+    print(destination.name, destination.stat().st_size, info['CFBundleIdentifier'], flush=True)
+
+
+def build(base, out):
+    out.mkdir(exist_ok=True, parents=True)
+    template = base/'template'
+    template.mkdir()
+    compile_app(base,template)
+    icons = assets(base,template)
+    shutil.copyfile(ROOT/'LICENSE', template/'NXFusion-LICENSE.txt')
+    games = [row for row in json.loads(PROFILES.read_bytes())['profiles'] if row['category']=='games']
+    if len(games) != 5 or any(g['route']!='shared-source' or g['core']!='nxfusion'
+                              or g['id']!=g['name'].lower().replace(' ','-') for g in games):
+        raise ValueError('Invalid export list')
+    master = base/'NXFusion.app'
+    shutil.copytree(template, master)
+    shutil.copyfile(PROFILES,master/'profiles.json')
+    exports = master/'Exports'
+    exports.mkdir()
+    for game in games:
+        with tempfile.TemporaryDirectory(dir=base) as folder:
+            app = Path(folder)/'NXFusion.app'
+            shutil.copytree(template,app)
+            package(app, metadata(icons,game), exports/('NXFusion-'+game['id']+'.ipa'))
+    result = out/('NXFusion-Core-'+VERSION+'.ipa')
+    package(master,metadata(icons,None),result)
+    digest = hashlib.sha256(result.read_bytes()).hexdigest()
+    (out/(result.name+'.sha256')).write_text(digest+'  '+result.name+'\n')
+    shutil.copyfile(ROOT/'LICENSE', out/'NXFusion-LICENSE.txt')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('out', type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as temp:
+        build(Path(temp),args.out.resolve())

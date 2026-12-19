@@ -1,19 +1,23 @@
 import Foundation
 
 enum FusionGame: UInt32, CaseIterable, Identifiable {
-    case glow, drift, echo
+    case glow, drift, echo, walk, orbit
     var id: UInt32 { rawValue }
     var title: String {
         switch self {
         case .glow: "Glow Grid"
         case .drift: "Tile Drift"
         case .echo: "Echo Pairs"
+        case .walk: "Circuit Walk"
+        case .orbit: "Orbit Shift"
         }
     }
     var rules: String {
         switch self {
         case .glow: "Turn off all the stars. Each tap flips a star and its four neighbors."
         case .drift: "Slide tiles into the gap to put 1–8 in order, with the gap at bottom right."
+        case .walk: "Start at the arrow. Visit every bright tile once using only horizontal and vertical steps."
+        case .orbit: "Tap a marked corner to spin its 2×2 block clockwise. Arrange rows 1 to 4 from top to bottom."
         case .echo: "Find eight matching pairs. After a miss, tap another tile to keep playing."
         }
     }
@@ -65,46 +69,21 @@ struct FusionRound {
         case .glow: return board == 0
         case .drift: return board == Self.solved
         case .echo: return matched == 0xffff
+        case .walk: return board & 0xffff == 0
+        case .orbit: return board == 0xffaa5500
         }
     }
 
     init(_ challenge: FusionChallenge) {
         self.challenge = challenge
-        var rng = UInt32(challenge.seed)
-        func pick(_ count: Int) -> Int {
-            rng ^= rng << 13
-            rng ^= rng >> 17
-            rng ^= rng << 5
-            return Int(rng) % count
-        }
-        switch challenge.game {
-        case .glow:
-            // Scramble from the goal using only reversible moves.
-            for _ in 0..<6 { board = move(pick(16)) }
-            if board == 0 { board = move(5) }
-        case .drift:
-            board = Self.solved
-            var gap = 8, last = -1
-            for _ in 0..<18 {
-                let options = (0..<9).filter { (cell: Int) in
-                    let rows = abs(cell / 3 - gap / 3)
-                    let cols = abs(cell % 3 - gap % 3)
-                    return cell != last && rows + cols == 1
-                }
-                let cell = options[pick(options.count)]
-                board = move(cell, gap)
-                last = gap
-                gap = cell
-            }
-            if board == Self.solved { board = move(7, 8) }
-        case .echo:
-            var tiles = Array(0..<8) + Array(0..<8)
-            for i in (1..<16).reversed() { tiles.swapAt(i, pick(i + 1)) }
-            for (i, tile) in tiles.enumerated() { board |= UInt64(tile) << (3 * i) }
-        }
+        var start: UInt64 = 0
+        guard (1...999999).contains(challenge.seed),
+              nxfusion_arcade_start(challenge.game.rawValue, UInt32(challenge.seed), &start) == 0
+        else { failed = true; return }
+        board = start
     }
 
-    // All three rules execute in the bounded A64 core, with no downloaded code.
+    // All game rules execute in the bounded A64 core, with no downloaded code.
     private mutating func move(_ tap: Int, _ other: Int = 0) -> UInt64 {
         var output: UInt64 = 0
         guard !failed, nxfusion_arcade_move(game.rawValue, board, UInt32(tap), UInt32(other), &output) == 0 else {
@@ -117,6 +96,8 @@ struct FusionRound {
     func value(_ cell: Int) -> Int {
         switch game {
         case .glow: Int((board >> cell) & 1)
+        case .walk: Int(board >> 16) == cell ? 2 : Int((board >> cell) & 1)
+        case .orbit: 1 + Int((board >> (2 * cell)) & 3)
         case .drift: Int((board >> (4 * cell)) & 15)
         case .echo: Int((board >> (3 * cell)) & 7)
         }

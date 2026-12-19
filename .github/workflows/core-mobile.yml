@@ -1,0 +1,38 @@
+name: NXFusion Core • iOS
+on:
+  push:
+    branches: [build/nxfusion-core-6.2]
+    paths:
+      - 'mobile/**'
+      - 'fusioncore/**'
+      - 'native/**'
+      - 'upstream-games/switch/**'
+      - '.github/workflows/core-mobile.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exercise all five games through NXFusion A64
+        run: |
+          python3 -c 'from fusioncore.mobile_core import arcade_source; print(arcade_source())' > "$RUNNER_TEMP/arcade.cpp"
+          c++ -std=c++17 -O2 -c "$RUNNER_TEMP/arcade.cpp" -o "$RUNNER_TEMP/arcade.o"
+          swiftc -O -import-objc-header mobile/NXFusionCore.h mobile/FusionArcade.swift mobile/FusionCatalog.swift mobile/tests/Arcade.swift "$RUNNER_TEMP/arcade.o" -o "$RUNNER_TEMP/test"
+          "$RUNNER_TEMP/test" upstream-games/catalog.json
+      - name: Build and verify the app and its individual exports
+        run: python3 mobile/core/build.py "$RUNNER_TEMP/packages"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NXFusion-Core-6.2
+          path: ${{ runner.temp }}/packages/*
+          if-no-files-found: error
+          retention-days: 30

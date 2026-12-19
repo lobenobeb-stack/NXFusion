@@ -4,6 +4,8 @@ extension FusionGame {
     var icon: String {
         switch self {
         case .glow: "sparkles"
+        case .walk: "point.topleft.down.to.point.bottomright.curvepath"
+        case .orbit: "arrow.triangle.2.circlepath"
         case .drift: "square.grid.3x3.topleft.filled"
         case .echo: "square.on.square.fill"
         }
@@ -11,6 +13,8 @@ extension FusionGame {
     var tint: Color {
         switch self {
         case .glow: Color(hex: 0xFFD27D)
+        case .walk: Color(hex: 0x97E697)
+        case .orbit: Color(hex: 0xFFA38C)
         case .drift: Color(hex: 0x71E7E1)
         case .echo: Color(hex: 0xCBB1FF)
         }
@@ -25,6 +29,7 @@ struct FusionArcadeView: View {
     @State private var joining = false
     @State private var invalid = false
     @State private var best: Int?
+    private var solo: Bool { Bundle.main.object(forInfoDictionaryKey: "NXFusionLaunchID") != nil }
     private var game: FusionGame { round.game }
     private static let symbols = ["bolt.fill", "leaf.fill", "heart.fill", "moon.fill",
                                   "flame.fill", "star.fill", "cloud.fill", "drop.fill"]
@@ -54,13 +59,15 @@ struct FusionArcadeView: View {
                 }
             }
             .background { FusionAmbient() }
-            .navigationTitle("Fusion Arcade")
+            .navigationTitle(solo ? "NXFusion" : "Fusion Arcade")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                if !solo {
+                    ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        ForEach(FusionGame.allCases) { choice in
+                        ForEach(solo ? [game] : FusionGame.allCases) { choice in
                             Button { start(.daily(choice)) } label: { Label(choice.title, systemImage: choice.icon) }
                         }
                         Button { input = ""; joining = true } label: {
@@ -74,14 +81,14 @@ struct FusionArcadeView: View {
                 TextField("NX1-0-12345", text: $input).textInputAutocapitalization(.characters)
                 Button("Cancel", role: .cancel) {}
                 Button("Play") {
-                    if let challenge = FusionChallenge(code: input) { start(challenge) }
+                    if let challenge = FusionChallenge(code: input), !solo || challenge.game == game { start(challenge) }
                     else { invalid = true }
                 }
             }
             .alert("Check the challenge code", isPresented: $invalid) {
                 Button("Try again") { joining = true }
                 Button("Cancel", role: .cancel) {}
-            } message: { Text("Enter just the NX1 code, including the dashes.") }
+            } message: { Text(solo ? "Enter a code for this game, including the dashes." : "Enter just the NX1 code, including the dashes.") }
             .onAppear { updateBest() }
         }
         .preferredColorScheme(.dark).tint(game.tint)
@@ -99,7 +106,7 @@ struct FusionArcadeView: View {
                 Text("\(round.turns) moves").font(.subheadline.monospacedDigit().bold())
             }
             if round.failed {
-                Text("Core error. Restart the game or run the checks in Settings.").foregroundStyle(Theme.warn)
+                Text("Core error. Restart the game.").foregroundStyle(Theme.warn)
             } else if round.won {
                 Label("Board cleared!", systemImage: "checkmark.circle.fill").font(.headline).foregroundStyle(Theme.ok)
             } else {
@@ -129,7 +136,8 @@ struct FusionArcadeView: View {
     private func tile(_ cell: Int) -> some View {
         let value = round.value(cell)
         let lit = game == .echo ? round.revealed(cell) : value != 0
-        let color = round.isMatched(cell) ? Theme.ok : game.tint
+        let palette: [Color] = [.clear, FusionGame.glow.tint, FusionGame.drift.tint, FusionGame.echo.tint, game.tint]
+        let color = game == .orbit ? palette[value] : (round.isMatched(cell) ? Theme.ok : game.tint)
         return Button {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { round.tap(cell) }
             if round.won { updateBest() }
@@ -139,6 +147,17 @@ struct FusionArcadeView: View {
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
                     switch game {
+                    case .walk:
+                        if value == 2 { Image(systemName: "location.fill").font(.title2) }
+                        else if lit { Circle().frame(width: 9, height: 9) }
+                    case .orbit:
+                        Text(verbatim: String(value)).font(Theme.display(25))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .overlay(alignment: .bottomTrailing) {
+                                if cell % 4 < 3 && cell < 12 {
+                                    Image(systemName: "arrow.clockwise").font(.caption.bold()).padding(5)
+                                }
+                            }
                     case .drift:
                         if lit { Text(verbatim: String(value)).font(Theme.display(30)) }
                     case .glow:
@@ -156,6 +175,8 @@ struct FusionArcadeView: View {
 
     private func description(_ cell: Int, value: Int, lit: Bool) -> String {
         switch game {
+        case .walk: return value == 2 ? "Current position" : lit ? "Unvisited" : "Closed"
+        case .orbit: return String(value) + (cell % 4 < 3 && cell < 12 ? ", rotate" : "")
         case .glow: return lit ? "On" : "Off"
         case .drift: return lit ? String(value) : "Gap"
         case .echo:

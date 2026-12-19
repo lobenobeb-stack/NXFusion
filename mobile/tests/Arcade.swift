@@ -3,11 +3,11 @@ import Foundation
 @main struct ArcadeTests {
     static func main() throws {
         try checkFeed()
-        for bad in ["", "NX1-0-0", "NX1-3-8", "NX1-1-001", "nx2-0-9", "NX1-2-1000000", "NX1--1-4"] {
+        for bad in ["", "NX1-0-0", "NX1-5-8", "NX1-1-001", "nx2-0-9", "NX1-2-1000000", "NX1--1-4"] {
             precondition(FusionChallenge(code: bad) == nil)
         }
         var output: UInt64 = 0
-        precondition(nxfusion_arcade_move(3, 0, 0, 0, &output) != 0)
+        precondition(nxfusion_arcade_move(5, 0, 0, 0, &output) != 0)
         precondition(nxfusion_arcade_move(1, 1, 8, 0, &output) != 0)
         precondition(nxfusion_arcade_move(1, 0, 9, 0, &output) != 0)
         precondition(nxfusion_arcade_move(2, 0, 1, 1, &output) != 0)
@@ -24,6 +24,29 @@ import Foundation
                 round.tap(16)
                 precondition(round.turns == 0)
                 switch game {
+                case .walk, .orbit:
+                    for cell in 0..<16 {
+                        var trial = round
+                        trial.tap(cell)
+                        precondition(!trial.failed)
+                        if game == .orbit {
+                            var expected = (0..<16).map(round.value)
+                            if cell % 4 < 3 && cell < 12 {
+                                for (from, to) in [(0,1),(1,5),(5,4),(4,0)] {
+                                    expected[cell+to] = round.value(cell+from)
+                                }
+                            }
+                            precondition((0..<16).map(trial.value) == expected)
+                        } else {
+                            let pos = Int(round.board >> 16)
+                            let legal = abs(pos/4 - cell/4) + abs(pos%4 - cell%4) == 1 && round.value(cell) == 1
+                            precondition(trial.turns == (legal ? 1 : 0))
+                            if legal { precondition(trial.value(cell) == 2 && trial.value(pos) == 0) }
+                        }
+                    }
+                    if game == .walk || seed <= 5 {
+                        precondition(search(&round, depth: game == .walk ? 15 : 5))
+                    }
                 case .glow:
                     for index in 0..<16 {
                         var trial = round
@@ -71,7 +94,21 @@ import Foundation
                 }
             }
         }
-        print("A64 arcade rules, complete games and 300 challenge replays passed")
+        print("A64 arcade rules, complete games and 500 challenge replays passed")
+    }
+
+    static func search(_ round: inout FusionRound, depth: Int) -> Bool {
+        if round.won { return true }
+        if depth == 0 { return false }
+        for cell in 0..<16 {
+            var trial = round
+            trial.tap(cell)
+            if trial.turns > round.turns && search(&trial, depth: depth-1) {
+                round = trial
+                return true
+            }
+        }
+        return false
     }
 
     static func checkFeed() throws {

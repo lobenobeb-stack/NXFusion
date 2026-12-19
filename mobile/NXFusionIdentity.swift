@@ -85,6 +85,7 @@ struct FusionAppearance: View {
     }
 }
 
+#if !FUSION_STANDALONE
 /// Keep the document picker and cloud source setup owned by LibraryView.
 struct NXFusionWelcome: View {
     let chooseFile: () -> Void
@@ -108,3 +109,4 @@ struct NXFusionWelcome: View {
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 }
+#endif
