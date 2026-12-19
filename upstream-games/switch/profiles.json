@@ -1,0 +1,101 @@
+{
+  "schema": 1,
+  "maintainer": "NXFusion",
+  "platform": "Nintendo Switch",
+  "profiles": [
+    {
+      "id": "glow-grid",
+      "name": "Glow Grid",
+      "version": "1.0.0",
+      "category": "games",
+      "format": "nro",
+      "core": "nxfusion",
+      "route": "shared-source",
+      "build_id": "68da4c3209a00d54838b66ca2bb99e00bb213084000000000000000000000000",
+      "sha256": "3aa6b22673541898fb89e5d14f5bc718e3228462a5eec632459d633980e1f580",
+      "size": 208952
+    },
+    {
+      "id": "tile-drift",
+      "name": "Tile Drift",
+      "version": "1.0.0",
+      "category": "games",
+      "format": "nro",
+      "core": "nxfusion",
+      "route": "shared-source",
+      "build_id": "fac0b512d2979c0b354b8bd1be09d116a83e7faa000000000000000000000000",
+      "sha256": "4ddc9f2ae502a11020aac39236d8395132fa5fe5700ab90abc35538134ca64b8",
+      "size": 208952
+    },
+    {
+      "id": "echo-pairs",
+      "name": "Echo Pairs",
+      "version": "1.0.0",
+      "category": "games",
+      "format": "nro",
+      "core": "nxfusion",
+      "route": "shared-source",
+      "build_id": "bbcddf178b5964e02845f1ec7333ec81de2c49ad000000000000000000000000",
+      "sha256": "a9a823702f6c940a2797be36c5f5e529d3978c90e16519a4ff0ab3ebd6074d65",
+      "size": 208952
+    },
+    {
+      "id": "circuit-walk",
+      "name": "Circuit Walk",
+      "version": "1.0.0",
+      "category": "games",
+      "format": "nro",
+      "core": "nxfusion",
+      "route": "shared-source",
+      "build_id": "ed5b905e9a6bcda0c8aef40e25d3f437603a0e58000000000000000000000000",
+      "sha256": "4b5238e619874d7ec1e47081e2d3a376b89c76f26074349311f94a7f96d8d67a",
+      "size": 208952
+    },
+    {
+      "id": "orbit-shift",
+      "name": "Orbit Shift",
+      "version": "1.0.0",
+      "category": "games",
+      "format": "nro",
+      "core": "nxfusion",
+      "route": "shared-source",
+      "build_id": "bd8a3815a5ff8f0d3a3d3f75d412577df15737ab000000000000000000000000",
+      "sha256": "2f293cc526becd2f255ce5697004d1c0c1fbb1eba80e8ba60a9ead790335383b",
+      "size": 208952
+    },
+    {
+      "id": "input-monitor",
+      "name": "Input Monitor",
+      "version": "1.0.0",
+      "category": "apps",
+      "format": "nro",
+      "core": "nxfusion",
+      "route": "shared-source",
+      "build_id": "7855cc2c78038e82f6bbded896776c73adf52a1c000000000000000000000000",
+      "sha256": "72b52f68c33f8ca8095396eb8e8faf059ce948516cd62e46462a8f1820f12735",
+      "size": 208952
+    },
+    {
+      "id": "display-check",
+      "name": "Display Check",
+      "version": "1.0.0",
+      "category": "apps",
+      "format": "nro",
+      "core": "nxfusion",
+      "route": "shared-source",
+      "build_id": "bbf418fe43f8ce4f3af8c3922a665732978d34f3000000000000000000000000",
+      "sha256": "0b4afc3b364c046c35fb05eb9373ad4b538e31c4ba3a60af091ed72a3dbd341d",
+      "size": 208952
+    },
+    {
+      "id": "bloxicon",
+      "name": "Bloxicon",
+      "version": "1.5.1-b12",
+      "category": "apps",
+      "format": "nsp",
+      "core": "nxfusion",
+      "route": "inspect-only",
+      "filename": "Bloxicon-Switch-1.5.1-b12.nsp"
+    }
+  ]
+}

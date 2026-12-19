@@ -9,24 +9,24 @@ struct NXFusionWelcome: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             ZStack(alignment: .bottomLeading) {
-                FusionHorizon().frame(height: 140)
-                Text("Bibliothèque")
+                FusionBanner().frame(height: 156)
+                Text("Game Library")
                     .font(Theme.display(28, .bold))
                     .foregroundStyle(.white)
                     .padding(20)
                     .accessibilityAddTraits(.isHeader)
             }
             VStack(alignment: .leading, spacing: 12) {
-                Text("Aucun jeu pour l'instant")
+                Text("Your library is ready")
                     .font(Theme.display(19, .semibold))
                     .foregroundStyle(Theme.text)
                 Text(verbatim: "NSP   ·   XCI   ·   NSZ   ·   NUP")
                     .font(.caption.monospaced().weight(.medium))
                     .foregroundStyle(Theme.muted)
-                CapsuleButton(title: "Ajouter un fichier de jeu", symbol: "doc.badge.plus",
+                CapsuleButton(title: "Import a game", symbol: "doc.badge.plus",
                               height: 48, action: chooseFile)
                 Button(action: chooseSource) {
-                    Label("Depuis iCloud ou un NAS", systemImage: "icloud")
+                    Label("Import from cloud or NAS", systemImage: "icloud")
                         .font(Theme.body(15, .semibold))
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .foregroundStyle(Theme.accent)

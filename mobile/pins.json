@@ -9,7 +9,7 @@
   "reviewed_latest_nx2apple": "ee669d76d012880d39549927ffc80b41fd2d5406",
   "reviewed_latest_chain": "7cf731e5827a",
   "mobile_bundle_id": "org.nxfusion.mobile",
-  "mobile_version": "0.4.0",
+  "mobile_version": "0.5.0",
   "ibuilder_release_sha256": "f24b742f73c0efae5d672a742c2a6ad62f8b290add13a19f6936bcfd1c8456c1",
   "mobile_chain_header_sha256": "d2e118539f11e6f40964e2dc52c98c8d0bc161118bd936507d528bae3dacdf40",
   "mobile_bridge_sha256": "96db62c115e18ce3cd7a3b28843e8e7999dce9c293f5c7b2b154cd141e0dbaa0",
