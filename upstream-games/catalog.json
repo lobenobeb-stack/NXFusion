@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "maintainer": "NXFusion",
+  "entries": [
+    {
+      "id": "bloxicon",
+      "name": "Bloxicon",
+      "kind": "homebrew",
+      "platform": "Switch",
+      "source": "https://bloxicon.lezergan.com",
+      "license": "unverified",
+      "formats": [
+        "nsp"
+      ],
+      "format_evidence": "user-reported; not inspected",
+      "status": "awaiting-input",
+      "route": "binary-analysis"
+    },
+    {
+      "id": "2048-flagbrew",
+      "name": "2048",
+      "kind": "homebrew",
+      "platform": "Switch",
+      "source": "https://github.com/BernardoGiordano/2048",
+      "license": "MIT",
+      "formats": [
+        "nro"
+      ],
+      "format_evidence": "documented release format",
+      "status": "untested",
+      "route": "source-port"
+    },
+    {
+      "id": "pong-nx",
+      "name": "Pong-NX",
+      "kind": "homebrew",
+      "platform": "Switch",
+      "source": "https://github.com/Zamacian/Pong-NX",
+      "license": "review-required",
+      "formats": [
+        "nro"
+      ],
+      "format_evidence": "documented release format",
+      "status": "untested",
+      "route": "source-port"
+    },
+    {
+      "id": "snake-nx",
+      "name": "SnakeNX",
+      "kind": "homebrew",
+      "platform": "Switch",
+      "source": "https://github.com/abdelali221/SnakeNX",
+      "license": "review-required",
+      "formats": [
+        "nro"
+      ],
+      "format_evidence": "documented homebrew project; input not inspected",
+      "status": "untested",
+      "route": "source-port"
+    }
+  ]
+}
