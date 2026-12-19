@@ -1,0 +1,48 @@
+name: NXFusion iOS Simulator launch tests
+on:
+  push:
+    branches: [ios/simulator-check]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  launch:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548
+        with:
+          python-version: '3.12'
+      - name: Check SDK and bootable runtimes
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          xcrun simctl list runtimes
+      - name: Retrieve the matching optional device exports
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh run download 50547986722 -n NXFusion-Mobile-device -D "$RUNNER_TEMP/device"; then
+            cd "$RUNNER_TEMP/device"
+            echo "94698717a96352c0a40813db65a6cd778ab8bfb4ab0ce3d576c5e36d1b6cf92f  NXFusion-Mobile.ipa" | shasum -a 256 -c -
+            echo "NX_LIBRARY=$PWD/NXFusion-Mobile.ipa" >> "$GITHUB_ENV"
+          else
+            echo "::notice::Prior device resources unavailable. Testing library without export controls."
+          fi
+      - name: Launch and capture the library, five games and Ring Lights
+        run: |
+          args=()
+          if [[ -n "$NX_LIBRARY" ]]; then args+=(--device "$NX_LIBRARY"); fi
+          python3 mobile/core/simulator.py "$RUNNER_TEMP/launches" "${args[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: Simulator-launches
+          retention-days: 3
+          path: ${{ runner.temp }}/launches/*
+          if-no-files-found: warn

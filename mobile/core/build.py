@@ -31,7 +31,7 @@ def run(*command):
     subprocess.run(command, check=True)
 
 
-def assets(base, app):
+def assets(base, app, sdk_tool=IOS):
     catalog = base/'Assets.xcassets'
 
     def add(folder, **spec):
@@ -49,16 +49,17 @@ def assets(base, app):
         folder = add('Fusion'+scene+'.dataset', data=[dict(idiom='universal', filename='scene.bin')])
         (folder/'scene.bin').write_bytes(backdrops.texture(scene))
     partial = base/'icons.plist'
-    run(*IOS, 'actool', catalog, '--compile', app, '--platform', 'iphoneos',
+    run(*sdk_tool, 'actool', catalog, '--compile', app, '--platform', sdk_tool[-1],
         '--minimum-deployment-target', MINIMUM, '--target-device', 'iphone',
         '--target-device', 'ipad', '--app-icon', 'AppIcon',
         '--output-partial-info-plist', partial, '--output-format', 'human-readable-text')
     return plistlib.loads(partial.read_bytes())
 
 
-def compile_app(base, app, port=None, cache=None):
-    sdk = subprocess.check_output([*IOS, '--show-sdk-path'], text=True).strip()
-    target = ['-target', 'arm64-apple-ios'+MINIMUM]
+def compile_app(base, app, port=None, cache=None, *, simulator=False):
+    sdk_tool = ['xcrun', '--sdk', 'iphonesimulator'] if simulator else IOS
+    sdk = subprocess.check_output([*sdk_tool, '--show-sdk-path'], text=True).strip()
+    target = ['-target', 'arm64-apple-ios'+MINIMUM+('-simulator' if simulator else '')]
     bridge = base/'Bridge.h'
     bridge.write_text('#include "NXFusionCore.h"\n#include "FusionMobileCore.h"\n#include "TextureProbe.h"\n')
     guest, arcade = base/'Guest.cpp', base/'Arcade.cpp'
@@ -69,13 +70,13 @@ def compile_app(base, app, port=None, cache=None):
               HERE/'TextureProbe.mm', ROOT/'native/metal_cache091.mm', ROOT/'native/runtime_metal.mm']
     if cache:
         mobile_cache.private_dir(cache)
-        compiler = subprocess.check_output([*IOS, 'clang++', '--version'], text=True)
-        compiler += subprocess.check_output([*IOS, '--show-sdk-build-version'], text=True)
+        compiler = subprocess.check_output([*sdk_tool, 'clang++', '--version'], text=True)
+        compiler += subprocess.check_output([*sdk_tool, '--show-sdk-build-version'], text=True)
         headers = sorted(p for folder in (MOBILE, HERE, ROOT/'native') for p in folder.glob("*.h*")
                          if p.suffix in (".h",".hpp"))
     for cpp in inputs:
         obj = base/(cpp.stem+'.o')
-        command = [*IOS, 'clang++', *target, '-std=c++17', '-O2', '-isysroot', sdk,
+        command = [*sdk_tool, 'clang++', *target, '-std=c++17', '-O2', '-isysroot', sdk,
                    '-I', MOBILE, '-I', ROOT/'native']
         if cpp.suffix == '.mm':
             command += ['-fobjc-arc', '-fblocks']
@@ -91,11 +92,11 @@ def compile_app(base, app, port=None, cache=None):
     shutil.copyfile(HERE/'Probe.metal', app/'Probe.metal')
     # The GPU compiles the bundled shader through the cache at first use.
     # Check its syntax offline too when the Metal toolchain is installed.
-    if subprocess.run([*IOS, 'metal', '--version'], capture_output=True).returncode == 0:
-        run(*IOS, 'metal', '-c', HERE/'Probe.metal', '-o', base/'Probe.air')
+    if subprocess.run([*sdk_tool, 'metal', '--version'], capture_output=True).returncode == 0:
+        run(*sdk_tool, 'metal', '-c', HERE/'Probe.metal', '-o', base/'Probe.air')
     swift = [MOBILE/name for name in ('NXFusionIdentity.swift','FusionArcade.swift','FusionArcadeView.swift')]
     swift.extend(sorted(HERE.glob('*.swift')))
-    run(*IOS, 'swiftc', '-module-name', 'NXFusion', '-swift-version', '5',
+    run(*sdk_tool, 'swiftc', '-module-name', 'NXFusion', '-swift-version', '5',
         '-D', 'FUSION_STANDALONE', '-parse-as-library', '-O', '-whole-module-optimization',
         *target, '-sdk', sdk, '-import-objc-header', bridge, '-Xcc', '-I'+str(MOBILE), '-Xcc', '-I'+str(HERE), '-framework', 'Metal',
         *swift, *objects, '-lc++', '-o', app/'NXFusion')
