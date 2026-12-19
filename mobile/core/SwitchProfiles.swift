@@ -69,7 +69,7 @@ enum FileIssue: LocalizedError {
         case .profile: return "Invalid Switch profile data. Existing profiles are unchanged."
         case .directory: return "The package directory is invalid or exceeds the inspection limits."
         case .truncated: return "The file is incomplete. Download it fully and try again."
-        case .unsupported: return "Choose a Switch NRO or PFS0 package (.nsp)."
+        case .unsupported: return "Choose a Switch NSO, NRO or PFS0 package (.nsp)."
         }
     }
 }
@@ -117,6 +117,12 @@ enum SwitchInspector {
         }
 
         let head = try read(0, 32)
+        if head.starts(with: "NSO0".utf8) {
+            guard size >= 256 else { throw FileIssue.truncated }
+            let build = try read(64, 32).hex
+            let hint = TitleIndex.bundled?.hint(build) ?? "No unique match in this catalog."
+            return Inspection("NSO header", hint + "\n\nBuild ID\n" + build + "\n\nLaunch and export unavailable.")
+        }
         if head[16..<20] == Data("NRO0".utf8) && !head.starts(with: "PFS0".utf8) {
             guard head.u32(24) >= 128, UInt64(head.u32(24)) <= size else { throw FileIssue.truncated }
             let build = try read(64,32).hex
@@ -150,7 +156,11 @@ enum SwitchInspector {
             if name.hasSuffix(".nro") { nro += 1 }
             if name == "main", bytes >= 96 {
                 let header = try read(UInt64(length)+offset,96)
-                if header.starts(with: "NSO0".utf8) { main = "\nMain NSO build ID\n" + header[64..<96].hex }
+                if header.starts(with: "NSO0".utf8) {
+                    let build = header[64..<96].hex
+                    main = "\nMain NSO build ID\n" + build
+                    if bytes >= 256, let hint = TitleIndex.bundled?.hint(build) { main += "\n" + hint }
+                }
             }
         }
         spans.sort { $0.lowerBound < $1.lowerBound }
@@ -160,5 +170,30 @@ enum SwitchInspector {
         let info = hint == nil ? "" : "Filename matches the profile. Identity is unverified.\n\n"
         let reason = nca > 0 ? "The package contains NCA archives. This core cannot launch them." : "This package has no verified mobile game handler."
         return Inspection(title, info + reason + " IPA export is unavailable.\n\nPFS0 • \(count) files • \(nca) NCA • \(nro) NRO\n\(size) bytes\(main)\nDirectory SHA-256\n\(digest(dir))")
+    }
+}
+
+struct TitleIndex: Decodable {
+    struct Record: Identifiable, Decodable {
+        let id, title, platform, executable: String
+        let buildPrefixes: [String: String]
+        let issues: [String]
+    }
+    let schema, revision: Int
+    let profiles: [Record]
+    static let bundled: TitleIndex? = {
+        guard let url = Bundle.main.url(forResource: "compatibility", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let index = try? JSONDecoder().decode(Self.self, from: data),
+              index.schema == 1 else { return nil }
+        return index
+    }()
+    func hint(_ id: String) -> String? {
+        guard id.count == 64 else { return nil }
+        let matches = profiles.filter { title in
+            title.buildPrefixes.values.contains { $0.count == 32 && id.hasPrefix($0) }
+        }
+        guard matches.count == 1, let entry = matches.first else { return nil }
+        return entry.title + " · " + entry.platform + "\nBuild prefix match only. Identity and gameplay are unverified."
     }
 }

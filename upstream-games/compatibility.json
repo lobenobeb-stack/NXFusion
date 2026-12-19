@@ -1,0 +1,898 @@
+{
+  "schema": 1,
+  "revision": 1,
+  "profiles": [
+    {
+      "id": "mk11",
+      "title": "Mortal Kombat 11",
+      "platform": "Switch",
+      "buildPrefixes": {},
+      "source": "NXFusion diagnostic records",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "040091C0232EE000",
+      "title": "Persona 3 Reload",
+      "platform": "Switch 2",
+      "buildPrefixes": {
+        "v262144": "d6c415c3d1ff71490b10784f46ec5c2a"
+      },
+      "source": "NXFusion diagnostic records",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "sm3das",
+      "title": "Super Mario 3D All-Stars",
+      "platform": "Switch",
+      "buildPrefixes": {},
+      "source": "NXFusion diagnostic records",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "smg",
+      "title": "Super Mario Galaxy",
+      "platform": "Switch",
+      "buildPrefixes": {},
+      "source": "NXFusion diagnostic records",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "0100183010F12000",
+      "title": "Jump Force",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "1.04": "7fc5c47a62eec0ec898bb21b77f97ed3"
+      },
+      "source": "NXFusion diagnostic records",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "sonic-crossworlds",
+      "title": "Sonic Racing: CrossWorlds",
+      "platform": "Switch",
+      "buildPrefixes": {},
+      "source": "NXFusion diagnostic records",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "0100016028148000",
+      "title": "The Room 4: Old Sins",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v0": "f0f542de0b1b10926ca25f696d9e19dd"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "010008501186E000",
+      "title": "Life is Strange: Before the Storm Remastered",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v0": "30b812ab1ba3d4479297523c4277c8e5"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "010011600C946000",
+      "title": "Travis Strikes Again: No More Heroes",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v393216": "ef72a4b5bf1973f3f9c30b6aa844251c"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "01001A5014220000",
+      "title": "Atelier Lydie & Suelle: The Alchemists and the Mysterious Paintings DX",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v196608": "32eb581c7d9be09427e27ce5b265d1de"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "010048B026AE8000",
+      "title": "The Room Three",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v0": "090af7504d972c0dade49472149efde3"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "0100623017A58000",
+      "title": "Alan Wake Remastered",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v65536": "6520258d00aea915839f16acdcf00682"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "0100665017A3A000",
+      "title": "The Room 2",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v0": "6c6206050603d49782564597a19141f1"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "01006C70146A2000",
+      "title": "Child of Light Ultimate Edition + Valiant Hearts: The Great War",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v0": "464840ad54c7ab4bbd30f839565cd408"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "01006C70146A2001",
+      "title": "Child of Light Ultimate Edition",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v0": "a8d1f8391e7d4d314b4471aede67d7f4"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "01006C70146A2002",
+      "title": "Valiant Hearts: The Great War",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v0": "e1f89b546895f124e29e0f77bf3800af"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "010071400F204000",
+      "title": "No More Heroes 2: Desperate Struggle",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v196608": "d3cce4e8b8aa4a39d789e47758e95e35"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "01007740160D4000",
+      "title": "DUSK",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v131072": "1dece71187a25909e86495a122c5550f"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "010079400BEE0000",
+      "title": "The Room",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v65536": "a8799aec0a47364bad4e2d9ac9b6f234"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "01007C600EB42000",
+      "title": "No More Heroes 3",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v262144": "8f55f6f72c9e9f4e0b6f2872f3d6bc48"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "01008E100E416000",
+      "title": "PowerSlave Exhumed",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v131072": "b5f1f98b1822fe7f38433034758bf1a3"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "010091801BF70000",
+      "title": "Roots of Pacha",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v1310720": "0bbf113bdbdfc6c07cc9fe8f092335f5"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "0100AA7024094000",
+      "title": "MLB® The Show™ 26",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v1310720": "aee20bbc6f47c0d8fe62946826c8f3b4"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "0100B2301F4A8000",
+      "title": "Life is Strange: Double Exposure",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v196608": "bbea8745a78937506089cc5157e8b95b"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "0100BA5012E54000",
+      "title": "Quake",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v589824": "6754b00b77346e7b6fec9e843886ad3a"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "0100BC402704C000",
+      "title": "Eternal Palace Sakura",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v65536": "da9e18b82606d9b776591bea98747085"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "0100C56010FD8000",
+      "title": "Plants vs. Zombies: Battle for Neighborville",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v262144": "5ad255d6667b6eb5bdcf74b74bcd2602"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "0100DC0012E48000",
+      "title": "Wreckfest",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v131072": "7bcd694b69c98104422bc3950d502248"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "0100E5D00CC0C000",
+      "title": "Unravel TWO",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v65536": "f04d4fe8bf580369c4a44a810645ece7"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "0100EDB01D368000",
+      "title": "Valiant Hearts: Coming Home",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v65536": "672821192681cba487550c46dccedff1"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "0100F0400F202000",
+      "title": "No More Heroes",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v196608": "0359dc95a1454d05300c56b432cf3225"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "0100FD101186C000",
+      "title": "Life is Strange 2",
+      "platform": "Switch",
+      "buildPrefixes": {
+        "v65536": "bf0088c59d7e97c0674362505f325921"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "0400000000010000",
+      "title": "Super Mario Odyssey",
+      "platform": "Switch 2",
+      "buildPrefixes": {
+        "v0": "dfc5bb2d13bddab19e37f703dc40dff8"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "04006CC0223D2000",
+      "title": "HITMAN World of Assassination",
+      "platform": "Switch 2",
+      "buildPrefixes": {
+        "v0": "d844af9a9a5d4f290285774986c37d11"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "04006FD0080B2001",
+      "title": "Overcooked! 2 – Nintendo Switch 2 Edition",
+      "platform": "Switch 2",
+      "buildPrefixes": {
+        "v0": "973e1bd527ceda02c8c1c432c3904849"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "0400839022642001",
+      "title": "Harvest Moon: Echoes of Teradea – Nintendo Switch 2 Edition",
+      "platform": "Switch 2",
+      "buildPrefixes": {
+        "v0": "e360becbdf5f173250e32b9f8375d052"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "04008BE0262BC000",
+      "title": "FINAL FANTASY VII REBIRTH",
+      "platform": "Switch 2",
+      "buildPrefixes": {
+        "v0": "12cca0469530607afe3c01584f405118"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "0400A00019DE0000",
+      "title": "Hades II – Nintendo Switch 2 Edition",
+      "platform": "Switch 2",
+      "buildPrefixes": {
+        "v0": "452c63f57a3a8b8f57366ea70531d800"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "0400B78024F7E000",
+      "title": "Resident Evil Village Gold Edition",
+      "platform": "Switch 2",
+      "buildPrefixes": {
+        "v0": "328eee92f6891d596576ac495bb98c51"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "0400BBB020FF0000",
+      "title": "Yakuza 0 Director's Cut",
+      "platform": "Switch 2",
+      "buildPrefixes": {
+        "v0": "024339dbffba32b8f2291a523e79fb97"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "0400C460219B2000",
+      "title": "EA SPORTS FC 26",
+      "platform": "Switch 2",
+      "buildPrefixes": {
+        "v0": "76476224790a7ff54ccb0033d202faf4"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "0400D1E0237CC000",
+      "title": "MONSTER HUNTER STORIES 3: TWISTED REFLECTION",
+      "platform": "Switch 2",
+      "buildPrefixes": {
+        "v0": "a95373dfb518a0879dbbfd34c89df87a"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "0400DCD01F306000",
+      "title": "Mina the Hollower – Nintendo Switch 2 Edition",
+      "platform": "Switch 2",
+      "buildPrefixes": {
+        "v0": "a1f34b8b63c8ba319ebba062f847cb8c"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "0400F0E024D46000",
+      "title": "Lies of P: Complete Edition",
+      "platform": "Switch 2",
+      "buildPrefixes": {
+        "v0": "19016fa7b37b519318e2416ea68c1a3d"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    },
+    {
+      "id": "0400FED0215A4000",
+      "title": "Star Wars Outlaws",
+      "platform": "Switch 2",
+      "buildPrefixes": {
+        "v0": "8a0fab4e971dca748eaf45f8e2494f2a"
+      },
+      "source": "seedds/nxnative@9f59267eda5fd6016e9987ccd9efe05566e543d0",
+      "supportedVersions": [],
+      "executable": "Inspection only",
+      "graphics": [],
+      "issues": [
+        "No verified mobile runtime for this build."
+      ],
+      "deviceRequirements": null,
+      "recommendedSettings": null,
+      "tests": [],
+      "performance": [],
+      "saveCompatibility": "Unknown"
+    }
+  ]
+}

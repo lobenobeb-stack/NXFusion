@@ -9,6 +9,9 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+import struct
+import stat
+import compatibility
 
 HERE = Path(__file__).resolve().parent
 MOBILE, ROOT = HERE.parent, HERE.parents[1]
@@ -56,11 +59,21 @@ def compile_app(base, app):
     sdk = subprocess.check_output([*IOS, '--show-sdk-path'], text=True).strip()
     target = ['-target', 'arm64-apple-ios'+MINIMUM]
     bridge = base/'Bridge.h'
-    bridge.write_text('#include "NXFusionCore.h"\n#include "FusionMobileCore.h"\n')
+    bridge.write_text('#include "NXFusionCore.h"\n#include "FusionMobileCore.h"\n#include "TextureProbe.h"\n')
     guest, arcade = base/'Guest.cpp', base/'Arcade.cpp'
     guest.write_text(source())
     arcade.write_text(arcade_source())
     objects = []
+    for mm in (HERE/'TextureProbe.mm', ROOT/'native/metal_cache091.mm', ROOT/'native/runtime_metal.mm'):
+        obj = base/(mm.stem+'.o')
+        run(*IOS, 'clang++', *target, '-std=c++17', '-O2', '-isysroot', sdk, '-fobjc-arc', '-fblocks',
+            '-I', ROOT/'native', '-c', mm, '-o', obj)
+        objects.append(obj)
+    shutil.copyfile(HERE/'Probe.metal', app/'Probe.metal')
+    # The GPU compiles the bundled shader through the cache at first use.
+    # Check its syntax offline too when the Metal toolchain is installed.
+    if subprocess.run([*IOS, 'metal', '--version'], capture_output=True).returncode == 0:
+        run(*IOS, 'metal', '-c', HERE/'Probe.metal', '-o', base/'Probe.air')
     for cpp in (guest, arcade, MOBILE/'FusionMobileCore.cpp', ROOT/'native/runtime_texture.cpp'):
         obj = base/(cpp.stem+'.o')
         run(*IOS, 'clang++', *target, '-std=c++17', '-O2', '-isysroot', sdk, '-I', MOBILE,
@@ -70,7 +83,7 @@ def compile_app(base, app):
     swift.extend(sorted(HERE.glob('*.swift')))
     run(*IOS, 'swiftc', '-module-name', 'NXFusion', '-swift-version', '5',
         '-D', 'FUSION_STANDALONE', '-parse-as-library', '-O', '-whole-module-optimization',
-        *target, '-sdk', sdk, '-import-objc-header', bridge, '-Xcc', '-I'+str(MOBILE),
+        *target, '-sdk', sdk, '-import-objc-header', bridge, '-Xcc', '-I'+str(MOBILE), '-Xcc', '-I'+str(HERE), '-framework', 'Metal',
         *swift, *objects, '-lc++', '-o', app/'NXFusion')
     linked = subprocess.check_output(['xcrun','otool','-L', app/'NXFusion'], text=True)
     if any(name in linked.lower() for name in ('ibuilder','hypercore','nxnative')):
@@ -79,6 +92,7 @@ def compile_app(base, app):
     for name in ('nxfusion_arcade_start','nxfusion_arcade_move','nxfusion_background','nxfusion_core_check'):
         if ' T _'+name not in symbols:
             raise ValueError('Missing core function '+name)
+    run('xcrun','lipo','-verify_arch','arm64',app/'NXFusion')
     run('xcrun','strip','-x', app/'NXFusion')
 
 
@@ -86,7 +100,7 @@ def metadata(icon, game):
     rotations = ['UIInterfaceOrientation'+item for item in
                  ('Portrait','LandscapeLeft','LandscapeRight')]
     info = dict(icon, CFBundleDevelopmentRegion='en', CFBundleExecutable='NXFusion',
-                CFBundleDisplayName='NXFusion', CFBundleName='NXFusion',
+                CFBundleDisplayName='NXFusion Mobile', CFBundleName='NXFusion',
                 CFBundleIdentifier=BUNDLE_ID, CFBundleInfoDictionaryVersion='6.0',
                 CFBundlePackageType='APPL', CFBundleShortVersionString=VERSION,
                 CFBundleVersion='620', MinimumOSVersion=MINIMUM, LSRequiresIPhoneOS=True,
@@ -108,6 +122,20 @@ def package(app, info, destination):
         for path in sorted(app.rglob('*')):
             if path.is_file():
                 ipa.write(path, Path('Payload')/app.name/path.relative_to(app))
+    with zipfile.ZipFile(destination) as check:
+        prefix = 'Payload/'+app.name+'/'
+        if check.testzip() or len(set(check.namelist())) != len(check.infolist()):
+            raise ValueError('Archive integrity failure')
+        if any(not i.filename.startswith(prefix) or stat.S_ISLNK(i.external_attr >> 16) or
+               '..' in i.filename.split('/') or i.filename.endswith(('.mobileprovision','.p12','.p8'))
+               for i in check.infolist()):
+            raise ValueError('Unexpected package entry')
+        if plistlib.loads(check.read(prefix+'Info.plist')) != info:
+            raise ValueError('Metadata mismatch')
+        with check.open(prefix+'NXFusion') as binary:
+            magic, cpu, _, kind = struct.unpack('<4I', binary.read(16))
+        if (magic,cpu,kind) != (0xfeedfacf,0x0100000c,2):
+            raise ValueError('Expected arm64 device executable')
     print(destination.name, destination.stat().st_size, info['CFBundleIdentifier'], flush=True)
 
 
@@ -125,6 +153,10 @@ def build(base, out):
     master = base/'NXFusion.app'
     shutil.copytree(template, master)
     shutil.copyfile(PROFILES,master/'profiles.json')
+    if compatibility.generate() != json.loads(compatibility.PATH.read_bytes()):
+        raise ValueError('Regenerate the compatibility catalog')
+    shutil.copyfile(compatibility.PATH, master/'compatibility.json')
+    shutil.copyfile(MOBILE/'profiles/nxnative-LICENSE.txt', master/'nxnative-LICENSE.txt')
     exports = master/'Exports'
     exports.mkdir()
     for game in games:
@@ -132,11 +164,17 @@ def build(base, out):
             app = Path(folder)/'NXFusion.app'
             shutil.copytree(template,app)
             package(app, metadata(icons,game), exports/('NXFusion-'+game['id']+'.ipa'))
-    result = out/('NXFusion-Core-'+VERSION+'.ipa')
+    result = out/'NXFusion-Mobile.ipa'
     package(master,metadata(icons,None),result)
     digest = hashlib.sha256(result.read_bytes()).hexdigest()
     (out/(result.name+'.sha256')).write_text(digest+'  '+result.name+'\n')
     shutil.copyfile(ROOT/'LICENSE', out/'NXFusion-LICENSE.txt')
+    report = dict(commit=subprocess.check_output(['git','-C',ROOT,'rev-parse','HEAD'],text=True).strip(),
+                  xcode=subprocess.check_output(['xcodebuild','-version'],text=True).strip(),
+                  version=VERSION, identifier=BUNDLE_ID, signature='ad hoc', sha256=digest,
+                  architecture='arm64', deviceTests='pending',
+                  exports={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(exports.glob('*.ipa'))})
+    (out/'build-info.json').write_text(json.dumps(report, indent=2)+'\n')
 
 
 if __name__ == '__main__':

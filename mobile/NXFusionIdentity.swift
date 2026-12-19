@@ -35,6 +35,22 @@ struct FusionBanner: View {
     @State private var image: UIImage?
     private static let cache = NSCache<NSString, UIImage>()
 
+    #if FUSION_STANDALONE
+    static func cacheCount() -> Int {
+        let process = ProcessInfo.processInfo
+        let room = nx_headroom()
+        if room < 128 * 1024 * 1024 || process.thermalState == .serious ||
+            process.thermalState == .critical || process.isLowPowerModeEnabled { return 1 }
+        if process.physicalMemory <= 4 * 1024 * 1024 * 1024 || room < 512 * 1024 * 1024 { return 2 }
+        return 4
+    }
+
+    static func trim() {
+        cache.removeAllObjects()
+        nx_purge_pipelines()
+    }
+    #endif
+
     nonisolated private static func decode(_ data: Data) -> CGImage? {
         var pixels = Data(count: 320 * 128 * 4)
         let status = pixels.withUnsafeMutableBytes { (out: UnsafeMutableRawBufferPointer) in
@@ -64,7 +80,10 @@ struct FusionBanner: View {
             let bitmap = await Task.detached(priority: .userInitiated) { Self.decode(data) }.value
             guard !Task.isCancelled, let bitmap else { return }
             let decoded = UIImage(cgImage: bitmap)
-            Self.cache.setObject(decoded, forKey: key as NSString)
+            #if FUSION_STANDALONE
+            Self.cache.countLimit = Self.cacheCount()
+            #endif
+            Self.cache.setObject(decoded, forKey: key as NSString, cost: bitmap.bytesPerRow * bitmap.height)
             image = decoded
         }
         .accessibilityHidden(true)

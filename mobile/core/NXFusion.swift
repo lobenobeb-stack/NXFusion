@@ -36,6 +36,8 @@ private struct Library: View {
     @AppStorage("nxfusion.backdrop") private var scene = FusionBackdrop.aurora
     @AppStorage("nxfusion.pinned") private var pinned = ""
     @AppStorage("nxfusion.profiles") private var saved = Data()
+    @AppStorage("nxfusion.autoCheck") private var automatic = false
+    @AppStorage("nxfusion.checked") private var lastAttempt = 0.0
     @State private var launch: FusionChallenge?
     @State private var checking = false
     @State private var importing = false
@@ -61,11 +63,23 @@ private struct Library: View {
     var body: some View {
         TabView {
             games.tabItem { Label("Games", systemImage: "gamecontroller.fill") }
-            apps.tabItem { Label("Homebrew Apps", systemImage: "square.grid.2x2.fill") }
+            apps.tabItem { Label("Explore", systemImage: "square.grid.2x2.fill") }
             settings.tabItem { Label("Settings", systemImage: "gearshape.fill") }
         }
         .tint(scene.tint)
-        .onChange(of: phase) { _, value in if value == .active { today = Date() } }
+        .onChange(of: phase, initial: true) { _, value in
+            if value == .background { FusionBanner.trim() }
+            if value == .active {
+                today = Date()
+                if automatic && !updating && today.timeIntervalSince1970 - lastAttempt >= 86400 { refresh() }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            FusionBanner.trim()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
+            FusionBanner.trim()
+        }
         .fullScreenCover(item: $launch) { FusionArcadeView(challenge: $0) }
         .fullScreenCover(item: $tool) { UtilityScreen(tool: $0) }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
@@ -134,7 +148,7 @@ private struct Library: View {
                 HStack {
                     Text("My games").font(Theme.display(22))
                     Spacer()
-                    Text("5  /  NXFusion Core").font(.caption.bold()).foregroundStyle(Theme.muted)
+                    Text("5  /  A64").font(.caption.bold()).foregroundStyle(Theme.muted)
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 280), spacing: 12)], spacing: 12) {
                     ForEach(FusionGame.allCases.sorted { $0.slug == pinned && $1.slug != pinned }) { game in
@@ -197,6 +211,13 @@ private struct Library: View {
                         }
                     }
                 }.listRowBackground(Theme.sheet)
+                if let index = TitleIndex.bundled {
+                    Section {
+                        NavigationLink { CompatibilityList(index: index) } label: {
+                            Label("Compatibility · \(index.profiles.count) titles", systemImage: "list.bullet.rectangle")
+                        }
+                    } footer: { Text("Inspection only. Check a local executable without uploading it.") }
+                }
                 Section("Switch profiles") {
                     VStack(alignment: .leading, spacing: 12) {
                         Label("Bloxicon", systemImage: "shippingbox.fill").font(Theme.display(21))
@@ -214,7 +235,7 @@ private struct Library: View {
                     Text("Files stay on this device. A matching NRO opens the corresponding NXFusion game or utility.")
                 }.listRowBackground(Theme.sheet)
             }
-            .scrollContentBackground(.hidden).background { FusionAmbient() }.navigationTitle("Homebrew Apps")
+            .scrollContentBackground(.hidden).background { FusionAmbient() }.navigationTitle("Explore")
         }
     }
 
@@ -227,6 +248,7 @@ private struct Library: View {
                 }.listRowBackground(Theme.sheet)
                 Section {
                     LabeledContent("Nintendo Switch", value: "\(Self.base?.profiles.count ?? 0) profiles")
+                    Toggle("Check daily when opening", isOn: $automatic)
                     Button("Update profiles", systemImage: "arrow.triangle.2.circlepath") { refresh() }.disabled(updating)
                     if updating { ProgressView("Connecting to GitHub…") }
                     if !notice.isEmpty { Text(notice).font(.footnote) }
@@ -239,6 +261,9 @@ private struct Library: View {
                   footer: { Text("Only profile data is downloaded. The games, utilities and file checks work offline.") }
                 .listRowBackground(Theme.sheet)
                 Section("NXFusion Core") {
+                    NavigationLink { DevicePanel() } label: {
+                        Label("Performance & GPU checks", systemImage: "gauge.with.dots.needle.bottom.50percent")
+                    }
                     LabeledContent("Version", value: "6.2.0")
                     LabeledContent("Game runtime", value: "A64 · Ahead of time")
                     Button("Run core checks", systemImage: "waveform.path.ecg") {
@@ -274,6 +299,7 @@ private struct Library: View {
     }
 
     private func refresh() {
+        lastAttempt = Date().timeIntervalSince1970
         updating = true
         notice = ""
         Task {
