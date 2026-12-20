@@ -22,6 +22,7 @@ struct DevicePanel: View {
                 TimelineView(.periodic(from: .now, by: 2)) { _ in
                     let available = nx_headroom()
                     VStack(alignment: .leading, spacing: 12) {
+                        LabeledContent("Physical memory", value: "\(ProcessInfo.processInfo.physicalMemory / 1048576) MiB")
                         LabeledContent("Processor", value: Self.gpu?.name ?? "Unknown")
                         LabeledContent("Process headroom", value: available == 0 ? "Unknown" : "\(available / 1048576) MiB")
                         LabeledContent("Thermal state", value: thermal)
@@ -68,16 +69,26 @@ struct DevicePanel: View {
 struct CompatibilityList: View {
     let index: TitleIndex
     @State private var search = ""
+    @State private var platform = "All"
+    private var matches: [TitleIndex.Record] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return index.profiles.filter { (platform == "All" || $0.platform == platform) && $0.matches(query) }
+    }
     var body: some View {
         List {
+            Picker("Platform", selection: $platform) {
+                ForEach(["All", "Switch", "Switch 2"], id: \.self) { Text($0) }
+            }.pickerStyle(.segmented)
+            let results = matches
             Section {
-                ForEach(index.profiles.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }) { row in
+                ForEach(results) { row in
                     NavigationLink {
                         List {
                             Section("Identification") {
                                 Text(row.title).font(.headline)
                                 Text(row.id).font(.body.monospaced()).textSelection(.enabled)
                                 Text(row.platform)
+                                Text(row.source).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
                             }
                             Section(row.executable) {
                                 ForEach(row.issues, id: \.self) { Text($0) }
@@ -99,9 +110,9 @@ struct CompatibilityList: View {
                         }.padding(.vertical, 4)
                     }
                 }
-            } header: { Text("Catalog revision \(index.revision)") } footer: {
+            } header: { Text("\(results.count) profiles · Revision \(index.revision)") } footer: {
                 Text("Open a local main NSO or PFS0 package to compare build identifiers. A match does not verify playability.")
             }
-        }.navigationTitle("Compatibility").searchable(text: $search)
+        }.navigationTitle("Catalog").searchable(text: $search, prompt: "Game, program ID or build prefix")
     }
 }

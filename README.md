@@ -1,4 +1,4 @@
-For iPhone and iPad, see [NXFusion Mobile 6.1](MOBILE-INTEGRATION.md) for the arcade, library, online catalog and device build.
+For the independent iOS builder, see [NXFusion Mobile 6.3 development](mobile/core/README.md). This branch packages existing iOS apps and inspects Switch files. Commercial game conversion and gameplay remain unavailable.
 
 # NXFusion v0.77 — Windows & Apple Silicon
 

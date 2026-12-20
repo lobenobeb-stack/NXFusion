@@ -1,27 +1,33 @@
-# NXFusion Core 6.2
+# NXFusion Mobile 6.3 · Development
 
-This standalone iOS 17+ app uses the NXFusion A64 translator, guest event kernel and BC1 texture decoder. The bundle ID is `org.nxfusion.core`. Mobile 6.1 remains a separate app with its existing library and settings. This edition has no iBuilder dependency. There is no general Switch emulator, Nintendo service connection or NSP-to-IPA conversion here.
+A local project library and build tool for iPhone and iPad, iOS 17 or later. The 6.3 target uses the NXFusion core and contains no arcade, Switch homebrew feed, third-party game engine or game downloads. It keeps the 6.2 bundle ID. Install with authorized Apple signing and provisioning. Save a backup before replacing an earlier development build.
 
-## On a phone
+## Using Projects
 
-- Open Games to play the daily challenge, pin a game or share an NX1 board code. Use Enter code inside a game to join the same board, including one shown on Switch.
-- Choose Export IPA, then Save to Files. The app shares an embedded copy built from the same game source. The five exports have separate bundle IDs, distinct NXFusion display names and a fixed title. They contain no imported files or personal save data. Each IPA requires authorized signing for installation.
-- Homebrew Apps contains Input Monitor and Display Check. Open Switch file reads local NRO metadata or a PFS0 directory. A matching NRO must have the right module ID, size and SHA-256. It opens the built-in equivalent, with the same game rules where applicable.
-- Bloxicon 1.5.1 b12 has a filename-based inspection profile. Its identity and runtime compatibility are unverified. Launch and export are unavailable. No game file, key or credential is included.
-- Settings allows changing the backdrop, testing the core and refreshing the [Switch feed](../../upstream-games/switch/). The update is optional and sends no game identifier. Diagnostics stay local unless you share the text report.
+Tap **Import from Files** and select up to 32 files or folders. Projects run one at a time. Tap a finished row for the log and exports. Swipe right to pin a project or left to remove the report and any generated file. NXFusion stores reports and exports locally, excluded from iCloud backup. Imports leave the originals in place.
 
-## Build
+| Input | Result |
+| --- | --- |
+| NSP or XCI | Bounded PFS0 or HFS0 directory inspection. Archives remain unopened. |
+| NSO, ExeFS folder or a package containing a readable main NSO | Compare build prefixes. Attempt partial C++ translation of the entry region. |
+| Native iPhoneOS .app, its containing folder or .xcarchive | Package the existing app as an IPA. Use Save IPA to keep a copy in Files. |
 
-On macOS with Xcode, its iOS SDK, and Python 3.12, run the following from the repository root.
+The packager requires a single thin ARM64 iOS executable. It rejects links, nonregular files, excessive nesting and ZIP32 overflow. It copies existing files without signing them. A successful export does not establish installability.
+
+The independent A64 compiler accepts raw or LZ4 text. It follows direct branches, compare-and-branch, register-wide immediates, PC-relative addresses, immediate adds and subtracts without flag updates, NOP and RET X30. Translation covers up to 512 reachable instructions in the first 64 KiB. Generated C++ has a step limit and explicit status returns. It does not implement linking, graphics or the system services needed to run a commercial game. No Switch-to-IPA conversion is available.
+
+## Catalog
+
+The 734 entries include 664 Switch and 70 Switch 2 program profiles. Some games have several programs. The catalog contains identification data only. Search by name, program ID or main build prefix. A prefix must match a single program before a hint appears. The data comes from [public metadata](https://github.com/seedds/nxnative/tree/f1cc3fddc2e9ead5bb4ae9455068f0da9cf9ab4a/dm/games) under its [MIT license](../profiles/nxnative-LICENSE.txt), plus one previously recorded Jump Force diagnostic. No upstream executable code is used. Run `python3 mobile/core/compatibility.py` to regenerate the catalog offline or add `--refresh` to check the pinned metadata online.
+
+## Build and verify
+
+On macOS with Xcode 26.6 and Python 3.12, run these commands from the repository root.
 
 ```sh
+bash mobile/tests/builder.sh
 python3 mobile/core/build.py /tmp/nxfusion-core
+python3 mobile/core/simulator.py /tmp/nxfusion-screens
 ```
 
-The [workflow](../../.github/workflows/core-mobile.yml) compiles the Swift model and executes translated moves before building for arm64. The packager checks the core symbols, builds all six bundles and verifies each ad hoc signature. The build requires no third-party engine checkout or downloaded game. See [Switch builds](../../upstream-games/switch/README.md) for the corresponding homebrew programs.
-
-For additional local profile coverage, run the profile test executable from the workflow with the generated Switch directory as its second argument. On Apple hosts this also checks the actual SHA-256 using CryptoKit. The large NSP used by the tests is a synthetic sparse file.
-
-## Limits
-
-The checks cover build outputs, data validation and game logic. Physical Switch and iOS gameplay, installation, gamepad mapping and the Files share sheet still need on-device testing. An optional update only adds recognition data for existing handlers. It cannot install additional executable code.
+The simulator check requires Apple silicon and an installed iPhone runtime. The [device workflow](../../.github/workflows/core-mobile.yml) also repackages the actual device app, compares all files and verifies its ad hoc signature. Physical device installation, Files provider behavior and performance still need testing.

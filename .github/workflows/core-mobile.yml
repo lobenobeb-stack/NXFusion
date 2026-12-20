@@ -1,12 +1,12 @@
 name: NXFusion Mobile • independent iOS
 on:
   push:
-    branches: [build/nxfusion-core-6.2, ios/device-candidates]
+    branches: [build/nxfusion-core-6.2, ios/device-candidates, ios/nxfusion-core-6.3]
     paths:
       - 'mobile/**'
       - 'fusioncore/**'
       - 'native/**'
-      - 'upstream-games/switch/**'
+      - 'upstream-games/recognition.json'
       - 'upstream-games/compatibility.json'
       - '.github/workflows/core-mobile.yml'
   workflow_dispatch:
@@ -33,22 +33,15 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           xcodebuild -version | grep "Xcode 26.6"
           xcrun --sdk iphoneos --show-sdk-version
-          python3 -m unittest tests.test_aot_fused tests.test_board_port -v
+          python3 -m unittest tests.test_aot_fused -v
           c++ -std=c++17 -Wall -Wextra -Werror native/test_linear_texture.cpp -o "$RUNNER_TEMP/layout"
           "$RUNNER_TEMP/layout"
-      - name: Exercise all five games through NXFusion A64
-        run: |
-          python3 -c 'from fusioncore.mobile_core import arcade_source; print(arcade_source())' > "$RUNNER_TEMP/arcade.cpp"
-          c++ -std=c++17 -O2 -c "$RUNNER_TEMP/arcade.cpp" -o "$RUNNER_TEMP/arcade.o"
-          swiftc -O -import-objc-header mobile/NXFusionCore.h mobile/FusionArcade.swift mobile/FusionCatalog.swift mobile/tests/Arcade.swift "$RUNNER_TEMP/arcade.o" -o "$RUNNER_TEMP/test"
-          "$RUNNER_TEMP/test" upstream-games/catalog.json
-          swiftc -O -import-objc-header mobile/NXFusionCore.h mobile/FusionArcade.swift mobile/core/SwitchProfiles.swift mobile/tests/ProfileTests.swift "$RUNNER_TEMP/arcade.o" -o "$RUNNER_TEMP/profiles"
-          "$RUNNER_TEMP/profiles" upstream-games/switch/profiles.json
-      - name: Build and verify the app and its individual exports
+      - name: Build and verify the ARM64 mobile app
         run: |
           set -euo pipefail
           python3 mobile/core/build.py "$RUNNER_TEMP/packages" --cache "$RUNNER_TEMP/nx-objects"
-          python3 mobile/core/build.py "$RUNNER_TEMP/packages" --cache "$RUNNER_TEMP/nx-objects" --board mobile/core/ring-lights.json
+          unzip -q "$RUNNER_TEMP/packages/NXFusion-Mobile.ipa" -d "$RUNNER_TEMP/unpacked"
+          bash mobile/tests/builder.sh "$RUNNER_TEMP/unpacked/Payload/NXFusion.app"
           cd "$RUNNER_TEMP/packages"
           shasum -a 256 -c *.sha256
           cat build-info.json >> "$GITHUB_STEP_SUMMARY"
@@ -59,3 +52,21 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548
+        with:
+          python-version: '3.12'
+      - name: Launch Projects, Catalog and Core on iPhone Simulator
+        run: python3 mobile/core/simulator.py "$RUNNER_TEMP/screens"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: NXFusion-screens
+          path: ${{ runner.temp }}/screens/*
+          if-no-files-found: error
+          retention-days: 7

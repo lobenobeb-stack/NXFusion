@@ -1,50 +1,57 @@
-"""Generate recognition data only, independently of executable build backends."""
+"""Generate a reproducible, metadata-only iOS catalog. Normal builds are offline."""
+import argparse
 import hashlib
 import json
-import re
 from pathlib import Path
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from fusioncore.independent_catalog import catalog
+
 PATH = ROOT/'upstream-games'/'compatibility.json'
-PRIORITY = [
-    ('mk11', 'Mortal Kombat 11', 'Switch', {}),
-    ('040091C0232EE000', 'Persona 3 Reload', 'Switch 2', {'v262144':'d6c415c3d1ff71490b10784f46ec5c2a'}),
-    ('sm3das', 'Super Mario 3D All-Stars', 'Switch', {}),
-    ('smg', 'Super Mario Galaxy', 'Switch', {}),
-    ('0100183010F12000', 'Jump Force', 'Switch', {'1.04':'7fc5c47a62eec0ec898bb21b77f97ed3'}),
-    ('sonic-crossworlds', 'Sonic Racing: CrossWorlds', 'Switch', {}),
-]
+SNAPSHOT = PATH.with_name('recognition.json')
+REVISION = 'f1cc3fddc2e9ead5bb4ae9455068f0da9cf9ab4a'
+SHA256 = '367445b9d9871d8e298f14c0eec48054794728ad6be900a305d2b5554b07f11b'
 
 
-def generate():
+def snapshot(profiles):
+    return (json.dumps(profiles, ensure_ascii=False, sort_keys=True, separators=(',', ':'))+'\n').encode()
+
+
+def generate(data=None):
+    data = SNAPSHOT.read_bytes() if data is None else data
+    if hashlib.sha256(data).hexdigest() != SHA256:
+        raise ValueError("Metadata does not match the reviewed snapshot")
     rows = []
-    def add(key, title, platform, ids, origin):
-        rows.append(dict(id=key, title=title, platform=platform, buildPrefixes=ids,
-                         source=origin, supportedVersions=[], executable="Inspection only",
-                         graphics=[], issues=["No verified mobile runtime for this build."],
+    for key, (name, versions) in json.loads(data).items():
+        if not catalog.TITLE.fullmatch(key) or not name.strip() or not versions:
+            raise ValueError(key)
+        if any(not catalog.VERSION.fullmatch(v) or not catalog.BID.fullmatch(b)
+               or int(b, 16) == 0 for v,b in versions.items()):
+            raise ValueError('Malformed build prefix for '+key)
+        origin = catalog.REPO+'@'+REVISION
+        if key == '0100183010F12000':
+            versions['1.04'] = '7fc5c47a62eec0ec898bb21b77f97ed3'
+            origin += ' + NXFusion diagnostic record 1.04'
+        rows.append(dict(id=key, title=name, platform='Switch 2' if key.startswith('04') else 'Switch',
+                         buildPrefixes=versions, source=origin, supportedVersions=[],
+                         executable="Inspection only", graphics=[],
+                         issues=["No verified mobile runtime for this build."],
                          deviceRequirements=None, recommendedSettings=None, tests=[],
                          performance=[], saveCompatibility="Unknown"))
-    for row in PRIORITY:
-        add(*row, 'NXFusion diagnostic records')
-    pack = ROOT/'mobile'/'profiles'
-    source = json.loads((pack/'catalog.json').read_bytes())
-    for key, entry in source['profiles'].items():
-        data = (pack/(key+'.tsv')).read_bytes()
-        if hashlib.sha256(data).hexdigest() != entry['sha256']:
-            raise ValueError('Unpinned table ' + key)
-        ids = {}
-        for line in data.decode().splitlines():
-            if not line.startswith('build\t'):
-                continue
-            fields = line.split('\t')
-            for item in fields:
-                if re.fullmatch(r'main=[0-9a-fA-F]{32}', item):
-                    ids[fields[1]] = item[5:].lower()
-        add(key, entry['title'], 'Switch 2' if key.startswith('04') else 'Switch', ids,
-            source['source']+'@'+source['revision'])
-    assert len({r['id'] for r in rows}) == len(rows)
-    return dict(schema=1, revision=1, profiles=rows)
+    rows.sort(key=lambda r: (r['title'].casefold(), r['id']))
+    return dict(schema=1, revision=2, profiles=rows)
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--refresh', action='store_true', help='Refetch the pinned public metadata')
+    if parser.parse_args().refresh:
+        records = catalog.sync(REVISION, all_builds=True)
+        catalog.validate(records)
+        data = snapshot({row['title_id']: [row['name'], {v: b['modules']['main'] for v,b in row['builds'].items()}]
+                         for row in records})
+        generate(data)
+        SNAPSHOT.write_bytes(data)
     PATH.write_text(json.dumps(generate(), indent=2, ensure_ascii=False)+'\n')
