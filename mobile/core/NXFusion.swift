@@ -40,6 +40,8 @@ private struct Library: View {
     @AppStorage("nxfusion.profiles") private var saved = Data()
     @AppStorage("nxfusion.autoCheck") private var automatic = false
     @AppStorage("nxfusion.checked") private var lastAttempt = 0.0
+    @State private var selectedTab = 0
+    @State private var showProfiles = false
     @State private var launch: FusionChallenge?
     @State private var checking = false
     @State private var importing = false
@@ -63,10 +65,10 @@ private struct Library: View {
     }
 
     var body: some View {
-        TabView {
-            games.tabItem { Label("Games", systemImage: "gamecontroller.fill") }
-            apps.tabItem { Label("Explore", systemImage: "square.grid.2x2.fill") }
-            settings.tabItem { Label("Settings", systemImage: "gearshape.fill") }
+        TabView(selection: $selectedTab) {
+            games.tabItem { Label("Library", systemImage: "gamecontroller.fill") }.tag(0)
+            apps.tabItem { Label("Explore", systemImage: "square.grid.2x2.fill") }.tag(1)
+            settings.tabItem { Label("Settings", systemImage: "gearshape.fill") }.tag(2)
         }
         .tint(scene.tint)
         .onChange(of: phase, initial: true) { _, value in
@@ -89,6 +91,14 @@ private struct Library: View {
             case .success(let url): inspect(url)
             case .failure: report = Inspection("File unavailable", "Save a local copy in Files and try again.")
             }
+        }
+        .sheet(isPresented: $showProfiles) {
+            NavigationStack {
+                if let index = TitleIndex.bundled {
+                    CompatibilityList(index: index)
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showProfiles = false } } }
+                }
+            }.tint(scene.tint)
         }
         .sheet(item: $report, onDismiss: openMatch) { result in
             NavigationStack {
@@ -128,35 +138,50 @@ private struct Library: View {
                     }.disabled(checking)
                 }
                 if checking { ProgressView("Checking file on device…") }
-                let daily = FusionChallenge.featured(now: today)
-                Button { launch = daily } label: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("DAILY CHALLENGE").font(.caption2.bold()).tracking(2).foregroundStyle(scene.tint)
-                        Text(daily.game.title).font(Theme.display(30))
-                        HStack {
-                            Label("Play now", systemImage: "play.fill").font(.subheadline.bold())
-                                .foregroundStyle(Theme.onAccent).padding(.horizontal, 16).padding(.vertical, 11)
-                                .background(scene.tint, in: Capsule())
-                            Spacer()
-                            Text(daily.id).font(.caption.monospaced().bold())
-                        }.padding(.top, 8)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("YOUR LIBRARY").font(.caption2.bold()).tracking(1.8).foregroundStyle(scene.tint)
+                    Text("Game profiles").font(Theme.display(26))
+                    Text("Browse Switch and Switch 2 titles, inspect your own files and manage upstream profiles.")
+                        .font(.subheadline).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                    Button { showProfiles = true } label: {
+                        Label("Browse profiles", systemImage: "square.stack.3d.up.fill")
+                            .font(.subheadline.bold()).foregroundStyle(Theme.onAccent)
+                            .padding(.horizontal, 16).frame(minHeight: 44)
+                            .background(scene.tint, in: Capsule())
+                    }.buttonStyle(.plain).disabled(TitleIndex.bundled == nil)
+                    HStack(spacing: 8) {
+                        Label("\(TitleIndex.bundled?.profiles.count ?? 0) titles", systemImage: "list.bullet")
+                        Spacer(minLength: 4)
+                        Button { selectedTab = 2 } label: {
+                            Label("Upstream updates", systemImage: "arrow.triangle.2.circlepath")
+                        }.buttonStyle(.plain)
+                    }.font(.caption.weight(.semibold)).foregroundStyle(scene.tint)
+                }
+                .padding(18).frame(maxWidth: .infinity, alignment: .leading)
+                .background {
+                    ZStack {
+                        LinearGradient(colors: [Color(hex: 0x123948), Theme.sheet, Color(hex: 0x25234C)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing)
+                        RadialGradient(colors: [scene.tint.opacity(0.14), .clear],
+                                       center: .topTrailing, startRadius: 0, endRadius: 170)
                     }
-                    .padding(20).frame(maxWidth: .infinity, minHeight: 180, alignment: .bottomLeading)
-                    .background {
-                        FusionBanner().overlay(LinearGradient(colors: [.black.opacity(0.04), .black.opacity(0.78)],
-                                                               startPoint: .topTrailing, endPoint: .bottomLeading))
-                    }.clipShape(RoundedRectangle(cornerRadius: 25))
-                }.buttonStyle(.plain)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 22))
+                .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(Theme.edge).allowsHitTesting(false))
                 HStack {
-                    Text("My games").font(Theme.display(22))
+                    Text("Built-in games").font(Theme.display(22))
                     Spacer()
-                    Text("5  /  A64").font(.caption.bold()).foregroundStyle(Theme.muted)
+                    Text("\(FusionGame.allCases.count)  /  A64").font(.caption.bold()).foregroundStyle(Theme.muted)
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 280), spacing: 12)], spacing: 12) {
                     ForEach(FusionGame.allCases.sorted { $0.slug == pinned && $1.slug != pinned }) { game in
                         card(game)
                     }
                 }
+                Button { launch = .featured(now: today) } label: {
+                    Label("Optional daily challenge", systemImage: "sparkles")
+                        .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                }.buttonStyle(.plain).foregroundStyle(scene.tint)
                 Text("Use Export IPA to save a standalone NXFusion game to Files. Each IPA needs authorized signing before installation.")
                     .foregroundStyle(Theme.muted).font(.footnote)
             }.padding(18).frame(maxWidth: 850).frame(maxWidth: .infinity)
