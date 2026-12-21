@@ -16,6 +16,7 @@ struct NXFusionHome: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var arcade: FusionArcadeRouter
     @AppStorage("nxfusion.showLastPlayed") private var recentEnabled = true
+    @State private var showIndex = false
     @State private var catalog: CompatibleGamesView.Filter?
 
     private var lastPlayed: ShelfItem? {
@@ -25,6 +26,23 @@ struct NXFusionHome: View {
 
     var body: some View {
         VStack(spacing: 10) {
+            HStack(spacing: 12) {
+                Button {
+                    shelf.requestedBuildTab = "builds"
+                    shelf.requestedTab = "Build"
+                } label: {
+                    Label("Build Studio", systemImage: "hammer.fill")
+                        .font(.subheadline.bold()).foregroundStyle(Theme.onAccent)
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .background(Theme.accent, in: RoundedRectangle(cornerRadius: 14))
+                }
+                Button { showIndex = true } label: {
+                    Label("Index", systemImage: "books.vertical.fill")
+                        .foregroundStyle(Theme.text).frame(minHeight: 46).padding(.horizontal, 12)
+                        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 14))
+                }
+            }
+            .sheet(isPresented: $showIndex) { FusionReferenceList() }
             if let item = lastPlayed {
                 HStack(spacing: 12) {
                     Button { shelf.sheet = item } label: {
@@ -106,7 +124,7 @@ struct NXFusionHome: View {
     private var additions: some View {
         Button { catalog = .newInSix } label: {
             HStack(spacing: 6) {
-                Text("New in 6.0")
+                Text("Added profiles")
                 Text(verbatim: String(FusionProfiles.added.count)).monospacedDigit()
                     .padding(.horizontal, 7).padding(.vertical, 3)
                     .background(Theme.accent.opacity(0.14), in: Capsule())

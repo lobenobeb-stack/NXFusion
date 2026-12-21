@@ -349,6 +349,21 @@ def modifications(root,tracked,verify=True):
         updates[package]=once(script,original,'if '+release+'; then\n'+digest('$FW/RyujinxShaderBridge','mobile_bridge_sha256')+'else\n'+original+'fi\n').encode()
     identity(root,updates,get,verify)
     original_mobile_core(root,updates,get,verify)
+    if verify:
+        build = APP+'Build/BuildView.swift'
+        screen = get(build)
+        screen = once(screen, "    @State private var showLog = false", "    @State private var fusionReview: ShelfItem?\n    @State private var showLog = false")
+        screen = once(screen, "        .sheet(isPresented: $showLog)", "        .sheet(item: $fusionReview) { selected in\n            FusionBuildReview(item: selected)\n                .environmentObject(library).environmentObject(chain).environmentObject(queue)\n                .environmentObject(shelf).environmentObject(sources)\n        }\n        .sheet(isPresented: $showLog)")
+        screen = once(screen, "Button { shelf.build(item, library: library, chain: chain, queue: queue) }", "Button { fusionReview = item }")
+        screen = once(screen, "Text(chain.running ? \"Mettre en file\" : (item.state == .built ? \"Mettre à jour\" : \"Build\"))", "Text(\"Review build\")")
+        screen = once(screen, "Text(\"Build\").font(Theme.display(28, .bold))", "Text(\"Build Studio\").font(Theme.display(28, .bold))")
+        updates[build] = screen.encode()
+        updates[APP+'Build/NXFusionBuildReview.swift'] = (HERE/'NXFusionBuildReview.swift').read_bytes()
+        data = (HERE.parent/'upstream-games/compatibility.json').read_bytes()
+        rows = json.loads(data)['profiles']
+        if len({row['id'] for row in rows}) != 734 or any(row['executable'] != 'Inspection only' for row in rows):
+            raise ValueError('Unexpected reference catalog')
+        updates[APP+'Support/FusionReference.json'] = data
     return updates
 
 def prepare(dest):
