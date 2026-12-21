@@ -54,3 +54,24 @@ python3 -c 'from fusioncore.mobile_core import arcade_source; print(arcade_sourc
 c++ -std=c++17 -O2 -c "$dir/moves.cpp" -o "$dir/moves.o"
 swiftc -O -import-objc-header mobile/NXFusionCore.h mobile/FusionArcade.swift mobile/FusionCatalog.swift mobile/tests/Arcade.swift "$dir/moves.o" -lc++ -o "$dir/games"
 "$dir/games" upstream-games/catalog.json
+
+# Publish the exact player exports from the device-package test, with fresh
+# ad hoc signatures, only in the packaging job's existing output directory.
+if [[ -n "${RUNNER_TEMP:-}" && "${1:-}" == "$RUNNER_TEMP/unpacked/Payload/NXFusion.app" && -f "$RUNNER_TEMP/packages/NXFusion-Mobile.ipa" ]]; then
+    for game in glow-grid tile-drift echo-pairs circuit-walk orbit-shift; do
+        target="$dir/$game"
+        unzip -q "$dir/$game.ipa" -d "$target"
+        mv "$target"/Payload/*.app "$target/Payload/NXFusion.app"
+        (
+            cd "$target"
+            codesign --force --sign - --timestamp=none Payload/NXFusion.app
+            codesign --verify --strict Payload/NXFusion.app
+            zip -qr "$RUNNER_TEMP/packages/$game.ipa" Payload
+        )
+        (
+            cd "$RUNNER_TEMP/packages"
+            unzip -tq "$game.ipa"
+            shasum -a 256 "$game.ipa" > "$game.ipa.sha256"
+        )
+    done
+fi

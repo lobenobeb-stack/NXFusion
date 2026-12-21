@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 @main struct ProfileTests {
     static func main() throws {
@@ -8,6 +9,16 @@ import Foundation
         precondition(index.profiles.filter { $0.platform == "Switch 2" }.count == 70)
         precondition(Set(index.profiles.map(\.id)).count == 734)
         precondition(index.profiles.allSatisfy { $0.executable == "Inspection only" })
+        var owners = [String:Set<String>]()
+        for row in index.profiles {
+            for key in row.buildPrefixes.values { owners[key, default: []].insert(row.id) }
+        }
+        for (key, programs) in owners {
+            let id = key + String(repeating: "0", count: 32)
+            precondition(Set(index.candidates(for: id).map(\.id)) == programs)
+            precondition(index.match(id)?.id == (programs.count == 1 ? programs.first : nil))
+        }
+        print("Checked all \(index.profiles.count) profiles and \(owners.count) build prefixes")
         let prefix = "d6c415c3d1ff71490b10784f46ec5c2a"
         let build = prefix + String(repeating: "0", count: 32)
         let persona = index.match(build)!
@@ -69,6 +80,16 @@ import Foundation
         let wrapped = try check(archive("game.nro",data:nro,hfs:false))
         precondition(home.project.format == "NRO" && wrapped.project.format == "NSP")
         precondition(wrapped.project.buildID == home.project.buildID && wrapped.project.portID == nil)
+        let sample = Ports.Profile(id: "glow-grid", name: "Fixture", category: "games",
+            route: "shared-source", format: "nro", build_id: home.project.buildID,
+            sha256: Data(SHA256.hash(data: nro)).hex, size: nro.count)
+        let known = try SwitchInspector.scan(url, index: index, ports: [sample])
+        precondition(known.project.portID == sample.id && known.project.format == "NSP")
+        var changed = nro
+        changed[127] = 42
+        try archive("game.nro",data:changed,hfs:false).write(to:url)
+        let mismatch = try SwitchInspector.scan(url, index: index, ports: [sample])
+        precondition(mismatch.project.portID == nil)
         put(120,in:&nro,at:40)
         precondition((try? check(archive("game.nro",data:nro,hfs:false))) == nil)
         let package = try check(pfs)

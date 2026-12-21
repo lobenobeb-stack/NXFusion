@@ -45,10 +45,13 @@ struct TitleIndex: Decodable, Sendable {
               index.schema == 1 else { return nil }
         return index
     }()
-    func match(_ id: String) -> Record? {
-        guard id.utf8.count == 64, id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+    func candidates(for id: String) -> [Record] {
+        guard id.utf8.count == 64, id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return [] }
         let prefix = String(id.prefix(32))
-        let matches = profiles.filter { $0.buildPrefixes.values.contains(prefix) }
+        return profiles.filter { $0.buildPrefixes.values.contains(prefix) }
+    }
+    func match(_ id: String) -> Record? {
+        let matches = candidates(for: id)
         return matches.count == 1 ? matches.first : nil
     }
 }
@@ -87,7 +90,7 @@ enum SwitchInspector {
         let name: String
         let start, length: UInt64
     }
-    static func scan(_ url: URL, index: TitleIndex? = TitleIndex.bundled) throws -> ProjectOutput {
+    static func scan(_ url: URL, index: TitleIndex? = TitleIndex.bundled, ports: [Ports.Profile] = Ports.games) throws -> ProjectOutput {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         let size = try file.seekToEnd()
@@ -143,7 +146,7 @@ enum SwitchInspector {
             item.buildID = build
             item.details.append("NRO · " + entry.name)
             if entry.length <= 4194304,
-               let match = Ports.match(try read(entry.start,Int(entry.length)), build: build, profiles: Ports.games) {
+               let match = Ports.match(try read(entry.start,Int(entry.length)), build: build, profiles: ports) {
                 item.portID = match.id
                 item.title = match.name
                 item.details.append("Exact file match. Uses the compiled NXFusion port.")
@@ -215,7 +218,10 @@ enum SwitchInspector {
             project.title = entry.title
             let versions = entry.buildPrefixes.filter { build.hasPrefix($0.value) }.keys.sorted().joined(separator: ", ")
             project.details.append("\(entry.platform) · \(entry.id) · \(versions)\nBuild prefix match only. Identity is unverified.")
-        } else { project.details.append("No unique build prefix match.") }
+        } else if let options = index?.candidates(for: build), options.count > 1 {
+            project.details.append("Shared build prefix. Possible programs")
+            project.details += options.map { $0.title + " · " + $0.id }
+        } else { project.details.append("No matching build prefix.") }
         project.details.append("No verified mobile game runtime. Game IPA export is unavailable.")
         let compressed = header.u32(0x0c) & 1 != 0
         let start = header.u32(0x10), expanded = header.u32(0x18)

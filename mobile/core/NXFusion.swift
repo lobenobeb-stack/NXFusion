@@ -107,6 +107,7 @@ private struct Studio: View {
     @AppStorage("nxfusion.backdrop") private var scene = FusionBackdrop.aurora
     @Environment(\.scenePhase) private var phase
     @State private var importing = false
+    @State private var showingPorts = false
     @State private var query = ""
     @State private var diagnostic = ""
     @State private var deleteItem: Project?
@@ -197,6 +198,7 @@ private struct Studio: View {
                 .listRowBackground(Theme.sheet)
             }
             .navigationTitle("NXFusion")
+            .navigationDestination(isPresented: $showingPorts) { NativeGames() }
             .scrollContentBackground(.hidden).background { FusionAmbient() }
             .searchable(text: $query, prompt: "Search projects")
             .toolbar {
@@ -223,16 +225,10 @@ private struct Studio: View {
                     .frame(maxWidth: .infinity, minHeight: 46).background(scene.tint, in: RoundedRectangle(cornerRadius: 14))
                     .foregroundStyle(Theme.onAccent)
             }.buttonStyle(.plain)
-            NavigationLink {
-                List {
-                    Section {
-                        ForEach(Ports.games, id: \.id) { game in
-                            NavigationLink(game.name) { PortPanel(game: game) }
-                        }
-                    } footer: { Text("Choose a native NXFusion game to play or build a standalone IPA.") }
-                }.navigationTitle("Native games")
-            } label: {
+            Button { showingPorts = true } label: {
                 Label("Build IPA from native games", systemImage: "hammer.fill").font(.subheadline.bold())
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(Theme.raised, in: RoundedRectangle(cornerRadius: 14))
             }.buttonStyle(.plain)
             Button { selected = 1 } label: {
                 HStack {
@@ -336,6 +332,31 @@ private struct Detail: View {
                 ShareLink(item: item.report) { Label("Share report", systemImage: "doc.text") }
             }
         }.navigationTitle("Project").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct NativeGames: View {
+    var body: some View {
+        List {
+            Section {
+                ForEach(Ports.games, id: \.id) { game in
+                    if let i = Ports.ids.firstIndex(of: game.id), let port = FusionGame(rawValue: UInt32(i)) {
+                        NavigationLink { PortPanel(game: game) } label: {
+                            HStack(spacing: 14) {
+                                Image(systemName: port.icon).foregroundStyle(port.tint)
+                                    .frame(width: 44, height: 44).background(port.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(game.name).font(.headline)
+                                    Text("Play or build IPA").font(.caption).foregroundStyle(Theme.muted)
+                                }
+                            }.padding(.vertical, 4)
+                        }
+                    }
+                }
+            } footer: { Text("These games run with NXFusion’s built-in ARM64 core.") }
+            .listRowBackground(Theme.sheet)
+        }.navigationTitle("Native games")
+            .scrollContentBackground(.hidden).background { FusionAmbient() }
     }
 }
 

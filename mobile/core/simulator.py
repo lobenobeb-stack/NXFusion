@@ -34,7 +34,7 @@ def choose():
 
 def capture(udid, app, out):
     run(*SIM, 'install', udid, app)
-    for index, label in enumerate(['Projects','Catalog','Core']):
+    for index, label in enumerate(['Library','Profiles','Core']):
         bundle = build.BUNDLE_ID
         started = read(*SIM, 'launch', udid, bundle, '--screen', str(index))
         if not started.startswith(bundle + ': '):
@@ -70,6 +70,22 @@ if __name__ == '__main__':
             shutil.copyfile(build.MOBILE/'profiles/nxnative-LICENSE.txt', app/'nxnative-LICENSE.txt')
             run('codesign', '--force', '--sign', '-', '--timestamp=none', app)
             capture(udid, app, out)
+            # Exercise each player entry point with the same launch key as the exporter.
+            profiles = json.loads((app/'ports.json').read_bytes())['profiles']
+            for profile in profiles:
+                if profile['category'] != 'games' or profile['route'] != 'shared-source':
+                    continue
+                key = profile['id']
+                bundle = 'org.nxfusion.game.' + key
+                info.update(CFBundleIdentifier=bundle, NXFusionLaunchID=key,
+                            CFBundleDisplayName=profile['name'])
+                (app/'Info.plist').write_bytes(plistlib.dumps(info))
+                run('codesign', '--force', '--sign', '-', '--timestamp=none', app)
+                run(*SIM, 'install', udid, app)
+                run(*SIM, 'launch', udid, bundle)
+                time.sleep(4)
+                run(*SIM, 'io', udid, 'screenshot', out/(key+'.png'))
+                run(*SIM, 'terminate', udid, bundle)
         report = dict(commit=read('git','rev-parse','HEAD'), simulator=name, runtime=runtime,
                       xcode=read('xcodebuild','-version'))
         (out/'results.json').write_text(json.dumps(report, indent=2)+'\n')
