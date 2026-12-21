@@ -19,7 +19,13 @@ enum Theme {
 
 @main struct NXFusionApp: App {
     var body: some Scene {
-        WindowGroup { Studio().preferredColorScheme(.dark) }
+        WindowGroup {
+            if let id = Bundle.main.object(forInfoDictionaryKey: "NXFusionLaunchID") as? String {
+                if let index = Ports.ids.firstIndex(of: id), let game = FusionGame(rawValue: UInt32(index)) {
+                    FusionArcadeView(challenge: .daily(game))
+                } else { Text("Unknown NXFusion port") }
+            } else { Studio().preferredColorScheme(.dark) }
+        }
     }
 }
 
@@ -57,6 +63,27 @@ enum Theme {
                 } catch is CancellationError { break }
                 catch { errors.append(url.lastPathComponent + " — " + error.localizedDescription) }
             }
+        }
+    }
+    func build(_ game: Ports.Profile) {
+        guard job == nil else { return }
+        errors = []
+        active = "Building " + game.name
+        let tag = UUID()
+        token = tag
+        job = Task {
+            defer { active = ""; job = nil; current = nil; token = nil; fraction = nil }
+            let worker = Task.detached(priority: .userInitiated) {
+                try ProjectStore.buildPort(game) { amount in
+                    Task { @MainActor in if self.token == tag { self.fraction = amount } }
+                }
+            }
+            current = worker
+            do {
+                let item = try await worker.value
+                projects.insert(item, at: 0)
+            } catch is CancellationError { }
+            catch { errors.append(error.localizedDescription) }
         }
     }
     func cancel() { job?.cancel(); current?.cancel() }
@@ -97,13 +124,14 @@ private struct Studio: View {
     }
     var body: some View {
         TabView(selection: $selected) {
-            library.tabItem { Label("Projects", systemImage: "square.stack.3d.up.fill") }.tag(0)
+            library.tabItem { Label("Library", systemImage: "square.stack.3d.up.fill") }.tag(0)
             NavigationStack {
                 if let index = TitleIndex.bundled { CompatibilityList(index: index) }
                 else { ContentUnavailableView("Catalog unavailable", systemImage: "books.vertical") }
-            }.tabItem { Label("Catalog", systemImage: "books.vertical.fill") }.tag(1)
+            }.tabItem { Label("Profiles", systemImage: "books.vertical.fill") }.tag(1)
             settings.tabItem { Label("Core", systemImage: "cpu") }.tag(2)
         }
+        .environmentObject(workspace)
         .tint(scene.tint)
         .onChange(of: phase) { _, value in if value == .background { FusionBanner.trim() } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in FusionBanner.trim() }
@@ -144,8 +172,8 @@ private struct Studio: View {
                 }
                 Section {
                     if workspace.projects.isEmpty {
-                        Label("Switch files", systemImage: "doc.text.magnifyingglass").font(.headline)
-                        Text("Check an NSP or XCI directory. A readable main NSO or ExeFS folder can also produce partial A64 source. Commercial games cannot be launched.").font(.subheadline).foregroundStyle(Theme.muted)
+                        Label("Switch files", systemImage: "gamecontroller").font(.headline)
+                        Text("Import an NRO or NSP to find a native port. XCI and NSO files support inspection.").font(.subheadline).foregroundStyle(Theme.muted)
                         Label("iOS builds", systemImage: "shippingbox").font(.headline)
                         Text("Package an existing ARM64 .app or Xcode archive as an IPA. If Files hides the app bundle, select its containing folder.").font(.subheadline).foregroundStyle(Theme.muted)
                     } else {
@@ -182,18 +210,29 @@ private struct Studio: View {
     private var importPanel: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Label("NXFUSION   /   A64", systemImage: "cpu.fill")
+                Label("ON DEVICE", systemImage: "cpu.fill")
                     .font(.caption.monospaced().bold()).foregroundStyle(scene.tint)
                 Spacer()
-                Text("6.3 DEV").font(.caption2.monospaced().bold()).foregroundStyle(Theme.muted)
+                Text("6.3.1 DEV").font(.caption2.monospaced().bold()).foregroundStyle(Theme.muted)
             }
-            Text("New project").font(Theme.display(30)).tracking(-0.8)
-            Text("NSP   ·   XCI   ·   NSO   ·   ExeFS   ·   iOS")
+            Text("Build a game").font(Theme.display(30)).tracking(-0.8)
+            Text("NSP  ·  NRO  ·  XCI  ·  NSO  ·  ExeFS  ·  iOS")
                 .font(.caption.monospaced().weight(.semibold)).foregroundStyle(Theme.muted)
             Button { importing = true } label: {
                 Label("Import from Files", systemImage: "folder.badge.plus").font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 46).background(scene.tint, in: RoundedRectangle(cornerRadius: 14))
                     .foregroundStyle(Theme.onAccent)
+            }.buttonStyle(.plain)
+            NavigationLink {
+                List {
+                    Section {
+                        ForEach(Ports.games, id: \.id) { game in
+                            NavigationLink(game.name) { PortPanel(game: game) }
+                        }
+                    } footer: { Text("Choose a native NXFusion game to play or build a standalone IPA.") }
+                }.navigationTitle("Native games")
+            } label: {
+                Label("Build IPA from native games", systemImage: "hammer.fill").font(.subheadline.bold())
             }.buttonStyle(.plain)
             Button { selected = 1 } label: {
                 HStack {
@@ -216,7 +255,7 @@ private struct Studio: View {
 
     private func row(_ item: Project) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: item.format == "iOS" ? "shippingbox.fill" : "doc.text.magnifyingglass")
+            Image(systemName: item.format == "iOS" ? "shippingbox.fill" : (item.portID == nil ? "doc.text.magnifyingglass" : "gamecontroller.fill"))
                 .foregroundStyle(scene.tint).frame(width: 40, height: 46).background(Theme.raised, in: RoundedRectangle(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
@@ -234,7 +273,7 @@ private struct Studio: View {
         NavigationStack {
             List {
                 Section("Independent core") {
-                    LabeledContent("NXFusion Mobile", value: "6.3.0 · Dev")
+                    LabeledContent("NXFusion Mobile", value: "6.3.1 · Dev")
                     LabeledContent("Target", value: "ARM64 · iOS 17+")
                     NavigationLink { DevicePanel() } label: {
                         Label("Memory & Metal", systemImage: "gauge.with.dots.needle.bottom.50percent")
@@ -278,6 +317,9 @@ private struct Detail: View {
                 LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: Int64(clamping: item.size), countStyle: .file))
                 Text(item.name).font(.caption).foregroundStyle(.secondary)
             }
+            if let id = item.portID, let game = Ports.games.first(where: { $0.id == id }), item.artifact == nil {
+                NavigationLink("Play or build IPA") { PortPanel(game: game) }
+            }
             Section("Build log") {
                 ForEach(item.details.indices, id: \.self) { i in Text(item.details[i]).font(.subheadline) }
                 if let build = item.buildID {
@@ -294,5 +336,40 @@ private struct Detail: View {
                 ShareLink(item: item.report) { Label("Share report", systemImage: "doc.text") }
             }
         }.navigationTitle("Project").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct PortPanel: View {
+    let game: Ports.Profile
+    @EnvironmentObject private var workspace: Workspace
+    @State private var playing = false
+    private var export: URL? {
+        workspace.projects.first { $0.portID == game.id && $0.artifact == "Application.ipa" }
+            .flatMap { ProjectStore.artifact($0) }
+    }
+    var body: some View {
+        List {
+            if let i = Ports.ids.firstIndex(of: game.id), let port = FusionGame(rawValue: UInt32(i)) {
+                Section {
+                    Label(game.name, systemImage: port.icon).font(Theme.display(25)).foregroundStyle(port.tint)
+                    Text(port.rules).foregroundStyle(Theme.muted)
+                    Button("Play", systemImage: "play.fill") { playing = true }
+                        .fullScreenCover(isPresented: $playing) { FusionArcadeView(challenge: .daily(port)) }
+                }
+                Section {
+                    LabeledContent("Target", value: "iPhone & iPad · ARM64")
+                    if workspace.active.isEmpty {
+                        Button("Build IPA", systemImage: "hammer.fill") { workspace.build(game) }
+                    } else {
+                        ProgressView(workspace.active, value: workspace.fraction)
+                        Button("Cancel", role: .cancel) { workspace.cancel() }
+                    }
+                    if let url = export {
+                        ShareLink(item: url) { Label("Share latest IPA", systemImage: "square.and.arrow.up") }
+                    }
+                    if let issue = workspace.errors.first { Text(issue).foregroundStyle(Theme.warn) }
+                } footer: { Text("Packages the native NXFusion port. Sign the IPA before installing.") }
+            }
+        }.navigationTitle("Game").navigationBarTitleDisplayMode(.inline)
     }
 }

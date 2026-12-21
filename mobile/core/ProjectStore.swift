@@ -30,6 +30,20 @@ enum ProjectStore {
             return project
         }.sorted { $0.created > $1.created }
     }
+    static func buildPort(_ game: Ports.Profile, progress: (Double) -> Void) throws -> Project {
+        let id = UUID()
+        let dir = folder(id)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var committed = false
+        defer { if !committed { try? FileManager.default.removeItem(at: dir) } }
+        var project = try Ports.export(game, from: Bundle.main.bundleURL,
+                                       to: dir.appendingPathComponent("Application.ipa"), progress: progress)
+        try Task.checkCancellation()
+        project.id = id
+        try persist(project)
+        committed = true
+        return project
+    }
     static func process(_ url: URL, progress: (Double) -> Void) throws -> Project {
         #if os(iOS)
         let scoped = url.startAccessingSecurityScopedResource()

@@ -72,7 +72,7 @@ struct FusionArcadeView: View {
                 }
             }
             .background { FusionAmbient() }
-            .navigationTitle(solo ? "NXFusion" : "Fusion Arcade")
+            .navigationTitle(game.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if !solo {
@@ -80,7 +80,7 @@ struct FusionArcadeView: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        ForEach(solo ? [game] : FusionGame.allCases) { choice in
+                        ForEach([game]) { choice in
                             Button { start(.daily(choice)) } label: { Label(choice.title, systemImage: choice.icon) }
                         }
                         Section("Progress") {
@@ -121,7 +121,7 @@ struct FusionArcadeView: View {
                 TextField(round.challenge.id, text: $input).textInputAutocapitalization(.characters)
                 Button("Cancel", role: .cancel) {}
                 Button("Play") {
-                    if let challenge = FusionChallenge(code: input), !solo || challenge.game == game { start(challenge) }
+                    if let challenge = FusionChallenge(code: input), challenge.game == game { start(challenge) }
                     else { invalid = true }
                 }
             }

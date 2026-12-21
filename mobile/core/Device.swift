@@ -113,6 +113,6 @@ struct CompatibilityList: View {
             } header: { Text("\(results.count) profiles · Revision \(index.revision)") } footer: {
                 Text("Open a local main NSO or PFS0 package to compare build identifiers. A match does not verify playability.")
             }
-        }.navigationTitle("Catalog").searchable(text: $search, prompt: "Game, program ID or build prefix")
+        }.navigationTitle("Profiles").searchable(text: $search, prompt: "Game, program ID or build prefix")
     }
 }

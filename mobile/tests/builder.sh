@@ -2,7 +2,7 @@
 set -euo pipefail
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
-swiftc -O -g -D BUILDER_TESTS mobile/core/{BlockCompiler,SwitchProfiles,NativePackage,ProjectStore}.swift mobile/tests/ProfileTests.swift -o "$dir/tests"
+swiftc -O -g -D BUILDER_TESTS mobile/core/{BlockCompiler,Ports,SwitchProfiles,NativePackage,ProjectStore}.swift mobile/tests/ProfileTests.swift -o "$dir/tests"
 "$dir/tests" upstream-games/compatibility.json "$dir" "$@"
 cat >> "$dir/entry.cpp" <<'CPP'
 
@@ -31,3 +31,26 @@ if [[ -n "${1:-}" ]]; then
     diff -r "$1" "$dir/output/Payload/NXFusion.app"
     codesign --verify --strict "$dir/output/Payload/NXFusion.app"
 fi
+if [[ -n "${1:-}" ]]; then
+python3 - "$dir" "$1" <<'PY'
+import pathlib, sys, zipfile, plistlib
+root, app = map(pathlib.Path,sys.argv[1:])
+games = list(root.glob('*.ipa'))
+assert len(games) == 7
+for path in games:
+    if path.stem in ('Test','real'): continue
+    with zipfile.ZipFile(path) as z:
+        assert z.testzip() is None
+        prefix, = [n[:-10] for n in z.namelist() if n.endswith('/Info.plist')]
+        info = plistlib.loads(z.read(prefix+'Info.plist'))
+        assert info['NXFusionLaunchID'] == path.stem
+        assert info['CFBundleIdentifier'] == 'org.nxfusion.game.'+path.stem
+        assert z.read(prefix+'NXFusion') == (app/'NXFusion').read_bytes()
+        assert not any('_CodeSignature' in n or 'mobileprovision' in n for n in z.namelist())
+print('Verified all five single-game IPA exports')
+PY
+fi
+python3 -c 'from fusioncore.mobile_core import arcade_source; print(arcade_source())' > "$dir/moves.cpp"
+c++ -std=c++17 -O2 -c "$dir/moves.cpp" -o "$dir/moves.o"
+swiftc -O -import-objc-header mobile/NXFusionCore.h mobile/FusionArcade.swift mobile/FusionCatalog.swift mobile/tests/Arcade.swift "$dir/moves.o" -lc++ -o "$dir/games"
+"$dir/games" upstream-games/catalog.json

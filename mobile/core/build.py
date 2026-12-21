@@ -18,9 +18,9 @@ MOBILE, ROOT = HERE.parent, HERE.parents[1]
 sys.path[:0] = [str(ROOT), str(MOBILE)]
 import backdrops
 from fusioncore import mobile_cache
-from fusioncore.mobile_core import source
+from fusioncore.mobile_core import source, arcade_source
 
-VERSION = '6.3.0'
+VERSION = '6.3.1'
 MINIMUM = '17.0'
 BUNDLE_ID = 'org.nxfusion.core'
 IOS = ['xcrun', '--sdk', 'iphoneos']
@@ -63,8 +63,11 @@ def compile_app(base, app, cache=None, *, simulator=False):
     bridge.write_text('#include "NXFusionCore.h"\n#include "FusionMobileCore.h"\n#include "TextureProbe.h"\n')
     guest = base/'Guest.cpp'
     guest.write_text(source())
+    moves = base/'Moves.cpp'
+    moves.write_text(arcade_source())
+    shutil.copyfile(ROOT/'upstream-games/switch/profiles.json', app/'ports.json')
     objects = []
-    inputs = [guest, MOBILE/'FusionMobileCore.cpp', ROOT/'native/runtime_texture.cpp',
+    inputs = [guest, moves, MOBILE/'FusionMobileCore.cpp', ROOT/'native/runtime_texture.cpp',
               HERE/'TextureProbe.mm', ROOT/'native/metal_cache091.mm', ROOT/'native/runtime_metal.mm']
     if cache:
         mobile_cache.private_dir(cache)
@@ -92,7 +95,7 @@ def compile_app(base, app, cache=None, *, simulator=False):
     # Check its syntax offline too when the Metal toolchain is installed.
     if subprocess.run([*sdk_tool, 'metal', '--version'], capture_output=True).returncode == 0:
         run(*sdk_tool, 'metal', '-c', HERE/'Probe.metal', '-o', base/'Probe.air')
-    swift = [MOBILE/'NXFusionIdentity.swift']
+    swift = [MOBILE/'NXFusionIdentity.swift', MOBILE/'FusionArcade.swift', MOBILE/'FusionArcadeView.swift']
     swift.extend(sorted(HERE.glob('*.swift')))
     run(*sdk_tool, 'swiftc', '-module-name', 'NXFusion', '-swift-version', '5',
         '-D', 'FUSION_STANDALONE', '-parse-as-library', '-O', '-whole-module-optimization',
@@ -105,8 +108,8 @@ def compile_app(base, app, cache=None, *, simulator=False):
     for name in ('nxfusion_background','nxfusion_core_check'):
         if ' T _'+name not in symbols:
             raise ValueError('Missing core function '+name)
-    if 'nxfusion_arcade_' in symbols:
-        raise ValueError('Unexpected arcade code')
+    if 'nxfusion_arcade_move' not in symbols:
+        raise ValueError('Missing game core')
     run('xcrun','lipo',app/'NXFusion','-verify_arch','arm64')
     run('xcrun','strip','-x', app/'NXFusion')
 
@@ -118,7 +121,7 @@ def metadata(icon):
                 CFBundleDisplayName='NXFusion Mobile', CFBundleName='NXFusion',
                 CFBundleIdentifier=BUNDLE_ID, CFBundleInfoDictionaryVersion='6.0',
                 CFBundlePackageType='APPL', CFBundleShortVersionString=VERSION,
-                CFBundleVersion='630', MinimumOSVersion=MINIMUM, LSRequiresIPhoneOS=True,
+                CFBundleVersion='631', MinimumOSVersion=MINIMUM, LSRequiresIPhoneOS=True,
                 UIDeviceFamily=[1,2], UILaunchScreen={}, CFBundleSupportedPlatforms=['iPhoneOS'],
                 UIRequiredDeviceCapabilities=['arm64'], UISupportedInterfaceOrientations=rotations,
                 NXFusionCore='NXFusion A64', UIUserInterfaceStyle='Dark')

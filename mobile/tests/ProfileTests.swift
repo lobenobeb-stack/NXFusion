@@ -60,6 +60,17 @@ import Foundation
             return header + Data(name.utf8) + Data([0]) + data
         }
         let pfs = archive("main",data:nso,hfs:false)
+        let nested = try check(archive("exefs.pfs0",data:pfs,hfs:false))
+        precondition(nested.source == translated.source)
+        var nro = Data(count:128)
+        nro.replaceSubrange(16..<20,with:"NRO0".utf8)
+        for pos in [24,36,40,48] { put(128,in:&nro,at:pos) }
+        let home = try check(nro)
+        let wrapped = try check(archive("game.nro",data:nro,hfs:false))
+        precondition(home.project.format == "NRO" && wrapped.project.format == "NSP")
+        precondition(wrapped.project.buildID == home.project.buildID && wrapped.project.portID == nil)
+        put(120,in:&nro,at:40)
+        precondition((try? check(archive("game.nro",data:nro,hfs:false))) == nil)
         let package = try check(pfs)
         precondition(package.source == translated.source && package.project.format == "NSP")
         for (offset,value) in [(0,0),(4,4097),(8,16777216),(12,1),(20,1),(28,1),(32,9),(36,1)] {
@@ -121,6 +132,14 @@ import Foundation
         precondition(ProjectStore.artifact(item) != nil)
         if CommandLine.arguments.count > 3 {
             let actual = URL(fileURLWithPath: CommandLine.arguments[3])
+            let feed = try JSONDecoder().decode(Ports.Feed.self, from: Data(contentsOf: actual.appendingPathComponent("ports.json")))
+            let games = feed.profiles.filter { Ports.ids.contains($0.id) }
+            precondition(games.map(\.id) == Ports.ids)
+            for game in games {
+                let file = dir.appendingPathComponent(game.id + ".ipa")
+                let built = try Ports.export(game,from:actual,to:file) { _ in }
+                precondition(built.portID == game.id)
+            }
             _ = try NativePackage.build(actual,into:dir.appendingPathComponent("real.ipa"))
         }
         print("Profile, NSO, PFS0, XCI, A64, LZ4 and native IPA checks passed")

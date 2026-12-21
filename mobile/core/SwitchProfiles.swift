@@ -6,7 +6,7 @@ enum FileIssue: LocalizedError {
         switch self {
         case .directory: "Invalid package directory or overlapping entries."
         case .truncated: "Incomplete file. Check that it has finished downloading."
-        case .unsupported: "Choose an NSP, XCI, NSO, ExeFS folder or native iOS build."
+        case .unsupported: "Choose an NRO, NSP, XCI, NSO, ExeFS folder or native iOS build."
         case .segment: "Cannot translate this text segment. Check its offsets, compression and size."
         case .app: "Expected an iPhoneOS .app with an ARM64 executable, or its Xcode archive."
         case .limit: "This input exceeds the local build limits."
@@ -60,6 +60,7 @@ struct Project: Identifiable, Codable, Sendable {
     var created = Date()
     var title: String?
     var details = [String]()
+    var portID: String?
     var buildID: String?
     var artifact: String?
     var failed = false
@@ -68,6 +69,7 @@ struct Project: Identifiable, Codable, Sendable {
     var status: String {
         if failed { return "Check input" }
         if let artifact { return artifact.hasSuffix(".ipa") ? "IPA ready" : "C++ ready" }
+        if portID != nil { return "Native port available" }
         return "Inspection only"
     }
     var report: String {
@@ -123,10 +125,42 @@ enum SwitchInspector {
             for (a,b) in zip(spans, spans.dropFirst()) where a.overlaps(b) { throw FileIssue.directory }
             return entries
         }
+        func nro(_ entry: Entry, project: Project) throws -> ProjectOutput {
+            guard entry.length >= 128 else { throw FileIssue.truncated }
+            let h = try read(entry.start,128)
+            let image = h.u32(24)
+            guard h[16..<20].elementsEqual("NRO0".utf8), image >= 128,
+                  UInt64(image) <= entry.length, h.u32(32) == 0, h.u32(36) >= 128
+            else { throw FileIssue.segment }
+            var end = 0
+            for offset in [32,40,48] {
+                let start = h.u32(offset), length = h.u32(offset+4)
+                guard start >= end, start + length <= image else { throw FileIssue.segment }
+                end = start + length
+            }
+            var item = project
+            let build = h[64..<96].hex
+            item.buildID = build
+            item.details.append("NRO · " + entry.name)
+            if entry.length <= 4194304,
+               let match = Ports.match(try read(entry.start,Int(entry.length)), build: build, profiles: Ports.games) {
+                item.portID = match.id
+                item.title = match.name
+                item.details.append("Exact file match. Uses the compiled NXFusion port.")
+            } else {
+                item.details.append("No matching native port. This NRO cannot run in NXFusion yet.")
+            }
+            return ProjectOutput(project: item)
+        }
         let head = try read(0, 16)
         let name = url.lastPathComponent
         var project: Project
         var main: Entry?
+        if !head.starts(with: "PFS0".utf8), !head.starts(with: "NSO0".utf8),
+           size >= 20, try read(16,4) == Data("NRO0".utf8) {
+            return try nro(Entry(name: name, start: 0, length: size),
+                           project: Project(name: name, format: "NRO", size: size))
+        }
         if head.starts(with: "NSO0".utf8) {
             project = Project(name: name, format: "NSO", size: size)
             main = Entry(name: name, start: 0, length: size)
@@ -146,9 +180,29 @@ enum SwitchInspector {
             } else { throw FileIssue.unsupported }
             let archives = entries.filter { $0.name.hasSuffix(".nca") }.count
             project.details.append("\(entries.count) entries · \(archives) NCA archives")
-            main = entries.first { $0.name == "main" }
+            if archives > 0 {
+                project.details.append("NCA contents are not supported. Import a standalone NRO or readable ExeFS folder instead.")
+                return ProjectOutput(project: project)
+            }
+            let nested = entries.filter { ["exefs","exefs.pfs0","exefs.nsp"].contains($0.name) }
+            func candidates(_ list: [Entry]) -> [Entry] {
+                list.filter { ["main","main.nso"].contains($0.name) || $0.name.hasSuffix(".nro") }
+            }
+            if nested.count == 1 && candidates(entries).isEmpty {
+                entries = try directory(nested[0].start,nested[0].length,hfs:false)
+                project.details.append("Embedded ExeFS")
+            } else if !nested.isEmpty { throw FileIssue.directory }
+            let modules = candidates(entries)
+            if modules.count > 1 {
+                project.details.append("Multiple programs found. Import the desired executable separately.")
+                return ProjectOutput(project: project)
+            }
+            main = modules.first
+            if let file = main, file.name.hasSuffix(".nro") {
+                return try nro(file, project: project)
+            }
             if main == nil {
-                project.details.append("No directly readable main NSO. Only the package directory was checked. No game IPA can be built.")
+                project.details.append("No readable main or NRO. Select the original executable in Files.")
                 return ProjectOutput(project: project)
             }
         }
